@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+# ai - Free AI CLI for Linux (bash) powered by Hugging Face models
+# Usage:
+#   ai "your prompt"
+#   ai -m <huggingface-model> -p "your prompt"
+#   ai chat
+#   echo "your prompt" | ai
+set -euo pipefail
+
+ENGINE="${AI_ENGINE:-/usr/local/lib/ai/ai_engine.py}"
+MODEL="Qwen/Qwen2.5-0.5B-Instruct"
+PROMPT=""
+MAX_TOKENS="150"
+TEMPERATURE="0.8"
+TOP_P="0.95"
+MODE="generate"
+STREAM=0
+EXECUTE=0
+AGENT_MAX_ITER="10"
+
+usage() {
+    cat <<'EOF'
+ai - AI CLI powered by Hugging Face models
+
+Usage:
+  ai "your prompt"
+  ai -m <model> -p "your prompt"
+  ai chat
+  echo "your prompt" | ai
+
+Options:
+  -m, --model <model>    Hugging Face model id (default: Qwen/Qwen2.5-0.5B-Instruct)
+  -p, --prompt <text>    Prompt text (reads from stdin if empty)
+  --max-tokens <n>       Max new tokens to generate (default: 150)
+  --temperature <t>      Sampling temperature (default: 0.8)
+  --top-p <p>            Top-p sampling (default: 0.95)
+  --stream               Stream tokens as they are generated
+  --execute              Execute the generated bash command via bash
+  --agent-max-iter <n>  Max agent iterations (default: 10)
+  -h, --help             Show this help message
+
+Examples:
+  ai "Write a haiku about the Linux terminal"
+  ai -m gpt2 -p "Explain how TCP works"
+  ai chat
+  ai agent "task description"
+  echo "Summarize this: $(cat file.txt)" | ai
+EOF
+}
+
+run_chat() {
+    echo "AI chat mode started. Type your message (Ctrl+C or Ctrl+D to exit)."
+    local history=""
+    local user_input response
+    while true; do
+        printf "You: "
+        if ! read -r user_input; then
+            break
+        fi
+        # trim whitespace
+        user_input="${user_input#"${user_input%%[![:space:]]*}"}"
+        user_input="${user_input%"${user_input##*[![:space:]]}"}"
+        if [[ -z "$user_input" ]]; then
+            continue
+        fi
+        printf "AI: "
+        CHAT_ENGINE_ARGS=(--model "$MODEL" --prompt "$user_input" --history "$history" --max-new-tokens "$MAX_TOKENS" --temperature "$TEMPERATURE" --top-p "$TOP_P")
+        if [[ "$STREAM" == "1" ]]; then
+            CHAT_ENGINE_ARGS+=(--stream)
+        fi
+        response="$(python3 "$ENGINE" "${CHAT_ENGINE_ARGS[@]}")"
+        echo "$response"
+        history="${history}User: ${user_input}"$'\n'"Assistant: ${response}"$'\n'
+    done
+}
+
+run_agent() {
+    local task="$1"
+    local max_iter="${2:-10}"
+    local context="$task"
+    local response cmd output
+    local iter=0
+    while [[ "$iter" -lt "$max_iter" ]]; do
+        iter="$((iter + 1))"
+        response="$(python3 "$ENGINE" --model "$MODEL" --prompt "$context" --max-new-tokens 300)"
+        if printf '%s' "$response" | grep -qi "TASK_COMPLETE"; then
+            echo "✅ Task complete."
+            break
+        fi
+        cmd="$(printf '%s' "$response" | sed -n '/```bash/,/```/p' | sed '1d;$d' | head -n 1)"
+        cmd="$(printf '%s' "$cmd" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        if [[ -z "${cmd//[[:space:]]/}" ]]; then
+            break
+        fi
+        echo "🤖 Agent [$iter]: Running: $cmd"
+        output="$(bash -c "$cmd" 2>&1)" || true
+        echo "$output"
+        context="$context
+
+[Response: $response]
+[Command: $cmd]
+[Output: $output]"
+    done
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        chat)
+            MODE="chat"
+            shift
+            ;;
+        agent)
+            MODE="agent"
+            shift
+            ;;
+        -m|--model)
+            if [[ -z "${2:-}" ]]; then
+                echo "Error: --model requires a value" >&2
+                exit 2
+            fi
+            MODEL="$2"
+            shift 2
+            ;;
+        -p|--prompt)
+            if [[ -z "${2:-}" ]]; then
+                echo "Error: --prompt requires a value" >&2
+                exit 2
+            fi
+            PROMPT="$2"
+            shift 2
+            ;;
+        --max-tokens)
+            if [[ -z "${2:-}" ]]; then
+                echo "Error: --max-tokens requires a value" >&2
+                exit 2
+            fi
+            MAX_TOKENS="$2"
+            shift 2
+            ;;
+        --temperature)
+            if [[ -z "${2:-}" ]]; then
+                echo "Error: --temperature requires a value" >&2
+                exit 2
+            fi
+            TEMPERATURE="$2"
+            shift 2
+            ;;
+        --top-p)
+            if [[ -z "${2:-}" ]]; then
+                echo "Error: --top-p requires a value" >&2
+                exit 2
+            fi
+            TOP_P="$2"
+            shift 2
+            ;;
+        --stream)
+            STREAM=1
+            shift
+            ;;
+        --execute)
+            EXECUTE=1
+            shift
+            ;;
+        --agent-max-iter)
+            if [[ -z "${2:-}" ]]; then
+                echo "Error: --agent-max-iter requires a value" >&2
+                exit 2
+            fi
+            AGENT_MAX_ITER="$2"
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            PROMPT="${PROMPT:+$PROMPT }$1"
+            shift
+            ;;
+    esac
+done
+
+if [[ "$MODE" == "chat" ]]; then
+    run_chat
+    exit 0
+fi
+
+if [[ "$MODE" == "agent" ]]; then
+    run_agent "$PROMPT" "$AGENT_MAX_ITER"
+    exit 0
+fi
+
+if [[ -z "$PROMPT" ]]; then
+    PROMPT="$(cat)"
+fi
+
+if [[ -z "$PROMPT" ]]; then
+    echo "Error: no prompt provided. Usage: ai \"your prompt\"" >&2
+    exit 2
+fi
+
+if [[ "$EXECUTE" == "1" ]]; then
+    ENGINE_ARGS=(--model "$MODEL" --prompt "$PROMPT" --max-new-tokens "$MAX_TOKENS" --temperature "$TEMPERATURE" --top-p "$TOP_P" --command-only)
+    response="$(python3 "$ENGINE" "${ENGINE_ARGS[@]}")"
+    if [[ -n "$response" ]]; then
+        bash -c "$response"
+    fi
+    exit 0
+fi
+
+if [[ "$STREAM" == "1" ]]; then
+    exec python3 "$ENGINE" --model "$MODEL" --prompt "$PROMPT" --max-new-tokens "$MAX_TOKENS" --temperature "$TEMPERATURE" --top-p "$TOP_P" --stream
+else
+    exec python3 "$ENGINE" --model "$MODEL" --prompt "$PROMPT" --max-new-tokens "$MAX_TOKENS" --temperature "$TEMPERATURE" --top-p "$TOP_P"
+fi

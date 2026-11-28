@@ -1,0 +1,538 @@
+name: Release
+
+on:
+  # Fires when release-please (or a maintainer) publishes a GitHub Release.
+  # Using the `release` event instead of `push: tags` is necessary because
+  # tags created by the release-please workflow use GITHUB_TOKEN, which by
+  # design does not trigger downstream workflows — that caused v0.9.4 to
+  # ship with no binary assets (see issue #424).
+  release:
+    types: [published]
+  # Manual backfill: run against a specific existing tag (e.g. v0.9.4) to
+  # upload assets to an already-published release.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and attach assets to (e.g. v0.9.4)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  id-token: write
+  actions: read
+
+env:
+  CARGO_TERM_COLOR: always
+  BINARY: llmfit
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          # Linux x86_64 (static musl)
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            use-cross: true
+
+          # Linux ARM64 (static musl)
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-latest
+            use-cross: true
+
+          # Linux x86_64 (glibc)
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            use-cross: false
+
+          # Linux ARM64 (glibc)
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-latest
+            use-cross: true
+
+          # Linux RISCV64 (glibc)
+          - target: riscv64gc-unknown-linux-gnu
+            os: ubuntu-latest
+            use-cross: true
+
+          # macOS Intel (cross-compiled from ARM64 runner)
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            use-cross: false
+
+          # macOS Apple Silicon
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            use-cross: false
+
+          # Windows x86_64
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            use-cross: false
+
+          # Windows ARM64
+          - target: aarch64-pc-windows-msvc
+            os: windows-latest
+            use-cross: false
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build web dashboard assets
+        run: |
+          cd llmfit-web
+          npm ci
+          npm run build
+
+      - name: Install cross
+        if: matrix.use-cross
+        run: cargo install cross --version 0.2.5
+
+      - name: Build
+        shell: bash
+        run: |
+          if [ "${{ matrix.use-cross }}" = "true" ]; then
+            cross build --release --target ${{ matrix.target }}
+          else
+            cargo build --release --target ${{ matrix.target }}
+          fi
+
+      - name: Package
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          ASSET_NAME="${BINARY}-${TAG}-${{ matrix.target }}"
+          STAGING="${RUNNER_TEMP}/${ASSET_NAME}"
+          mkdir -p "${STAGING}"
+
+          if [[ "${{ matrix.target }}" == *"windows"* ]]; then
+            EXE_EXT=".exe"
+            ARCHIVE_EXT=".zip"
+            COMPRESS_CMD="7z a ${ASSET_NAME}${ARCHIVE_EXT} ${ASSET_NAME}"
+          else
+            EXE_EXT=""
+            ARCHIVE_EXT=".tar.gz"
+            COMPRESS_CMD="tar czf ${ASSET_NAME}${ARCHIVE_EXT} ${ASSET_NAME}"
+          fi
+
+          cp "target/${{ matrix.target }}/release/${BINARY}${EXE_EXT}" "${STAGING}/"
+          cp README.md LICENSE "${STAGING}/" 2>/dev/null || true
+
+          cd "${RUNNER_TEMP}"
+          $COMPRESS_CMD
+
+          # Generate per-asset SHA256 checksum file (consistent format for both tools).
+          # Git Bash's sha256sum on windows-latest prefixes the filename with the
+          # binary-mode marker `*`; strip it so every platform emits `hash  file`.
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "${ASSET_NAME}${ARCHIVE_EXT}" | awk '{sub(/^\*/, "", $2); print $1 "  " $2}' > "${ASSET_NAME}${ARCHIVE_EXT}.sha256"
+          elif command -v shasum >/dev/null 2>&1; then
+            shasum -a 256 "${ASSET_NAME}${ARCHIVE_EXT}" | awk '{sub(/^\*/, "", $2); print $1 "  " $2}' > "${ASSET_NAME}${ARCHIVE_EXT}.sha256"
+          fi
+
+          echo "ASSET=${ASSET_NAME}${ARCHIVE_EXT}" >> "$GITHUB_ENV"
+          echo "ASSET_PATH=${RUNNER_TEMP}/${ASSET_NAME}${ARCHIVE_EXT}" >> "$GITHUB_ENV"
+          echo "CHECKSUM_PATH=${RUNNER_TEMP}/${ASSET_NAME}${ARCHIVE_EXT}.sha256" >> "$GITHUB_ENV"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ASSET }}
+          path: |
+            ${{ env.ASSET_PATH }}
+            ${{ env.CHECKSUM_PATH }}
+
+  # Sign Windows executables via SignPath (Authenticode).
+  # Uses the test-signing policy initially; switch to release-signing
+  # after SignPath reviews the setup and provisions the production cert.
+  sign-windows:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target:
+          - x86_64-pc-windows-msvc
+          - aarch64-pc-windows-msvc
+    steps:
+      # Fail loudly, with the missing names, instead of letting the SignPath
+      # action error on an empty token. The release job then holds the
+      # Windows assets rather than publishing them unsigned (issue #1102).
+      - name: Check SignPath configuration
+        shell: bash
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG }}
+          SIGNPATH_ARTIFACT_CONFIGURATION_SLUG: ${{ secrets.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+        run: |
+          missing=()
+          for name in SIGNPATH_API_TOKEN SIGNPATH_ORGANIZATION_ID SIGNPATH_PROJECT_SLUG \
+                      SIGNPATH_SIGNING_POLICY_SLUG SIGNPATH_ARTIFACT_CONFIGURATION_SLUG; do
+            [ -n "${!name}" ] || missing+=("${name}")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error title=Windows signing not configured::Missing repository secrets: ${missing[*]}. The ${{ matrix.target }} build will not be signed, and the release job holds the Windows assets (issue #1102)."
+            {
+              echo "## Windows signing not configured"
+              echo
+              echo "Missing repository secrets: \`${missing[*]}\`. Windows assets for \`${{ matrix.target }}\` will be held back, not published unsigned."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Determine asset name
+        id: asset-name
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          ASSET="llmfit-${TAG}-${{ matrix.target }}"
+          echo "zip=${ASSET}.zip" >> "$GITHUB_OUTPUT"
+          echo "dir=${ASSET}" >> "$GITHUB_OUTPUT"
+
+      - name: Download unsigned artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.asset-name.outputs.zip }}
+          path: unsigned
+
+      - name: Extract exe from zip
+        shell: bash
+        run: |
+          cd unsigned
+          unzip "${{ steps.asset-name.outputs.zip }}"
+          # Move the exe to a clean directory for signing
+          mkdir -p ../to-sign
+          cp "${{ steps.asset-name.outputs.dir }}/llmfit.exe" ../to-sign/
+
+      - name: Upload exe for SignPath
+        id: upload-for-signing
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.asset-name.outputs.zip }}-unsigned
+          path: to-sign/llmfit.exe
+
+      - name: Submit signing request to SignPath
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ secrets.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.upload-for-signing.outputs.artifact-id }}
+          wait-for-completion: true
+          # Approval is a manual step on the SignPath side. The action's
+          # default 600 s wait expired on 7 of the 19 releases after v1.0.0
+          # and the unsigned build fell through to the release (issue #1102).
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+
+      - name: Repackage signed exe into zip
+        shell: bash
+        run: |
+          # Replace the unsigned exe with the signed one
+          cp signed/llmfit.exe "unsigned/${{ steps.asset-name.outputs.dir }}/llmfit.exe"
+          cd unsigned
+          zip -r "../${{ steps.asset-name.outputs.zip }}" "${{ steps.asset-name.outputs.dir }}"
+
+      - name: Replace unsigned artifact with signed one
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.asset-name.outputs.zip }}
+          path: ${{ steps.asset-name.outputs.zip }}
+          overwrite: true
+
+      - name: Regenerate checksum for signed zip
+        shell: bash
+        run: |
+          sha256sum "${{ steps.asset-name.outputs.zip }}" | awk '{print $1 "  " $2}' > "${{ steps.asset-name.outputs.zip }}.sha256"
+
+      - name: Upload signed checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.asset-name.outputs.zip }}.sha256
+          path: ${{ steps.asset-name.outputs.zip }}.sha256
+          overwrite: true
+
+  release:
+    needs: [build, sign-windows]
+    # Run even if sign-windows failed or was skipped: the non-Windows assets
+    # are still good. The Windows assets themselves are only published when
+    # sign-windows succeeded (see "Hold Windows assets" below).
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      windows_signed: ${{ steps.windows.outputs.signed }}
+
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+
+      # When SignPath did not sign the Windows executables (approval timed
+      # out, secrets missing, job failed), the artifacts still hold the
+      # unsigned build from the build job. Publishing those silently is how
+      # v1.0.1 ... v1.1.16 shipped unsigned exes with no marker (issue #1102).
+      # Drop them instead. To backfill, re-run this workflow via
+      # workflow_dispatch against the same tag: that rebuilds the executables
+      # and submits *new* signing requests, which must be approved while the
+      # new run is waiting (the original timed-out request is not reused).
+      - name: Hold Windows assets unless SignPath signed them
+        id: windows
+        shell: bash
+        env:
+          SIGN_RESULT: ${{ needs.sign-windows.result }}
+        run: |
+          if [ "${SIGN_RESULT}" = "success" ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "signed=false" >> "$GITHUB_OUTPUT"
+          HELD=$(find artifacts -type f \( -name '*windows*.zip' -o -name '*windows*.zip.sha256' \) | sort)
+          echo "${HELD}" | xargs -r rm -f --
+          {
+            echo "## Windows assets held back"
+            echo
+            echo "\`sign-windows\` finished with result \`${SIGN_RESULT}\`, so the following unsigned files were **not** attached to the release:"
+            echo
+            echo "${HELD}" | sed 's|^artifacts/[^/]*/|- |'
+            echo
+            echo "To publish them: re-run the Release workflow (workflow_dispatch) with this tag, then approve the **new** SignPath signing requests it submits while that run is waiting. A re-run rebuilds the executables and does not reuse the request that timed out here. The PyPI publish is skipped until then because the Windows wheels are built from these files."
+          } >> "$GITHUB_STEP_SUMMARY"
+          # An error annotation (the step still succeeds) so an unsigned
+          # release can't go unnoticed on the run page.
+          echo "::error title=Windows assets held::sign-windows result was '${SIGN_RESULT}'; unsigned Windows zips were not published (issue #1102)"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            artifacts/**/*.tar.gz
+            artifacts/**/*.zip
+            artifacts/**/*.sha256
+
+      # Tell downloaders and package managers why the Windows zips are
+      # missing, on the release page itself rather than only in the run log.
+      # A later backfill run that signs them removes the note again.
+      - name: Mark held Windows assets in the release notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          SIGNED: ${{ steps.windows.outputs.signed }}
+        run: |
+          MARKER="Windows assets pending signing"
+          gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json body --jq .body > body.md
+          if [ "${SIGNED}" = "true" ]; then
+            grep -q "${MARKER}" body.md || exit 0
+            { grep -v "${MARKER}" body.md || true; } | sed '1{/^$/d}' > notes.md
+          else
+            grep -q "${MARKER}" body.md && exit 0
+            # A backfill retry whose signing failed leaves the signed Windows
+            # zips from an earlier run attached; don't claim they're missing.
+            WINDOWS_ASSETS=$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets \
+              --jq '[.assets[].name | select(test("windows.*\\.zip$"))] | length')
+            if [ "${WINDOWS_ASSETS}" -gt 0 ]; then
+              echo "::notice::${TAG} already has ${WINDOWS_ASSETS} Windows zip(s) from an earlier run; leaving the release notes unchanged."
+              exit 0
+            fi
+            {
+              echo "> **${MARKER}.** The Windows zips for ${TAG} are held until they are Authenticode-signed and will be attached by a re-run of the release workflow (issue #1102)."
+              echo
+              cat body.md
+            } > notes.md
+          fi
+          gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --notes-file notes.md
+
+  publish-python:
+    needs: release
+    # The Windows wheels are built from the release's Windows zips, so this
+    # waits for a release that actually carries signed ones (issue #1102).
+    if: always() && needs.release.result == 'success' && needs.release.outputs.windows_signed == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/llmfit/
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.3.0
+
+      - name: Build Python wheels
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          # Each entry: python_platform_tag:rust_target:binary_name:archive_ext
+          # Must stay in sync with TARGET_CONFIGS in llmfit-python/hatch_build.py.
+          TARGETS=(
+            "manylinux_2_17_x86_64:x86_64-unknown-linux-gnu:llmfit:tar.gz"
+            "manylinux_2_17_aarch64:aarch64-unknown-linux-gnu:llmfit:tar.gz"
+            "manylinux_2_39_riscv64:riscv64gc-unknown-linux-gnu:llmfit:tar.gz"
+            "musllinux_1_2_x86_64:x86_64-unknown-linux-musl:llmfit:tar.gz"
+            "musllinux_1_2_aarch64:aarch64-unknown-linux-musl:llmfit:tar.gz"
+            "macosx_10_12_x86_64:x86_64-apple-darwin:llmfit:tar.gz"
+            "macosx_11_0_arm64:aarch64-apple-darwin:llmfit:tar.gz"
+            "win_amd64:x86_64-pc-windows-msvc:llmfit.exe:zip"
+            "win_arm64:aarch64-pc-windows-msvc:llmfit.exe:zip"
+          )
+          BASE_URL="https://github.com/AlexsJones/llmfit/releases/download/${TAG}"
+          mkdir -p dist/
+          for entry in "${TARGETS[@]}"; do
+            IFS=: read -r py_tag rust_target binary_name archive_ext <<< "$entry"
+            ASSET="llmfit-${TAG}-${rust_target}"
+            ARCHIVE="${ASSET}.${archive_ext}"
+            EXPECTED=$(curl -fsSL "${BASE_URL}/${ARCHIVE}.sha256" | awk '{print $1}')
+            ACTUAL=$(curl -fsSL "${BASE_URL}/${ARCHIVE}" | tee "${ARCHIVE}" | sha256sum | awk '{print $1}')
+            if [ "${ACTUAL}" != "${EXPECTED}" ]; then
+              echo "Checksum mismatch for ${ARCHIVE}: expected ${EXPECTED}, got ${ACTUAL}"
+              exit 1
+            fi
+            echo "Checksum OK for ${ARCHIVE}"
+            if [ "${archive_ext}" = "tar.gz" ]; then
+              tar -xzf "${ARCHIVE}" "${ASSET}/${binary_name}"
+            else
+              unzip "${ARCHIVE}" "${ASSET}/${binary_name}"
+            fi
+            dest="target/${rust_target}/release"
+            mkdir -p "${dest}"
+            cp "${ASSET}/${binary_name}" "${dest}/${binary_name}"
+            chmod +x "${dest}/${binary_name}"
+            rm -f "${ARCHIVE}"
+            rm -rf "${ASSET}"
+            LLMFIT_PYTHON_PLATFORM_TAG="${py_tag}" uv build --wheel --out-dir=dist/ llmfit-python/
+          done
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-crate:
+    needs: release
+    if: always() && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      # Pass the registry token via env rather than --token: argv is
+      # visible in the process listing on the runner, and GitHub secret
+      # masking only covers log output. cargo reads CARGO_REGISTRY_TOKEN
+      # automatically.
+      - name: Publish llmfit-core to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo publish -p llmfit-core
+
+      - name: Wait for crates.io index update
+        run: sleep 30
+
+      - name: Publish llmfit to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo publish -p llmfit
+
+  update-homebrew:
+    needs: release
+    if: always() && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: AlexsJones/homebrew-llmfit
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: homebrew-tap
+
+      - name: Download release assets and update formula
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+
+          # Download the four tarballs and compute SHA256
+          declare -A SHAS
+          for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do
+            URL="https://github.com/AlexsJones/llmfit/releases/download/${TAG}/llmfit-${TAG}-${target}.tar.gz"
+            echo "Downloading ${URL}..."
+            SHA=$(curl -fsSL "$URL" | shasum -a 256 | awk '{print $1}')
+            SHAS[$target]="$SHA"
+            echo "${target}: ${SHA}"
+          done
+
+          # Generate the formula
+          cat > homebrew-tap/Formula/llmfit.rb << RUBY
+          class Llmfit < Formula
+            desc "Terminal tool that right-sizes LLM models to your system hardware"
+            homepage "https://github.com/AlexsJones/llmfit"
+            version "${VERSION}"
+            license "MIT"
+
+            on_macos do
+              if Hardware::CPU.arm?
+                url "https://github.com/AlexsJones/llmfit/releases/download/v#{version}/llmfit-v#{version}-aarch64-apple-darwin.tar.gz"
+                sha256 "${SHAS[aarch64-apple-darwin]}"
+              else
+                url "https://github.com/AlexsJones/llmfit/releases/download/v#{version}/llmfit-v#{version}-x86_64-apple-darwin.tar.gz"
+                sha256 "${SHAS[x86_64-apple-darwin]}"
+              end
+            end
+
+            on_linux do
+              if Hardware::CPU.arm?
+                url "https://github.com/AlexsJones/llmfit/releases/download/v#{version}/llmfit-v#{version}-aarch64-unknown-linux-musl.tar.gz"
+                sha256 "${SHAS[aarch64-unknown-linux-musl]}"
+              else
+                url "https://github.com/AlexsJones/llmfit/releases/download/v#{version}/llmfit-v#{version}-x86_64-unknown-linux-musl.tar.gz"
+                sha256 "${SHAS[x86_64-unknown-linux-musl]}"
+              end
+            end
+
+            def install
+              bin.install "llmfit"
+            end
+
+            test do
+              assert_match "llmfit", shell_output("#{bin}/llmfit --help")
+            end
+          end
+          RUBY
+
+          # Fix heredoc indentation
+          sed -i 's/^          //' homebrew-tap/Formula/llmfit.rb
+
+      - name: Commit and push
+        run: |
+          cd homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add Formula/llmfit.rb
+          git commit -m "Update llmfit to ${TAG}"
+          git push

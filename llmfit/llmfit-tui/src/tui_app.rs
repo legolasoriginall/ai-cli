@@ -1,0 +1,6758 @@
+use llmfit_core::fit::{CalcConfig, FitLevel, ModelFit, SortColumn};
+use llmfit_core::hardware::SystemSpecs;
+use llmfit_core::models::{Capability, LlmModel, ModelDatabase, UseCase, matches_provider_filter};
+use llmfit_core::plan::{PlanEstimate, PlanRequest, estimate_model_plan_with_config};
+use llmfit_core::providers::{
+    self, DockerModelRunnerProvider, LlamaCppProvider, LmStudioProvider, MlxProvider,
+    ModelProvider, OllamaProvider, PullEvent, PullHandle, RamaLamaProvider, VllmProvider,
+    command_exists,
+};
+use llmfit_core::quality;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::{cmp, thread};
+
+use ratatui::widgets::TableState;
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::download_history::{DownloadHistory, DownloadRecord, DownloadResult};
+use crate::filter_config::FilterConfig;
+use crate::theme::Theme;
+
+fn floor_char_boundary(value: &str, index: usize) -> usize {
+    let mut index = index.min(value.len());
+    while index > 0 && !value.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
+fn previous_grapheme_boundary(value: &str, index: usize) -> usize {
+    let index = floor_char_boundary(value, index);
+    value[..index]
+        .grapheme_indices(true)
+        .next_back()
+        .map(|(idx, _)| idx)
+        .unwrap_or(0)
+}
+
+fn next_grapheme_boundary(value: &str, index: usize) -> usize {
+    let index = floor_char_boundary(value, index);
+    value[index..]
+        .grapheme_indices(true)
+        .nth(1)
+        .map(|(idx, _)| index + idx)
+        .unwrap_or_else(|| value.len())
+}
+
+fn insert_ascii_graphic_input(value: &mut String, cursor: &mut usize, c: char) {
+    if !c.is_ascii_graphic() {
+        return;
+    }
+
+    *cursor = floor_char_boundary(value, *cursor);
+    value.insert(*cursor, c);
+    *cursor += c.len_utf8();
+}
+
+fn backspace_grapheme_input(value: &mut String, cursor: &mut usize) {
+    if *cursor > 0 {
+        let prev = previous_grapheme_boundary(value, *cursor);
+        value.drain(prev..*cursor);
+        *cursor = prev;
+    }
+}
+
+fn delete_grapheme_input(value: &mut String, cursor: usize) {
+    if cursor < value.len() {
+        let cursor = floor_char_boundary(value, cursor);
+        let next = next_grapheme_boundary(value, cursor);
+        value.drain(cursor..next);
+    }
+}
+
+/// Messages sent from background provider-detection threads back to the main TUI.
+pub enum ProviderDetectionMsg {
+    Ollama {
+        available: bool,
+        binary_available: bool,
+        installed: HashSet<String>,
+        installed_count: usize,
+        provider: OllamaProvider,
+    },
+    Mlx {
+        available: bool,
+        installed: HashSet<String>,
+    },
+    DockerMr {
+        available: bool,
+        app_installed: bool,
+        installed: HashSet<String>,
+        installed_count: usize,
+    },
+    LmStudio {
+        available: bool,
+        app_installed: bool,
+        installed: HashSet<String>,
+        installed_count: usize,
+    },
+    Vllm {
+        available: bool,
+        installed: HashSet<String>,
+        installed_count: usize,
+    },
+    RamaLama {
+        available: bool,
+        installed: HashSet<String>,
+        installed_count: usize,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputMode {
+    Normal,
+    Visual,
+    Select,
+    Search,
+    Plan,
+    ProviderPopup,
+    UseCasePopup,
+    CapabilityPopup,
+    DownloadProviderPopup,
+    QuantPopup,
+    RunModePopup,
+    ParamsBucketPopup,
+    LicensePopup,
+    RuntimePopup,
+    HelpPopup,
+    Simulation,
+    AdvancedConfig,
+    DownloadManager,
+    FilterPopup,
+    Benchmarks,
+    BenchOffer,
+}
+
+/// Fields in the Filter Popup modal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterPopupField {
+    ParamsMin,
+    ParamsMax,
+    MemPctMin,
+    MemPctMax,
+    SortDirection,
+    FitFilter,
+    Availability,
+}
+
+impl FilterPopupField {
+    pub fn next(self) -> Self {
+        match self {
+            Self::ParamsMin => Self::ParamsMax,
+            Self::ParamsMax => Self::MemPctMin,
+            Self::MemPctMin => Self::MemPctMax,
+            Self::MemPctMax => Self::SortDirection,
+            Self::SortDirection => Self::FitFilter,
+            Self::FitFilter => Self::Availability,
+            Self::Availability => Self::ParamsMin,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            Self::ParamsMin => Self::Availability,
+            Self::ParamsMax => Self::ParamsMin,
+            Self::MemPctMin => Self::ParamsMax,
+            Self::MemPctMax => Self::MemPctMin,
+            Self::SortDirection => Self::MemPctMax,
+            Self::FitFilter => Self::SortDirection,
+            Self::Availability => Self::FitFilter,
+        }
+    }
+}
+
+/// Snapshot of filter state captured on popup open, restored on Esc.
+#[derive(Debug, Clone)]
+struct FilterSnapshot {
+    params_min: String,
+    params_max: String,
+    mem_pct_min: String,
+    mem_pct_max: String,
+    sort_ascending: bool,
+    fit_filter: FitFilter,
+    availability_filter: AvailabilityFilter,
+}
+
+/// Fields in the Advanced Configuration modal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdvConfigField {
+    Efficiency,       // Global efficiency factor
+    FactorGpu,        // Run mode factor: GPU
+    FactorCpuOffload, // Run mode factor: CPU offload
+    FactorMoe,        // Run mode factor: MoE offload
+    FactorTp,         // Run mode factor: Tensor parallel
+    FactorCpuOnly,    // Run mode factor: CPU only
+    ContextCap,       // Context window cap
+    DdrBandwidth,     // System RAM bandwidth (GB/s) for MoE offload
+}
+
+impl AdvConfigField {
+    fn next(self) -> Self {
+        match self {
+            AdvConfigField::Efficiency => AdvConfigField::FactorGpu,
+            AdvConfigField::FactorGpu => AdvConfigField::FactorCpuOffload,
+            AdvConfigField::FactorCpuOffload => AdvConfigField::FactorMoe,
+            AdvConfigField::FactorMoe => AdvConfigField::FactorTp,
+            AdvConfigField::FactorTp => AdvConfigField::FactorCpuOnly,
+            AdvConfigField::FactorCpuOnly => AdvConfigField::ContextCap,
+            AdvConfigField::ContextCap => AdvConfigField::DdrBandwidth,
+            AdvConfigField::DdrBandwidth => AdvConfigField::Efficiency,
+        }
+    }
+
+    fn prev(self) -> Self {
+        match self {
+            AdvConfigField::Efficiency => AdvConfigField::DdrBandwidth,
+            AdvConfigField::DdrBandwidth => AdvConfigField::ContextCap,
+            AdvConfigField::FactorGpu => AdvConfigField::Efficiency,
+            AdvConfigField::FactorCpuOffload => AdvConfigField::FactorGpu,
+            AdvConfigField::FactorMoe => AdvConfigField::FactorCpuOffload,
+            AdvConfigField::FactorTp => AdvConfigField::FactorMoe,
+            AdvConfigField::FactorCpuOnly => AdvConfigField::FactorTp,
+            AdvConfigField::ContextCap => AdvConfigField::FactorCpuOnly,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SimulationField {
+    Ram,
+    Vram,
+    CpuCores,
+}
+
+impl SimulationField {
+    pub fn next(self) -> Self {
+        match self {
+            SimulationField::Ram => SimulationField::Vram,
+            SimulationField::Vram => SimulationField::CpuCores,
+            SimulationField::CpuCores => SimulationField::Ram,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            SimulationField::Ram => SimulationField::CpuCores,
+            SimulationField::Vram => SimulationField::Ram,
+            SimulationField::CpuCores => SimulationField::Vram,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadManagerFocus {
+    Active,
+    Config,
+    History,
+}
+
+impl DownloadManagerFocus {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Active => Self::Config,
+            Self::Config => Self::History,
+            Self::History => Self::Active,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            Self::Active => Self::History,
+            Self::Config => Self::Active,
+            Self::History => Self::Config,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanField {
+    Context,
+    Quant,
+    KvQuant,
+    TargetTps,
+}
+
+impl PlanField {
+    fn next(self) -> Self {
+        match self {
+            PlanField::Context => PlanField::Quant,
+            PlanField::Quant => PlanField::KvQuant,
+            PlanField::KvQuant => PlanField::TargetTps,
+            PlanField::TargetTps => PlanField::Context,
+        }
+    }
+
+    fn prev(self) -> Self {
+        match self {
+            PlanField::Context => PlanField::TargetTps,
+            PlanField::Quant => PlanField::Context,
+            PlanField::KvQuant => PlanField::Quant,
+            PlanField::TargetTps => PlanField::KvQuant,
+        }
+    }
+}
+
+/// Live-bench view mode (tab between results summary and routing matrix).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BenchViewMode {
+    Results,
+    Routing,
+}
+
+/// Messages sent from the bench worker thread to the UI.
+#[allow(dead_code)]
+pub enum BenchMsg {
+    Progress(String),
+    ModelStarted(String),
+    TestDone {
+        model: String,
+        role: String,
+        test_name: String,
+    },
+    RoleDone {
+        model: String,
+        role: String,
+        quality: f64,
+        speed: f64,
+        tests_in_role: usize,
+    },
+    ModelDone(quality::ModelQualityResult),
+    /// The run was stopped (see `App::stop_bench`) before it finished.
+    Stopped,
+    AllDone,
+}
+
+/// What the live-bench cache on disk allows when the view opens.
+#[derive(Debug, PartialEq, Eq)]
+enum BenchCacheLoad {
+    /// No cache, unreadable, or written for a different set of installed models.
+    Unusable,
+    /// Every installed model has a result.
+    Complete,
+    /// The run was stopped or the app quit before it finished: these
+    /// installed models have no result yet.
+    Partial(Vec<String>),
+}
+
+/// Bench `models` one after another, reporting progress on `tx`.
+///
+/// `cancel` is checked before every test. Once it is set the worker sends
+/// `BenchMsg::Stopped` and returns: the model in flight is dropped, the ones
+/// that already sent `ModelDone` are kept. `generate` runs one prompt
+/// against one model (`model, prompt, max_tokens, temperature`).
+fn run_bench_worker<G>(
+    models: &[String],
+    config: &quality::QualityConfig,
+    cancel: &AtomicBool,
+    tx: &mpsc::Sender<BenchMsg>,
+    generate: G,
+) where
+    G: Fn(&str, &str, u32, f64) -> Result<quality::InferenceResponse, String>,
+{
+    for model in models {
+        let _ = tx.send(BenchMsg::ModelStarted(model.clone()));
+
+        let mut all_roles = Vec::new();
+        let mut all_test_results = Vec::new();
+
+        for (role_name, role_def) in &config.roles {
+            let mut role_results = Vec::new();
+
+            for test_def in &role_def.tests {
+                if cancel.load(Ordering::Relaxed) {
+                    let _ = tx.send(BenchMsg::Stopped);
+                    return;
+                }
+                let max_tok = test_def.max_tokens.unwrap_or(1024);
+                let temp = test_def.temperature.unwrap_or(0.3);
+                let result = match generate(model, &test_def.prompt, max_tok, temp) {
+                    Ok(resp) => {
+                        let q = quality::evaluate_response(&resp.text, &test_def.rules);
+                        let sw = test_def.speed_weight.unwrap_or(1.0);
+                        let sn = (resp.tok_per_sec / 3.0).min(10.0);
+                        let comp = (q * 2.0 + sn * sw) / (2.0 + sw);
+                        quality::QualityResult {
+                            test_name: test_def.name.clone(),
+                            role: role_name.clone(),
+                            quality: q,
+                            tok_per_sec: resp.tok_per_sec,
+                            eval_tokens: resp.eval_count,
+                            wall_time_sec: resp.wall_time_sec,
+                            ttft_ms: resp.ttft_ms,
+                            composite: comp,
+                            response_preview: resp.text.chars().take(150).collect(),
+                            error: None,
+                        }
+                    }
+                    Err(e) => quality::QualityResult {
+                        test_name: test_def.name.clone(),
+                        role: role_name.clone(),
+                        quality: 0.0,
+                        tok_per_sec: 0.0,
+                        eval_tokens: 0,
+                        wall_time_sec: 0.0,
+                        ttft_ms: None,
+                        composite: 0.0,
+                        response_preview: String::new(),
+                        error: Some(e),
+                    },
+                };
+                let _ = tx.send(BenchMsg::TestDone {
+                    model: model.clone(),
+                    role: role_name.clone(),
+                    test_name: test_def.name.clone(),
+                });
+                role_results.push(result);
+            }
+
+            let n = role_results.len().max(1) as f64;
+            let avg_q = role_results.iter().map(|r| r.quality).sum::<f64>() / n;
+            let avg_s = role_results.iter().map(|r| r.tok_per_sec).sum::<f64>() / n;
+            let avg_c = role_results.iter().map(|r| r.composite).sum::<f64>() / n;
+            let tests_in_role = role_results.len();
+
+            let _ = tx.send(BenchMsg::RoleDone {
+                model: model.clone(),
+                role: role_name.clone(),
+                quality: avg_q,
+                speed: avg_s,
+                tests_in_role,
+            });
+
+            all_test_results.extend(role_results);
+
+            all_roles.push(quality::RoleScore {
+                role: role_name.clone(),
+                quality: (avg_q * 10.0).round() / 10.0,
+                speed: (avg_s * 10.0).round() / 10.0,
+                composite: (avg_c * 10.0).round() / 10.0,
+                test_count: tests_in_role,
+            });
+        }
+
+        let overall_q =
+            all_roles.iter().map(|r| r.quality).sum::<f64>() / all_roles.len().max(1) as f64;
+        let overall_s =
+            all_roles.iter().map(|r| r.speed).sum::<f64>() / all_roles.len().max(1) as f64;
+        let overall_c =
+            all_roles.iter().map(|r| r.composite).sum::<f64>() / all_roles.len().max(1) as f64;
+
+        let _ = tx.send(BenchMsg::ModelDone(quality::ModelQualityResult {
+            model: model.clone(),
+            provider: "ollama".to_string(),
+            roles: all_roles,
+            test_results: all_test_results,
+            overall_quality: (overall_q * 10.0).round() / 10.0,
+            overall_speed: (overall_s * 10.0).round() / 10.0,
+            overall_composite: (overall_c * 10.0).round() / 10.0,
+        }));
+    }
+    let _ = tx.send(BenchMsg::AllDone);
+}
+
+/// Messages sent from the bench-offer worker thread (benchmark of the
+/// selected model, plus the optional share-as-PR flow) to the UI.
+pub enum BenchOfferMsg {
+    Progress(String),
+    /// GitHub device-flow authorization needed: show code + URL in the modal.
+    AuthCode {
+        user_code: String,
+        verification_uri: String,
+    },
+    Done {
+        summary: String,
+        pr_url: Option<String>,
+        /// Set when the bench succeeded but the share step failed/was skipped.
+        share_note: Option<String>,
+    },
+    Error(String),
+}
+
+/// UI state of the bench-offer modal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BenchOfferState {
+    /// Waiting for the user to confirm, toggle share, or dismiss.
+    Offer,
+    /// Worker thread is benchmarking (and possibly sharing).
+    Running,
+    /// Finished — summary (and PR URL, if shared) is displayed.
+    Done,
+    /// Failed — error message is displayed.
+    Error,
+}
+
+/// Match a running provider's model tag against an HF-style model name,
+/// reusing the same heuristics as the installed-column detection.
+///
+/// Two deliberately separate passes: Ollama-style candidate matching runs
+/// only against the verbatim id, while file paths reported by llama-server
+/// (".../gemma-3.Q8_0.gguf") get exact stem matching only — feeding a bare
+/// stem into the Ollama candidate heuristics would match whole families.
+fn bench_target_matches(target_model: &str, hf_name: &str) -> bool {
+    llmfit_core::providers::tag_matches_model(target_model, hf_name)
+}
+
+/// Body of the bench-offer worker thread: find the selected model on a running
+/// provider, benchmark it, and optionally share the result as a PR. All
+/// user-visible output goes through `tx` — never stdout/stderr (the TUI owns
+/// the terminal).
+fn bench_offer_worker(
+    tx: &mpsc::Sender<BenchOfferMsg>,
+    model_name: &str,
+    share: bool,
+    specs: &SystemSpecs,
+) {
+    use llmfit_core::bench::{self, BenchTarget};
+    use llmfit_core::share;
+
+    let targets = bench::discover_all_targets();
+    let target = targets.into_iter().find(|t| {
+        let model = match t {
+            BenchTarget::Ollama { model, .. }
+            | BenchTarget::VLlm { model, .. }
+            | BenchTarget::Ferrum { model, .. }
+            | BenchTarget::Mlx { model, .. }
+            | BenchTarget::LlamaCpp { model, .. }
+            | BenchTarget::LmStudio { model, .. } => model,
+        };
+        bench_target_matches(model, model_name)
+    });
+    let Some(target) = target else {
+        let _ = tx.send(BenchOfferMsg::Error(format!(
+            "{} is installed but not served by any running provider",
+            model_name
+        )));
+        return;
+    };
+
+    const RUNS: usize = 3;
+    let (provider, url, tag) = match &target {
+        BenchTarget::Ollama { url, model } => ("ollama", url, model),
+        BenchTarget::VLlm { url, model } => ("vllm", url, model),
+        BenchTarget::Ferrum { url, model } => ("ferrum", url, model),
+        BenchTarget::Mlx { url, model } => ("mlx", url, model),
+        BenchTarget::LlamaCpp { url, model } => ("llamacpp", url, model),
+        BenchTarget::LmStudio { url, model } => ("lmstudio", url, model),
+    };
+
+    // llama-server reports file paths as model ids — display just the stem.
+    let display_tag = tag
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(tag)
+        .trim_end_matches(".gguf")
+        .to_string();
+
+    // Resolve and verify GitHub credentials BEFORE the benchmark runs, so a
+    // missing or expired token (or the device-flow prompt) surfaces while the
+    // user is still watching — not after minutes of benching. A credential
+    // problem never aborts the bench: it downgrades to save-locally.
+    let mut share_note: Option<String> = None;
+    let share_token: Option<String> = if share {
+        let _ = tx.send(BenchOfferMsg::Progress(
+            "Checking GitHub credentials...".into(),
+        ));
+        match tui_share_auth(tx) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                share_note = Some(format!("Share skipped: {e}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let progress_tx = tx.clone();
+    let tag_for_progress = display_tag.clone();
+    let on_progress = move |i: usize, total: usize| {
+        let msg = if i == 0 {
+            format!("Warming up {}...", tag_for_progress)
+        } else {
+            format!("Benchmarking {} — run {}/{}", tag_for_progress, i, total)
+        };
+        let _ = progress_tx.send(BenchOfferMsg::Progress(msg));
+    };
+
+    let result = bench::benchmark_target(&target, RUNS, &on_progress);
+
+    let result = match result {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = tx.send(BenchOfferMsg::Error(format!(
+                "benchmark via {} at {} failed: {}",
+                provider, url, e
+            )));
+            return;
+        }
+    };
+
+    let ttft = result
+        .summary
+        .avg_ttft_ms
+        .map(|v| format!("{:.0} ms TTFT, ", v))
+        .unwrap_or_default();
+    let summary = format!(
+        "{}: {:.1} tok/s avg ({:.1}–{:.1}), {}{} runs via {}",
+        display_tag,
+        result.summary.avg_tps,
+        result.summary.min_tps,
+        result.summary.max_tps,
+        ttft,
+        result.summary.num_runs,
+        provider,
+    );
+
+    // Always record the run locally; sharing (now or later) uploads from the
+    // pending store, so declining to share never discards the result.
+    let store_err = share::store_local(std::slice::from_ref(&result), specs).err();
+
+    let Some(token) = share_token else {
+        let mut note = share_note.unwrap_or_default();
+        if !note.is_empty() {
+            note.push(' ');
+        }
+        match store_err {
+            None => {
+                let pending = share::pending_benchmarks().len();
+                note.push_str(&format!(
+                    "Saved locally ({pending} pending) — share any time with \
+                     `llmfit bench --share`."
+                ));
+            }
+            Some(e) => note.push_str(&format!("Warning: could not save result locally: {e}")),
+        }
+        let _ = tx.send(BenchOfferMsg::Done {
+            summary,
+            pr_url: None,
+            share_note: Some(note),
+        });
+        return;
+    };
+
+    // Upload the entire pending store: this run plus anything stored earlier.
+    let stored = share::pending_benchmarks();
+    let _ = tx.send(BenchOfferMsg::Progress(format!(
+        "Opening pull request on GitHub ({} submission(s))...",
+        stored.len()
+    )));
+    match share::submit_stored(&stored, &token) {
+        Ok(outcome) => {
+            share::mark_shared(&stored);
+            let mut notes: Vec<String> = Vec::new();
+            if outcome.reused_existing_pr {
+                notes.push(format!(
+                    "Added {} result(s) to your open benchmark PR.",
+                    outcome.uploaded
+                ));
+            }
+            if outcome.skipped > 0 {
+                notes.push(format!(
+                    "{} previously submitted result(s) skipped.",
+                    outcome.skipped
+                ));
+            }
+            if outcome.pr_url.is_none() {
+                notes.push("All results were already contributed upstream.".to_string());
+            }
+            let _ = tx.send(BenchOfferMsg::Done {
+                summary,
+                pr_url: outcome.pr_url,
+                share_note: (!notes.is_empty()).then(|| notes.join(" ")),
+            });
+        }
+        Err(e) => {
+            let _ = tx.send(BenchOfferMsg::Done {
+                summary,
+                pr_url: None,
+                share_note: Some(format!(
+                    "Share failed: {e}. Results remain stored locally — retry with \
+                     `llmfit bench --share`."
+                )),
+            });
+        }
+    }
+}
+
+/// Resolve a *validated* GitHub token for the TUI share flow: env or cached
+/// token (verified against the API), falling back to the device flow with the
+/// code rendered inside the modal. Runs before the benchmark so credential
+/// problems surface immediately.
+fn tui_share_auth(tx: &mpsc::Sender<BenchOfferMsg>) -> Result<String, String> {
+    use llmfit_core::share;
+
+    if let Some((token, source)) = share::resolve_token_noninteractive_with_source() {
+        match share::validate_token(&token) {
+            Ok(Some(_login)) => return Ok(token),
+            Ok(None) => match source {
+                share::TokenSource::Env => {
+                    return Err("GITHUB_TOKEN/GH_TOKEN is invalid or expired.".into());
+                }
+                // Stale cached login — drop it and fall through to a fresh
+                // device-flow authorization.
+                share::TokenSource::Cache => share::clear_cached_token(),
+            },
+            Err(e) => return Err(format!("could not reach GitHub: {e}.")),
+        }
+    }
+
+    let Some(client_id) = share::oauth_client_id() else {
+        return Err("no GitHub token. Set GITHUB_TOKEN or GH_TOKEN.".into());
+    };
+    let auth = share::device_flow_start(&client_id)?;
+    let _ = tx.send(BenchOfferMsg::AuthCode {
+        user_code: auth.user_code.clone(),
+        verification_uri: auth.verification_uri.clone(),
+    });
+    let mut interval = auth.interval;
+    loop {
+        thread::sleep(std::time::Duration::from_secs(interval + 1));
+        match share::device_flow_poll(&client_id, &auth.device_code) {
+            Ok(share::DevicePoll::Token(t)) => {
+                let _ = share::cache_token(&t);
+                return Ok(t);
+            }
+            Ok(share::DevicePoll::Pending) => continue,
+            Ok(share::DevicePoll::SlowDown) => {
+                interval += 5;
+                continue;
+            }
+            Ok(share::DevicePoll::Failed(e)) | Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Per-model bench status for the live dashboard rows.
+#[derive(Debug, Clone)]
+pub struct BenchModelStatus {
+    pub name: String,
+    pub state: BenchModelState,
+    pub roles_done: usize,
+    pub roles_total: usize,
+    pub current_role: String,
+    pub last_quality: f64,
+    pub last_speed: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum BenchModelState {
+    Pending,
+    Running,
+    Complete,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FitFilter {
+    All,
+    Perfect,
+    Good,
+    Marginal,
+    TooTight,
+    TurboQuantFit, // TooTight at fp16 but fits with TurboQuant KV compression
+    Runnable,      // Perfect + Good + Marginal (excludes TooTight)
+}
+
+impl FitFilter {
+    pub fn label(&self) -> &str {
+        match self {
+            FitFilter::All => "All",
+            FitFilter::Perfect => "Perfect",
+            FitFilter::Good => "Good",
+            FitFilter::Marginal => "Marginal",
+            FitFilter::TooTight => "Too Tight",
+            FitFilter::TurboQuantFit => "TQ+ Fit",
+            FitFilter::Runnable => "Runnable",
+        }
+    }
+
+    pub fn from_label(s: &str) -> Self {
+        match s {
+            "Perfect" => FitFilter::Perfect,
+            "Good" => FitFilter::Good,
+            "Marginal" => FitFilter::Marginal,
+            "Too Tight" => FitFilter::TooTight,
+            "TQ+ Fit" => FitFilter::TurboQuantFit,
+            "Runnable" => FitFilter::Runnable,
+            _ => FitFilter::All,
+        }
+    }
+
+    pub fn next(&self) -> Self {
+        match self {
+            FitFilter::All => FitFilter::Runnable,
+            FitFilter::Runnable => FitFilter::Perfect,
+            FitFilter::Perfect => FitFilter::Good,
+            FitFilter::Good => FitFilter::Marginal,
+            FitFilter::Marginal => FitFilter::TooTight,
+            FitFilter::TooTight => FitFilter::TurboQuantFit,
+            FitFilter::TurboQuantFit => FitFilter::All,
+        }
+    }
+}
+
+/// Filter by model availability / download readiness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AvailabilityFilter {
+    All,
+    HasGguf,   // Has GGUF download sources (unsloth, bartowski, etc.)
+    Installed, // Already installed in a local runtime
+}
+
+impl AvailabilityFilter {
+    pub fn label(&self) -> &str {
+        match self {
+            AvailabilityFilter::All => "All",
+            AvailabilityFilter::HasGguf => "GGUF Avail",
+            AvailabilityFilter::Installed => "Installed",
+        }
+    }
+
+    pub fn from_label(s: &str) -> Self {
+        match s {
+            "GGUF Avail" => AvailabilityFilter::HasGguf,
+            "Installed" => AvailabilityFilter::Installed,
+            _ => AvailabilityFilter::All,
+        }
+    }
+
+    pub fn next(&self) -> Self {
+        match self {
+            AvailabilityFilter::All => AvailabilityFilter::HasGguf,
+            AvailabilityFilter::HasGguf => AvailabilityFilter::Installed,
+            AvailabilityFilter::Installed => AvailabilityFilter::All,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TpFilter {
+    All,
+    Tp2,
+    Tp3,
+    Tp4,
+}
+
+impl TpFilter {
+    pub fn label(&self) -> &str {
+        match self {
+            TpFilter::All => "All",
+            TpFilter::Tp2 => "TP=2",
+            TpFilter::Tp3 => "TP=3",
+            TpFilter::Tp4 => "TP=4",
+        }
+    }
+
+    pub fn from_label(s: &str) -> Self {
+        match s {
+            "TP=2" => TpFilter::Tp2,
+            "TP=3" => TpFilter::Tp3,
+            "TP=4" => TpFilter::Tp4,
+            _ => TpFilter::All,
+        }
+    }
+
+    pub fn next(&self) -> Self {
+        match self {
+            TpFilter::All => TpFilter::Tp2,
+            TpFilter::Tp2 => TpFilter::Tp3,
+            TpFilter::Tp3 => TpFilter::Tp4,
+            TpFilter::Tp4 => TpFilter::All,
+        }
+    }
+
+    pub fn matches(&self, model: &llmfit_core::models::LlmModel) -> bool {
+        match self {
+            TpFilter::All => true,
+            TpFilter::Tp2 => model.supports_tp(2),
+            TpFilter::Tp3 => model.supports_tp(3),
+            TpFilter::Tp4 => model.supports_tp(4),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadProvider {
+    Ollama,
+    Mlx,
+    LlamaCpp,
+    DockerModelRunner,
+    LmStudio,
+    Vllm,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadCapability {
+    Unknown,
+    /// Bitfield: OLLAMA=1, LLAMACPP=2, DOCKER=4
+    Known(u8),
+}
+
+pub const DL_OLLAMA: u8 = 0b0001;
+pub const DL_LLAMACPP: u8 = 0b0010;
+pub const DL_DOCKER: u8 = 0b0100;
+pub const DL_LMSTUDIO: u8 = 0b1000;
+pub const DL_VLLM: u8 = 0b1_0000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActivePullProvider {
+    Ollama,
+    Mlx,
+    LlamaCpp,
+    DockerModelRunner,
+    LmStudio,
+    Vllm,
+}
+
+impl ActivePullProvider {
+    fn label(self) -> &'static str {
+        match self {
+            ActivePullProvider::Ollama => "Ollama",
+            ActivePullProvider::Mlx => "MLX",
+            ActivePullProvider::LlamaCpp => "llama.cpp",
+            ActivePullProvider::DockerModelRunner => "Docker",
+            ActivePullProvider::LmStudio => "LM Studio",
+            ActivePullProvider::Vllm => "vLLM",
+        }
+    }
+}
+
+fn sort_column_from_label(s: &str) -> SortColumn {
+    match s {
+        "Score" => SortColumn::Score,
+        "tok/s" => SortColumn::Tps,
+        "Params" => SortColumn::Params,
+        "Mem%" => SortColumn::MemPct,
+        "Ctx" => SortColumn::Ctx,
+        "Date" => SortColumn::ReleaseDate,
+        "Use" => SortColumn::UseCase,
+        "Provider" => SortColumn::Provider,
+        _ => SortColumn::Score,
+    }
+}
+
+/// Case-insensitive subsequence ("fuzzy") match: returns true when every
+/// character of `query` appears in `candidate` in order (not necessarily
+/// contiguous). An empty query matches everything.
+fn fuzzy_match(query: &str, candidate: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let mut q = query.chars().flat_map(char::to_lowercase).peekable();
+    for c in candidate.chars().flat_map(char::to_lowercase) {
+        if let Some(&qc) = q.peek() {
+            if c == qc {
+                q.next();
+            }
+        } else {
+            break;
+        }
+    }
+    q.peek().is_none()
+}
+
+/// Whether `name` is one of the currently selected entries of the provider filter.
+pub(crate) fn provider_selected(name: &str, providers: &[String], selected: &[bool]) -> bool {
+    providers
+        .iter()
+        .position(|p| p == name)
+        .and_then(|idx| selected.get(idx).copied())
+        .unwrap_or(false)
+}
+
+/// The GGUF-source provider that got this model through the provider filter,
+/// when the model's own provider is not selected.
+///
+/// The catalog lists base models (e.g. `Qwen/Qwen3-4B` from Alibaba) while the
+/// GGUF quants are published by others (unsloth, bartowski, ...), so filtering
+/// by a GGUF publisher surfaces rows whose own provider was never selected.
+/// Returns `None` when the primary provider is selected (nothing to attribute)
+/// or when nothing matched at all.
+pub(crate) fn matched_gguf_provider<'a>(
+    model: &'a LlmModel,
+    providers: &[String],
+    selected: &[bool],
+) -> Option<&'a str> {
+    if provider_selected(&model.provider, providers, selected) {
+        return None;
+    }
+    model
+        .gguf_sources
+        .iter()
+        .find(|gs| provider_selected(&gs.provider, providers, selected))
+        .map(|gs| gs.provider.as_str())
+}
+
+pub struct App {
+    pub should_quit: bool,
+    pub input_mode: InputMode,
+    pub search_query: String,
+    pub cursor_position: usize,
+
+    // Data
+    pub specs: SystemSpecs,
+    pub all_fits: Vec<ModelFit>,
+    pub filtered_fits: Vec<usize>, // indices into all_fits
+    pub providers: Vec<String>,
+    pub selected_providers: Vec<bool>,
+    pub use_cases: Vec<UseCase>,
+    pub selected_use_cases: Vec<bool>,
+    pub capabilities: Vec<Capability>,
+    pub selected_capabilities: Vec<bool>,
+
+    // Filters
+    pub fit_filter: FitFilter,
+    pub availability_filter: AvailabilityFilter,
+    pub tp_filter: TpFilter,
+    pub installed_first: bool,
+    pub sort_column: SortColumn,
+    pub sort_ascending: bool,
+
+    // Table state
+    pub selected_row: usize,
+    pub table_state: TableState,
+    pub table_follow_selection: bool,
+    pub last_model_click: Option<(std::time::Instant, usize, u16)>,
+    // TUI-only sort columns
+    pub header_sort_column: Option<usize>,
+
+    // Detail view
+    pub show_detail: bool,
+    pub show_compare: bool,
+    pub compare_mark_model: Option<String>,
+    pub show_multi_compare: bool,
+    pub compare_models: Vec<usize>, // indices into all_fits
+    pub compare_scroll: usize,      // horizontal scroll for multi-compare
+    pub show_plan: bool,
+    plan_model_idx: Option<usize>,
+    pub plan_field: PlanField,
+    pub plan_context_input: String,
+    pub plan_quant_input: String,
+    pub plan_kv_quant_input: String,
+    pub plan_target_tps_input: String,
+    pub plan_cursor_position: usize,
+    pub plan_estimate: Option<PlanEstimate>,
+    pub plan_error: Option<String>,
+
+    // Provider popup
+    pub provider_cursor: usize,
+    pub provider_search: String,
+    pub provider_search_cursor_position: usize,
+    pub use_case_cursor: usize,
+    pub capability_cursor: usize,
+    pub download_provider_cursor: usize,
+    pub download_provider_options: Vec<DownloadProvider>,
+    pub download_provider_model: Option<String>,
+
+    // Provider state
+    pub ollama_available: bool,
+    pub ollama_binary_available: bool,
+    pub installed: llmfit_core::analysis::InstalledIndex,
+    ollama: OllamaProvider,
+    pub mlx_available: bool,
+    mlx: MlxProvider,
+    pub llamacpp_available: bool,
+    pub llamacpp_detection_hint: String,
+    llamacpp: LlamaCppProvider,
+    pub docker_mr_available: bool,
+    pub docker_desktop_installed: bool,
+    docker_mr: DockerModelRunnerProvider,
+    pub lmstudio_available: bool,
+    pub lmstudio_app_installed: bool,
+    lmstudio: LmStudioProvider,
+    pub vllm_available: bool,
+    vllm: VllmProvider,
+    pub ramalama_available: bool,
+    ramalama: RamaLamaProvider,
+
+    // Download state
+    pub pull_active: Option<PullHandle>,
+    pub pull_status: Option<String>,
+    pub pull_percent: Option<f64>,
+    pub pull_model_name: Option<String>,
+    pull_provider: Option<ActivePullProvider>,
+    pub download_capabilities: HashMap<String, DownloadCapability>,
+    download_capability_inflight: HashSet<String>,
+    download_capability_tx: mpsc::Sender<(String, DownloadCapability)>,
+    download_capability_rx: mpsc::Receiver<(String, DownloadCapability)>,
+    /// Animation frame counter, incremented every tick while pulling.
+    pub tick_count: u64,
+    /// When true, the next 'd' press will confirm and start the download.
+    pub confirm_download: bool,
+
+    // Download manager view
+    pub show_downloads: bool,
+    pub dm_focus: DownloadManagerFocus,
+    pub download_history: DownloadHistory,
+    pub dm_history_cursor: usize,
+    pub dm_history_scroll: usize,
+    pub dm_confirm_delete: bool,
+    pub dm_editing_dir: bool,
+    pub dm_dir_input: String,
+    pub dm_dir_cursor: usize,
+
+    // Visual mode
+    pub visual_anchor: Option<usize>,
+
+    // Select mode
+    pub select_column: usize,
+
+    // Quant filter (popup)
+    pub quants: Vec<String>,
+    pub selected_quants: Vec<bool>,
+    pub quant_cursor: usize,
+
+    // RunMode filter (popup)
+    pub run_modes: Vec<String>,
+    pub selected_run_modes: Vec<bool>,
+    pub run_mode_cursor: usize,
+
+    // Params bucket filter (popup)
+    pub params_buckets: Vec<String>,
+    pub selected_params_buckets: Vec<bool>,
+    pub params_bucket_cursor: usize,
+
+    // License filter (popup)
+    pub licenses: Vec<String>,
+    pub selected_licenses: Vec<bool>,
+    pub license_cursor: usize,
+
+    // Runtime filter (popup)
+    pub runtimes: Vec<String>,
+    pub selected_runtimes: Vec<bool>,
+    pub runtime_cursor: usize,
+
+    // Help popup
+    pub help_scroll: usize,
+
+    // Hardware simulation
+    pub real_specs: SystemSpecs,
+    pub sim_active: bool,
+    pub sim_field: SimulationField,
+    pub sim_ram_input: String,
+    pub sim_vram_input: String,
+    pub sim_cpu_input: String,
+    pub sim_cursor_position: usize,
+    context_limit: Option<u32>,
+
+    // Theme
+    pub theme: Theme,
+
+    // Advanced Configuration
+    pub calc_config: CalcConfig,
+    /// What "reset" in the advanced-config editor goes back to: the config the
+    /// app was started with, so a `--profile` run resets to the profile rather
+    /// than to this host's defaults (issue #969).
+    calc_config_baseline: CalcConfig,
+    pub adv_config_field: AdvConfigField,
+    pub adv_config_cursor_position: usize,
+    pub adv_config_dirty: bool,
+    pub adv_config_efficiency_input: String,
+    pub adv_config_eff_factor_gpu: String,
+    pub adv_config_eff_factor_cpu_offload: String,
+    pub adv_config_eff_factor_moe: String,
+    pub adv_config_eff_factor_tp: String,
+    pub adv_config_eff_factor_cpu_only: String,
+    pub adv_config_context_cap_input: String,
+    pub adv_config_ddr_bandwidth_input: String,
+
+    // Filter Popup
+    pub filter_field: FilterPopupField,
+    pub filter_cursor_position: usize,
+    pub filter_params_min_input: String,
+    pub filter_params_max_input: String,
+    pub filter_mem_pct_min_input: String,
+    pub filter_mem_pct_max_input: String,
+    pub filter_sort_ascending: bool,
+
+    // Snapshot of filter state when popup is opened — restored on Esc.
+    filter_snapshot: Option<FilterSnapshot>,
+
+    /// How many models we silently dropped because they can't run on this
+    /// hardware — shown in the system bar so users aren't left wondering
+    /// why the list looks shorter than expected.
+    pub backend_hidden_count: usize,
+
+    // Benchmarks view (localmaxxing.com)
+    pub show_benchmarks: bool,
+    pub bench_entries: Vec<llmfit_core::benchmarks::LeaderboardEntry>,
+    pub bench_cursor: usize,
+    pub bench_scroll: usize,
+    pub bench_loading: bool,
+    pub bench_error: Option<String>,
+    pub bench_total: u64,
+    pub bench_api_key: Option<String>,
+    /// Label for the currently selected hardware (None = auto-detected).
+    pub bench_hw_label: Option<String>,
+    /// Index into HardwarePreset::all() when the picker is open.
+    pub bench_hw_picker_cursor: usize,
+    pub bench_hw_picker_open: bool,
+    /// `/` filter over the leaderboard rows (model, engine, quant, user).
+    pub bench_search_query: String,
+    /// True while the `/` search box is capturing keystrokes.
+    pub bench_search_active: bool,
+
+    // Live inference-bench view (llmfit bench — distinct from community benchmarks above)
+    pub show_bench: bool,
+    pub bench_model_status: Vec<BenchModelStatus>,
+    pub bench_results: Vec<quality::ModelQualityResult>,
+    pub bench_routing: Vec<quality::RoutingRecommendation>,
+    pub bench_runner_ups: Vec<quality::RoutingRecommendation>,
+    pub bench_running: bool,
+    pub bench_progress: String,
+    pub live_bench_scroll: usize,
+    pub bench_selected_row: usize,
+    pub bench_table_offset: usize,
+    pub bench_show_detail: bool,
+    pub bench_view_mode: BenchViewMode,
+    pub bench_confirm_quit: bool,
+    pub bench_tests_done: usize,
+    pub bench_tests_total: usize,
+    bench_rx: Option<mpsc::Receiver<BenchMsg>>,
+    /// Set to stop the running bench worker after its current test.
+    bench_cancel: Option<Arc<AtomicBool>>,
+    /// The view was reopened while a stop was pending: resume on `Stopped`.
+    bench_resume_after_stop: bool,
+    /// In-flight leaderboard fetch; the HTTP call runs on a worker thread so
+    /// a slow or unreachable API can't freeze the UI.
+    bench_fetch_rx:
+        Option<mpsc::Receiver<Result<llmfit_core::benchmarks::LeaderboardResponse, String>>>,
+
+    // Bench-offer modal (benchmark the selected model, optionally share as PR)
+    pub bench_offer_state: BenchOfferState,
+    pub bench_offer_share: bool,
+    /// Locally stored submissions that a share would also upload.
+    pub bench_offer_pending: usize,
+    /// Why sharing cannot work right now (no token and no OAuth client id);
+    /// `None` when sharing is possible. Checked when the modal opens so the
+    /// user learns about missing credentials before benchmarking.
+    pub bench_offer_share_unavailable: Option<String>,
+    /// HF-style name of the model being offered for benchmark.
+    pub bench_offer_model: String,
+    /// Providers that have the model installed (display names).
+    pub bench_offer_providers: Vec<&'static str>,
+    pub bench_offer_progress: String,
+    /// Device-flow authorization prompt: (user_code, verification_uri).
+    pub bench_offer_auth: Option<(String, String)>,
+    pub bench_offer_summary: Option<String>,
+    pub bench_offer_pr_url: Option<String>,
+    pub bench_offer_share_note: Option<String>,
+    pub bench_offer_error: Option<String>,
+    bench_offer_rx: Option<mpsc::Receiver<BenchOfferMsg>>,
+
+    // Background provider detection
+    provider_detection_rx: mpsc::Receiver<ProviderDetectionMsg>,
+    /// True while background provider detection is still in progress.
+    pub providers_loading: bool,
+}
+
+impl App {
+    /// Start the TUI with the calculation parameters a `--profile` implies.
+    ///
+    /// `profile_config` seeds [`App::calc_config`], so the opening sweep, every
+    /// rebuild, and the plan view all estimate against the profile's bandwidth
+    /// and efficiency instead of this host's (issue #969). `None` keeps the
+    /// estimator defaults, which is what the advanced-config editor starts from.
+    pub fn with_specs_context_and_config(
+        specs: SystemSpecs,
+        context_limit: Option<u32>,
+        profile_config: Option<CalcConfig>,
+    ) -> Self {
+        let real_specs = specs.clone();
+        let db = ModelDatabase::new();
+
+        // Detect llama.cpp synchronously (local filesystem check, fast)
+        let mut llamacpp = LlamaCppProvider::new();
+        if let Some(ref dir) = FilterConfig::load().download_dir {
+            let path = std::path::PathBuf::from(dir);
+            if path.is_dir() {
+                llamacpp.set_models_dir(path);
+            }
+        }
+        let llamacpp_available = llamacpp.is_available();
+        let llamacpp_detection_hint = llamacpp.detection_hint().to_string();
+        let (llamacpp_installed, llamacpp_installed_count) = llamacpp.installed_models_counted();
+
+        // Start with empty provider state — detection runs in background
+        let ollama = OllamaProvider::new();
+        let ollama_available = false;
+        let ollama_binary_available = false;
+        let mlx = MlxProvider::new();
+        let mlx_available = false;
+        let docker_mr = DockerModelRunnerProvider::new();
+        let docker_mr_available = false;
+        let docker_desktop_installed = false;
+        let lmstudio = LmStudioProvider::new();
+        let lmstudio_available = false;
+        let lmstudio_app_installed = false;
+        let vllm = VllmProvider::new();
+        let vllm_available = false;
+        let ramalama = RamaLamaProvider::new();
+        let ramalama_available = false;
+        let mut installed = llmfit_core::analysis::InstalledIndex::empty();
+        installed.llamacpp = llamacpp_installed;
+        installed.llamacpp_count = llamacpp_installed_count;
+
+        // Spawn background provider detection for network-based providers
+        let (provider_tx, provider_detection_rx) = mpsc::channel();
+        {
+            let tx = provider_tx.clone();
+            thread::spawn(move || {
+                let mut ollama = OllamaProvider::new();
+                let (available, installed, installed_count) = ollama.detect_with_installed();
+                let binary_available = command_exists("ollama");
+                let _ = tx.send(ProviderDetectionMsg::Ollama {
+                    available,
+                    binary_available,
+                    installed,
+                    installed_count,
+                    provider: ollama,
+                });
+            });
+        }
+        {
+            let tx = provider_tx.clone();
+            thread::spawn(move || {
+                let mlx = MlxProvider::new();
+                let (available, installed) = mlx.detect_with_installed();
+                let _ = tx.send(ProviderDetectionMsg::Mlx {
+                    available,
+                    installed,
+                });
+            });
+        }
+        {
+            let tx = provider_tx.clone();
+            thread::spawn(move || {
+                let docker_mr = DockerModelRunnerProvider::new();
+                let (available, installed, installed_count) = docker_mr.detect_with_installed();
+                // Distinguish "not installed" from "installed but Docker
+                // Desktop isn't running" (#731).
+                let app_installed = available || llmfit_core::providers::docker_desktop_installed();
+                let _ = tx.send(ProviderDetectionMsg::DockerMr {
+                    available,
+                    app_installed,
+                    installed,
+                    installed_count,
+                });
+            });
+        }
+        {
+            let tx = provider_tx.clone();
+            thread::spawn(move || {
+                let lmstudio = LmStudioProvider::new();
+                let (available, installed, installed_count) = lmstudio.detect_with_installed();
+                // Distinguish "not installed" from "installed but the local
+                // server isn't running" (#731).
+                let app_installed = available || llmfit_core::providers::lmstudio_app_installed();
+                let _ = tx.send(ProviderDetectionMsg::LmStudio {
+                    available,
+                    app_installed,
+                    installed,
+                    installed_count,
+                });
+            });
+        }
+        {
+            let tx = provider_tx.clone();
+            thread::spawn(move || {
+                let vllm = VllmProvider::new();
+                let (available, installed, installed_count) = vllm.detect_with_installed();
+                let _ = tx.send(ProviderDetectionMsg::Vllm {
+                    available,
+                    installed,
+                    installed_count,
+                });
+            });
+        }
+        {
+            let tx = provider_tx;
+            thread::spawn(move || {
+                let ramalama = RamaLamaProvider::new();
+                let (available, installed, installed_count) = ramalama.detect_with_installed();
+                let _ = tx.send(ProviderDetectionMsg::RamaLama {
+                    available,
+                    installed,
+                    installed_count,
+                });
+            });
+        }
+
+        // Track how many we're skipping so the UI can surface it.
+        let backend_hidden_count =
+            llmfit_core::analysis::backend_hidden_count(db.get_all_models(), &specs);
+
+        let calc_config = profile_config.unwrap_or_default();
+
+        // Only analyze models that can actually run on this hardware.
+        // Measured sources, most trustworthy first: your own runs, llmfit
+        // community submissions with matching CPU and GPU, localmaxxing presets.
+        let local_index = llmfit_core::share::LocalBenchIndex::load(&specs);
+        let community_index = llmfit_core::benchmarks::CommunityBenchIndex::for_specs(&specs);
+        let measured_index = llmfit_core::benchmarks::MeasuredTpsIndex::for_specs(&specs);
+        let mut all_fits: Vec<ModelFit> =
+            llmfit_core::analysis::rankable_models(db.get_all_models(), &specs)
+                .map(|m| {
+                    let mut fit = llmfit_core::analysis::analyze_with_optional_config(
+                        m,
+                        &specs,
+                        context_limit,
+                        Some(&calc_config),
+                    );
+                    fit.installed = installed.is_installed(m);
+                    let measured = local_index
+                        .as_ref()
+                        .and_then(|idx| idx.lookup(&m.name))
+                        .or_else(|| community_index.as_ref().and_then(|idx| idx.lookup(&m.name)))
+                        .or_else(|| {
+                            measured_index
+                                .as_ref()
+                                .and_then(|idx| idx.lookup(&m.name, &fit.best_quant))
+                        });
+                    fit.set_measured_tps(measured);
+                    fit
+                })
+                .collect();
+
+        // Calibrate formula estimates from the user's own benchmark runs.
+        llmfit_core::analysis::apply_local_calibration(&mut all_fits);
+
+        // Sort by fit level then RAM usage
+        all_fits = llmfit_core::fit::rank_models_by_fit(all_fits);
+
+        // Extract unique providers (including GGUF source providers)
+        let mut model_providers: Vec<String> = all_fits
+            .iter()
+            .flat_map(|f| {
+                let mut providers = vec![f.model.provider.clone()];
+                for gs in &f.model.gguf_sources {
+                    providers.push(gs.provider.clone());
+                }
+                providers
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        model_providers.sort();
+
+        let mut selected_providers = vec![true; model_providers.len()];
+        let model_use_cases = [
+            UseCase::General,
+            UseCase::Coding,
+            UseCase::Reasoning,
+            UseCase::Chat,
+            UseCase::Multimodal,
+            UseCase::Embedding,
+        ]
+        .into_iter()
+        .filter(|uc| all_fits.iter().any(|f| f.use_case == *uc))
+        .collect::<Vec<_>>();
+        let mut selected_use_cases = vec![true; model_use_cases.len()];
+
+        let model_capabilities = Capability::all().to_vec();
+        let mut selected_capabilities = vec![true; model_capabilities.len()];
+
+        // Extract unique quantizations
+        let mut model_quants: Vec<String> = all_fits
+            .iter()
+            .map(|f| f.best_quant.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        model_quants.sort();
+        let mut selected_quants = vec![true; model_quants.len()];
+
+        // Run modes
+        let model_run_modes = vec![
+            "GPU".to_string(),
+            "MoE".to_string(),
+            "CPU+GPU".to_string(),
+            "CPU".to_string(),
+        ];
+        let mut selected_run_modes = vec![true; model_run_modes.len()];
+
+        // Params buckets
+        let params_buckets = vec![
+            "<3B".to_string(),
+            "3-7B".to_string(),
+            "7-14B".to_string(),
+            "14-30B".to_string(),
+            "30-70B".to_string(),
+            "70B+".to_string(),
+        ];
+        let mut selected_params_buckets = vec![true; params_buckets.len()];
+
+        // Extract unique licenses (including "Unknown" for models without one)
+        let mut model_licenses: Vec<String> = all_fits
+            .iter()
+            .map(|f| {
+                f.model
+                    .license
+                    .clone()
+                    .unwrap_or_else(|| "Unknown".to_string())
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        // Move "Unknown" to the end if present
+        if let Some(pos) = model_licenses.iter().position(|l| l == "Unknown") {
+            let unknown = model_licenses.remove(pos);
+            model_licenses.push(unknown);
+        }
+        let mut selected_licenses = vec![true; model_licenses.len()];
+
+        // Static runtime options — filter by compatibility, not assigned runtime
+        let model_runtimes = vec![
+            "llama.cpp".to_string(),
+            "MLX".to_string(),
+            "vLLM".to_string(),
+        ];
+        let mut selected_runtimes = vec![true; model_runtimes.len()];
+
+        // ── Restore persisted filters ────────────────────────────────
+        let saved = FilterConfig::load();
+
+        let fit_filter = saved
+            .fit_filter
+            .as_deref()
+            .map(FitFilter::from_label)
+            .unwrap_or(FitFilter::All);
+        let availability_filter = saved
+            .availability_filter
+            .as_deref()
+            .map(AvailabilityFilter::from_label)
+            .unwrap_or(AvailabilityFilter::All);
+        let tp_filter = saved
+            .tp_filter
+            .as_deref()
+            .map(TpFilter::from_label)
+            .unwrap_or(TpFilter::All);
+        let sort_column = saved
+            .sort_column
+            .as_deref()
+            .map(sort_column_from_label)
+            .unwrap_or(SortColumn::Score);
+        let sort_ascending = saved.sort_ascending.unwrap_or(false);
+        let installed_first = saved.installed_first.unwrap_or(false);
+        let search_query = saved.search_query.clone().unwrap_or_default();
+        let cursor_position = search_query.len();
+
+        if let Some(ref map) = saved.providers {
+            FilterConfig::apply_map(&model_providers, &mut selected_providers, map);
+        }
+        if let Some(ref map) = saved.use_cases {
+            let names: Vec<String> = model_use_cases
+                .iter()
+                .map(|uc| uc.label().to_string())
+                .collect();
+            FilterConfig::apply_map(&names, &mut selected_use_cases, map);
+        }
+        if let Some(ref map) = saved.capabilities {
+            let names: Vec<String> = model_capabilities
+                .iter()
+                .map(|c| c.label().to_string())
+                .collect();
+            FilterConfig::apply_map(&names, &mut selected_capabilities, map);
+        }
+        if let Some(ref map) = saved.quants {
+            FilterConfig::apply_map(&model_quants, &mut selected_quants, map);
+        }
+        if let Some(ref map) = saved.run_modes {
+            FilterConfig::apply_map(&model_run_modes, &mut selected_run_modes, map);
+        }
+        if let Some(ref map) = saved.params_buckets {
+            FilterConfig::apply_map(&params_buckets, &mut selected_params_buckets, map);
+        }
+        if let Some(ref map) = saved.licenses {
+            FilterConfig::apply_map(&model_licenses, &mut selected_licenses, map);
+        }
+        if let Some(ref map) = saved.runtimes {
+            FilterConfig::apply_map(&model_runtimes, &mut selected_runtimes, map);
+        }
+
+        let filtered_count = all_fits.len();
+
+        let (download_capability_tx, download_capability_rx) = mpsc::channel();
+
+        let mut app = App {
+            should_quit: false,
+            input_mode: InputMode::Normal,
+            search_query,
+            cursor_position,
+            specs,
+            all_fits,
+            filtered_fits: (0..filtered_count).collect(),
+            providers: model_providers,
+            selected_providers,
+            use_cases: model_use_cases,
+            selected_use_cases,
+            capabilities: model_capabilities,
+            selected_capabilities,
+            fit_filter,
+            availability_filter,
+            tp_filter,
+            installed_first,
+            sort_column,
+            sort_ascending,
+            selected_row: 0,
+            table_state: TableState::default(),
+            table_follow_selection: true,
+            last_model_click: None,
+            header_sort_column: match saved.sort_column.as_deref() {
+                Some("Inst") => Some(1),
+                Some("Model") => Some(2),
+                Some("Quant") => Some(7),
+                Some("Disk") => Some(8),
+                Some("Mode") => Some(9),
+                Some("Fit") => Some(13),
+                _ => None,
+            },
+            show_detail: false,
+            show_compare: false,
+            compare_mark_model: None,
+            show_multi_compare: false,
+            compare_models: Vec::new(),
+            compare_scroll: 0,
+            show_plan: false,
+            plan_model_idx: None,
+            plan_field: PlanField::Context,
+            plan_context_input: String::new(),
+            plan_quant_input: String::new(),
+            plan_kv_quant_input: String::new(),
+            plan_target_tps_input: String::new(),
+            plan_cursor_position: 0,
+            plan_estimate: None,
+            plan_error: None,
+            provider_cursor: 0,
+            provider_search: String::new(),
+            provider_search_cursor_position: 0,
+            use_case_cursor: 0,
+            capability_cursor: 0,
+            download_provider_cursor: 0,
+            download_provider_options: Vec::new(),
+            download_provider_model: None,
+            ollama_available,
+            ollama_binary_available,
+            installed,
+            ollama,
+            mlx_available,
+            mlx,
+            llamacpp_available,
+            llamacpp_detection_hint,
+            llamacpp,
+            docker_mr_available,
+            docker_desktop_installed,
+            docker_mr,
+            lmstudio_available,
+            lmstudio_app_installed,
+            lmstudio,
+            vllm_available,
+            vllm,
+            ramalama_available,
+            ramalama,
+            pull_active: None,
+            pull_status: None,
+            pull_percent: None,
+            pull_model_name: None,
+            pull_provider: None,
+            download_capabilities: HashMap::new(),
+            download_capability_inflight: HashSet::new(),
+            download_capability_tx,
+            download_capability_rx,
+            tick_count: 0,
+            confirm_download: false,
+            show_downloads: false,
+            dm_focus: DownloadManagerFocus::History,
+            download_history: DownloadHistory::load(),
+            dm_history_cursor: 0,
+            dm_history_scroll: 0,
+            dm_confirm_delete: false,
+            dm_editing_dir: false,
+            dm_dir_input: String::new(),
+            dm_dir_cursor: 0,
+            visual_anchor: None,
+            select_column: 2, // start on Model column
+            quants: model_quants,
+            selected_quants,
+            quant_cursor: 0,
+            run_modes: model_run_modes,
+            selected_run_modes,
+            run_mode_cursor: 0,
+            params_buckets,
+            selected_params_buckets,
+            params_bucket_cursor: 0,
+            licenses: model_licenses,
+            selected_licenses,
+            license_cursor: 0,
+            runtimes: model_runtimes,
+            selected_runtimes,
+            runtime_cursor: 0,
+            help_scroll: 0,
+            real_specs,
+            sim_active: false,
+            sim_field: SimulationField::Ram,
+            sim_ram_input: String::new(),
+            sim_vram_input: String::new(),
+            sim_cpu_input: String::new(),
+            sim_cursor_position: 0,
+            context_limit,
+            theme: Theme::load(),
+            backend_hidden_count,
+            // Advanced configuration: seeded from `--profile` when given,
+            // otherwise the estimator defaults. The popup re-reads every input
+            // from `calc_config` when it opens.
+            adv_config_efficiency_input: format!("{:.2}", calc_config.efficiency),
+            adv_config_eff_factor_gpu: format!("{:.2}", calc_config.run_mode_factors.gpu),
+            adv_config_eff_factor_cpu_offload: format!(
+                "{:.2}",
+                calc_config.run_mode_factors.cpu_offload
+            ),
+            adv_config_eff_factor_moe: format!("{:.2}", calc_config.run_mode_factors.moe_offload),
+            adv_config_eff_factor_tp: format!(
+                "{:.2}",
+                calc_config.run_mode_factors.tensor_parallel
+            ),
+            adv_config_eff_factor_cpu_only: format!("{:.2}", calc_config.run_mode_factors.cpu_only),
+            adv_config_context_cap_input: match calc_config.context_cap {
+                Some(cap) => cap.to_string(),
+                None => String::new(),
+            },
+            adv_config_ddr_bandwidth_input: match calc_config.ddr_bandwidth_gbps {
+                Some(bw) => format!("{bw:.0}"),
+                None => String::new(),
+            },
+            calc_config_baseline: calc_config.clone(),
+            calc_config,
+            adv_config_field: AdvConfigField::Efficiency,
+            adv_config_cursor_position: 0,
+            adv_config_dirty: false,
+            // Filter popup defaults
+            filter_field: FilterPopupField::ParamsMin,
+            filter_cursor_position: 0,
+            filter_params_min_input: String::new(),
+            filter_params_max_input: String::new(),
+            filter_mem_pct_min_input: String::new(),
+            filter_mem_pct_max_input: String::new(),
+            filter_sort_ascending: sort_ascending,
+            filter_snapshot: None,
+            // Benchmarks
+            show_benchmarks: false,
+            bench_entries: Vec::new(),
+            bench_cursor: 0,
+            bench_scroll: 0,
+            bench_loading: false,
+            bench_error: None,
+            bench_total: 0,
+            bench_api_key: std::env::var("LOCALMAXXING_API_KEY").ok(),
+            bench_hw_label: None,
+            bench_hw_picker_cursor: 0,
+            bench_hw_picker_open: false,
+            bench_search_query: String::new(),
+            bench_search_active: false,
+            // Live inference-bench view
+            show_bench: false,
+            bench_model_status: Vec::new(),
+            bench_results: Vec::new(),
+            bench_routing: Vec::new(),
+            bench_runner_ups: Vec::new(),
+            bench_running: false,
+            bench_progress: String::new(),
+            live_bench_scroll: 0,
+            bench_selected_row: 0,
+            bench_table_offset: 0,
+            bench_show_detail: false,
+            bench_view_mode: BenchViewMode::Results,
+            bench_confirm_quit: false,
+            bench_tests_done: 0,
+            bench_tests_total: 0,
+            bench_rx: None,
+            bench_cancel: None,
+            bench_resume_after_stop: false,
+            bench_fetch_rx: None,
+            // Bench-offer modal
+            bench_offer_state: BenchOfferState::Offer,
+            bench_offer_share: false,
+            bench_offer_pending: 0,
+            bench_offer_share_unavailable: None,
+            bench_offer_model: String::new(),
+            bench_offer_providers: Vec::new(),
+            bench_offer_progress: String::new(),
+            bench_offer_auth: None,
+            bench_offer_summary: None,
+            bench_offer_pr_url: None,
+            bench_offer_share_note: None,
+            bench_offer_error: None,
+            bench_offer_rx: None,
+            provider_detection_rx,
+            providers_loading: true,
+        };
+
+        // Restore persisted range filters
+        let saved = FilterConfig::load();
+        if let Some(ref v) = saved.filter_params_min {
+            app.filter_params_min_input = v.clone();
+        }
+        if let Some(ref v) = saved.filter_params_max {
+            app.filter_params_max_input = v.clone();
+        }
+        if let Some(ref v) = saved.filter_mem_pct_min {
+            app.filter_mem_pct_min_input = v.clone();
+        }
+        if let Some(ref v) = saved.filter_mem_pct_max {
+            app.filter_mem_pct_max_input = v.clone();
+        }
+
+        app.apply_filters();
+        app.re_sort();
+        app.preselect_initial_best_fit();
+        app.enqueue_capability_probes_for_visible(24);
+        app
+    }
+
+    fn preselect_initial_best_fit(&mut self) {
+        self.selected_row = Self::initial_best_fit_row(&self.filtered_fits, &self.all_fits);
+        self.table_state.select(if self.filtered_fits.is_empty() {
+            None
+        } else {
+            Some(self.selected_row)
+        });
+    }
+
+    fn initial_best_fit_row(filtered_fits: &[usize], all_fits: &[ModelFit]) -> usize {
+        filtered_fits
+            .iter()
+            .enumerate()
+            .filter_map(|(row, &fit_idx)| {
+                let fit = all_fits.get(fit_idx)?;
+                matches!(fit.fit_level, FitLevel::Perfect | FitLevel::Good).then_some((row, fit))
+            })
+            .max_by(|(_, a), (_, b)| {
+                a.score
+                    .partial_cmp(&b.score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map(|(row, _)| row)
+            .unwrap_or(0)
+    }
+
+    /// Persist the current filter state to disk.
+    pub fn save_filters(&self) {
+        let use_case_names: Vec<String> = self
+            .use_cases
+            .iter()
+            .map(|uc| uc.label().to_string())
+            .collect();
+        let capability_names: Vec<String> = self
+            .capabilities
+            .iter()
+            .map(|c| c.label().to_string())
+            .collect();
+
+        let config = FilterConfig {
+            fit_filter: Some(self.fit_filter.label().to_string()),
+            availability_filter: Some(self.availability_filter.label().to_string()),
+            tp_filter: Some(self.tp_filter.label().to_string()),
+            sort_column: Some(self.table_sort_label().to_string()),
+            sort_ascending: Some(self.sort_ascending),
+            installed_first: Some(self.installed_first),
+            search_query: if self.search_query.is_empty() {
+                None
+            } else {
+                Some(self.search_query.clone())
+            },
+            providers: Some(FilterConfig::build_map(
+                &self.providers,
+                &self.selected_providers,
+            )),
+            use_cases: Some(FilterConfig::build_map(
+                &use_case_names,
+                &self.selected_use_cases,
+            )),
+            capabilities: Some(FilterConfig::build_map(
+                &capability_names,
+                &self.selected_capabilities,
+            )),
+            quants: Some(FilterConfig::build_map(&self.quants, &self.selected_quants)),
+            run_modes: Some(FilterConfig::build_map(
+                &self.run_modes,
+                &self.selected_run_modes,
+            )),
+            params_buckets: Some(FilterConfig::build_map(
+                &self.params_buckets,
+                &self.selected_params_buckets,
+            )),
+            licenses: Some(FilterConfig::build_map(
+                &self.licenses,
+                &self.selected_licenses,
+            )),
+            runtimes: Some(FilterConfig::build_map(
+                &self.runtimes,
+                &self.selected_runtimes,
+            )),
+            // Range filters
+            filter_params_min: if self.filter_params_min_input.is_empty() {
+                None
+            } else {
+                Some(self.filter_params_min_input.clone())
+            },
+            filter_params_max: if self.filter_params_max_input.is_empty() {
+                None
+            } else {
+                Some(self.filter_params_max_input.clone())
+            },
+            filter_mem_pct_min: if self.filter_mem_pct_min_input.is_empty() {
+                None
+            } else {
+                Some(self.filter_mem_pct_min_input.clone())
+            },
+            filter_mem_pct_max: if self.filter_mem_pct_max_input.is_empty() {
+                None
+            } else {
+                Some(self.filter_mem_pct_max_input.clone())
+            },
+            // Preserve existing download_dir setting
+            download_dir: FilterConfig::load().download_dir,
+        };
+        config.save();
+    }
+
+    pub fn apply_filters(&mut self) {
+        let query = self.search_query.to_lowercase();
+        // Split query into space-separated terms for fuzzy matching
+        let terms: Vec<&str> = query.split_whitespace().collect();
+
+        let term_matches_model = |term: &str, fit: &ModelFit| -> bool {
+            if fit.model.name.to_lowercase().contains(term) {
+                return true;
+            }
+            if fit.model.provider.to_lowercase().contains(term) {
+                return true;
+            }
+            if fit.model.parameter_count.to_lowercase().contains(term) {
+                return true;
+            }
+            if fit.model.use_case.to_lowercase().contains(term) {
+                return true;
+            }
+            if fit.use_case.label().to_lowercase().contains(term) {
+                return true;
+            }
+            if fit
+                .model
+                .capabilities
+                .iter()
+                .any(|c| c.label().to_lowercase().contains(term))
+            {
+                return true;
+            }
+            if let Some(lic) = &fit.model.license {
+                if lic.to_lowercase().contains(term) {
+                    return true;
+                }
+            }
+            fit.model.gguf_sources.iter().any(|gs| {
+                gs.repo.to_lowercase().contains(term) || gs.provider.to_lowercase().contains(term)
+            })
+        };
+
+        self.filtered_fits = self
+            .all_fits
+            .iter()
+            .enumerate()
+            .filter(|(_, fit)| {
+                // Search filter: all terms must match (fuzzy/AND logic)
+                let matches_search = if terms.is_empty() {
+                    true
+                } else {
+                    terms.iter().all(|term| term_matches_model(term, fit))
+                };
+
+                // Provider filter (check primary provider and GGUF source providers)
+                let matches_provider = matches_provider_filter(&fit.model, |provider| {
+                    provider_selected(provider, &self.providers, &self.selected_providers)
+                });
+                let use_case_idx = self.use_cases.iter().position(|uc| *uc == fit.use_case);
+                let matches_use_case = use_case_idx
+                    .map(|idx| self.selected_use_cases[idx])
+                    .unwrap_or(true);
+
+                // Hide MLX-only models on non-Apple Silicon systems
+                let is_apple_silicon = self.specs.backend
+                    == llmfit_core::hardware::GpuBackend::Metal
+                    && self.specs.unified_memory;
+                if fit.model.is_mlx_only() && !is_apple_silicon {
+                    return false;
+                }
+
+                // Fit filter
+                let matches_fit = match self.fit_filter {
+                    FitFilter::All => true,
+                    FitFilter::Perfect => fit.fit_level == FitLevel::Perfect,
+                    FitFilter::Good => fit.fit_level == FitLevel::Good,
+                    FitFilter::Marginal => fit.fit_level == FitLevel::Marginal,
+                    FitFilter::TooTight => fit.fit_level == FitLevel::TooTight,
+                    FitFilter::TurboQuantFit => fit.fits_with_turboquant,
+                    FitFilter::Runnable => fit.fit_level != FitLevel::TooTight,
+                };
+
+                // Availability filter
+                let matches_availability = match self.availability_filter {
+                    AvailabilityFilter::All => true,
+                    AvailabilityFilter::HasGguf => !fit.model.gguf_sources.is_empty(),
+                    AvailabilityFilter::Installed => fit.installed,
+                };
+
+                // Capability filter
+                let matches_capability = {
+                    let all_selected = self.selected_capabilities.iter().all(|&s| s);
+                    if all_selected {
+                        true
+                    } else {
+                        self.capabilities
+                            .iter()
+                            .zip(self.selected_capabilities.iter())
+                            .filter(|(_, sel)| **sel)
+                            .any(|(cap, _)| fit.model.capabilities.contains(cap))
+                    }
+                };
+
+                // Quant filter
+                let matches_quant = {
+                    let all_selected = self.selected_quants.iter().all(|&s| s);
+                    if all_selected {
+                        true
+                    } else {
+                        self.quants
+                            .iter()
+                            .zip(self.selected_quants.iter())
+                            .any(|(q, &sel)| sel && *q == fit.best_quant)
+                    }
+                };
+
+                // RunMode filter
+                let matches_run_mode = {
+                    let all_selected = self.selected_run_modes.iter().all(|&s| s);
+                    if all_selected {
+                        true
+                    } else {
+                        let mode_text = fit.run_mode_text();
+                        self.run_modes
+                            .iter()
+                            .zip(self.selected_run_modes.iter())
+                            .any(|(m, &sel)| sel && *m == mode_text)
+                    }
+                };
+
+                // Params bucket filter
+                let matches_params_bucket = {
+                    let all_selected = self.selected_params_buckets.iter().all(|&s| s);
+                    if all_selected {
+                        true
+                    } else {
+                        let params = fit.model.params_b();
+                        let bucket_idx = if params < 3.0 {
+                            0
+                        } else if params < 7.0 {
+                            1
+                        } else if params < 14.0 {
+                            2
+                        } else if params < 30.0 {
+                            3
+                        } else if params < 70.0 {
+                            4
+                        } else {
+                            5
+                        };
+                        self.selected_params_buckets
+                            .get(bucket_idx)
+                            .copied()
+                            .unwrap_or(true)
+                    }
+                };
+
+                let matches_tp = self.tp_filter.matches(&fit.model);
+
+                // License filter
+                let matches_license = {
+                    let all_selected = self.selected_licenses.iter().all(|&s| s);
+                    if all_selected || self.licenses.is_empty() {
+                        true
+                    } else {
+                        let model_lic = fit.model.license.as_deref().unwrap_or("Unknown");
+                        self.licenses
+                            .iter()
+                            .zip(self.selected_licenses.iter())
+                            .any(|(l, &sel)| sel && l == model_lic)
+                    }
+                };
+
+                // Runtime filter — match by compatibility, not assigned runtime
+                let matches_runtime = {
+                    let all_selected = self.selected_runtimes.iter().all(|&s| s);
+                    if all_selected {
+                        true
+                    } else {
+                        let is_apple_silicon = self.specs.backend
+                            == llmfit_core::hardware::GpuBackend::Metal
+                            && self.specs.unified_memory;
+                        // Determine which runtimes this model is compatible with
+                        let compat_llamacpp =
+                            !fit.model.is_mlx_only() && !fit.model.is_prequantized();
+                        let compat_mlx = is_apple_silicon
+                            && (fit.model.is_mlx_model()
+                                || (!fit.model.is_prequantized()
+                                    && !fit.model.gguf_sources.is_empty()));
+                        let compat_vllm = fit.model.is_prequantized();
+                        // Check if any selected runtime matches
+                        self.runtimes
+                            .iter()
+                            .zip(self.selected_runtimes.iter())
+                            .any(|(r, &sel)| {
+                                sel && match r.as_str() {
+                                    "llama.cpp" => compat_llamacpp,
+                                    "MLX" => compat_mlx,
+                                    "vLLM" => compat_vllm,
+                                    _ => false,
+                                }
+                            })
+                    }
+                };
+
+                // Params range filter
+                let matches_params_range = {
+                    let params_b = fit.model.params_b();
+                    let min_ok = self.filter_params_min_input.is_empty()
+                        || params_b >= self.filter_params_min_input.parse::<f64>().unwrap_or(0.0);
+                    let max_ok = self.filter_params_max_input.is_empty()
+                        || params_b
+                            <= self
+                                .filter_params_max_input
+                                .parse::<f64>()
+                                .unwrap_or(f64::MAX);
+                    min_ok && max_ok
+                };
+
+                // Memory % range filter
+                let matches_mem_range = {
+                    let mem_pct = fit.utilization_pct;
+                    let min_ok = self.filter_mem_pct_min_input.is_empty()
+                        || mem_pct >= self.filter_mem_pct_min_input.parse::<f64>().unwrap_or(0.0);
+                    let max_ok = self.filter_mem_pct_max_input.is_empty()
+                        || mem_pct
+                            <= self
+                                .filter_mem_pct_max_input
+                                .parse::<f64>()
+                                .unwrap_or(f64::MAX);
+                    min_ok && max_ok
+                };
+
+                matches_search
+                    && matches_provider
+                    && matches_use_case
+                    && matches_fit
+                    && matches_availability
+                    && matches_capability
+                    && matches_quant
+                    && matches_run_mode
+                    && matches_params_bucket
+                    && matches_tp
+                    && matches_license
+                    && matches_runtime
+                    && matches_params_range
+                    && matches_mem_range
+            })
+            .map(|(i, _)| i)
+            .collect();
+
+        self.table_follow_selection = true;
+        self.last_model_click = None;
+        // Clamp selection
+        if self.filtered_fits.is_empty() {
+            self.selected_row = 0;
+        } else if self.selected_row >= self.filtered_fits.len() {
+            self.selected_row = self.filtered_fits.len() - 1;
+        }
+        self.enqueue_capability_probes_for_visible(24);
+    }
+
+    pub fn selected_fit(&self) -> Option<&ModelFit> {
+        self.filtered_fits
+            .get(self.selected_row)
+            .map(|&idx| &self.all_fits[idx])
+    }
+
+    pub fn move_up(&mut self) {
+        self.table_follow_selection = true;
+        self.confirm_download = false;
+        if self.selected_row > 0 {
+            self.selected_row -= 1;
+        }
+        self.enqueue_capability_probes_for_visible(24);
+    }
+
+    pub fn move_down(&mut self) {
+        self.table_follow_selection = true;
+        self.confirm_download = false;
+        if !self.filtered_fits.is_empty() && self.selected_row < self.filtered_fits.len() - 1 {
+            self.selected_row += 1;
+        }
+        self.enqueue_capability_probes_for_visible(24);
+    }
+
+    pub fn page_up(&mut self) {
+        self.table_follow_selection = true;
+        self.confirm_download = false;
+        self.selected_row = self.selected_row.saturating_sub(10);
+        self.enqueue_capability_probes_for_visible(24);
+    }
+
+    pub fn page_down(&mut self) {
+        self.table_follow_selection = true;
+        self.confirm_download = false;
+        if !self.filtered_fits.is_empty() {
+            self.selected_row = (self.selected_row + 10).min(self.filtered_fits.len() - 1);
+        }
+        self.enqueue_capability_probes_for_visible(24);
+    }
+
+    pub fn half_page_up(&mut self) {
+        self.table_follow_selection = true;
+        self.selected_row = self.selected_row.saturating_sub(5);
+        self.enqueue_capability_probes_for_visible(24);
+    }
+
+    pub fn half_page_down(&mut self) {
+        self.table_follow_selection = true;
+        if !self.filtered_fits.is_empty() {
+            self.selected_row = (self.selected_row + 5).min(self.filtered_fits.len() - 1);
+        }
+        self.enqueue_capability_probes_for_visible(24);
+    }
+
+    pub fn cycle_top_bottom(&mut self) {
+        self.table_follow_selection = true;
+        if !self.filtered_fits.is_empty() && self.selected_row == self.filtered_fits.len() - 1 {
+            self.selected_row = 0;
+        } else {
+            self.selected_row = self.filtered_fits.len().saturating_sub(1);
+        }
+        self.enqueue_capability_probes_for_visible(24);
+    }
+
+    pub fn cycle_fit_filter(&mut self) {
+        self.fit_filter = self.fit_filter.next();
+        self.apply_filters();
+    }
+
+    pub fn cycle_availability_filter(&mut self) {
+        self.availability_filter = self.availability_filter.next();
+        self.apply_filters();
+    }
+
+    pub fn cycle_tp_filter(&mut self) {
+        self.tp_filter = self.tp_filter.next();
+        self.apply_filters();
+    }
+
+    /// Returns true when any filter beyond the fit-level filter is active
+    /// (range filters, sub-selection popups, search, etc.).
+    pub fn has_advanced_filters_active(&self) -> bool {
+        let has_range = !self.filter_params_min_input.is_empty()
+            || !self.filter_params_max_input.is_empty()
+            || !self.filter_mem_pct_min_input.is_empty()
+            || !self.filter_mem_pct_max_input.is_empty();
+        let has_search = !self.search_query.is_empty();
+        let has_provider_filter = !self.selected_providers.iter().all(|&s| s);
+        let has_use_case_filter = !self.selected_use_cases.iter().all(|&s| s);
+        let has_capability_filter = !self.selected_capabilities.iter().all(|&s| s);
+        let has_quant_filter = !self.selected_quants.iter().all(|&s| s);
+        let has_run_mode_filter = !self.selected_run_modes.iter().all(|&s| s);
+        let has_params_bucket_filter = !self.selected_params_buckets.iter().all(|&s| s);
+        let has_license_filter = !self.selected_licenses.iter().all(|&s| s);
+        let has_runtime_filter = !self.selected_runtimes.iter().all(|&s| s);
+        has_range
+            || has_search
+            || has_provider_filter
+            || has_use_case_filter
+            || has_capability_filter
+            || has_quant_filter
+            || has_run_mode_filter
+            || has_params_bucket_filter
+            || has_license_filter
+            || has_runtime_filter
+    }
+
+    /// Human-readable labels for the active advanced range filters from the
+    /// `F` popup, e.g. `["≤2B", "mem≥50%"]`. Empty when no range is set.
+    /// These constrain every fit category, so the UI shows them explicitly
+    /// rather than as a cryptic marker.
+    pub fn advanced_range_labels(&self) -> Vec<String> {
+        fn range(min: &str, max: &str, prefix: &str, unit: &str) -> Option<String> {
+            match (min.is_empty(), max.is_empty()) {
+                (false, false) => Some(format!("{prefix}{min}–{max}{unit}")),
+                (false, true) => Some(format!("{prefix}≥{min}{unit}")),
+                (true, false) => Some(format!("{prefix}≤{max}{unit}")),
+                (true, true) => None,
+            }
+        }
+        [
+            range(
+                &self.filter_params_min_input,
+                &self.filter_params_max_input,
+                "",
+                "B",
+            ),
+            range(
+                &self.filter_mem_pct_min_input,
+                &self.filter_mem_pct_max_input,
+                "mem",
+                "%",
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    pub fn cycle_sort_column(&mut self) {
+        self.header_sort_column = None;
+        self.sort_column = self.sort_column.next();
+        self.sort_ascending = false;
+        self.re_sort();
+    }
+
+    pub fn cycle_theme(&mut self) {
+        self.theme = self.theme.next();
+        self.theme.save();
+    }
+
+    pub fn enter_search(&mut self) {
+        self.input_mode = InputMode::Search;
+    }
+
+    pub fn exit_search(&mut self) {
+        self.input_mode = InputMode::Normal;
+    }
+
+    pub fn search_input(&mut self, c: char) {
+        self.search_query.insert(self.cursor_position, c);
+        self.cursor_position += c.len_utf8();
+        // Changing the query should snap the list back to the top so all
+        // matches are visible regardless of the prior cursor position.
+        self.selected_row = 0;
+        self.apply_filters();
+    }
+
+    pub fn search_backspace(&mut self) {
+        if self.cursor_position > 0 {
+            let prev = previous_grapheme_boundary(&self.search_query, self.cursor_position);
+            self.search_query.drain(prev..self.cursor_position);
+            self.cursor_position = prev;
+            self.selected_row = 0;
+            self.apply_filters();
+        }
+    }
+
+    pub fn search_delete(&mut self) {
+        if self.cursor_position < self.search_query.len() {
+            let next = next_grapheme_boundary(&self.search_query, self.cursor_position);
+            self.search_query.drain(self.cursor_position..next);
+            self.selected_row = 0;
+            self.apply_filters();
+        }
+    }
+
+    pub fn search_cursor_left(&mut self) {
+        if self.cursor_position > 0 {
+            self.cursor_position =
+                previous_grapheme_boundary(&self.search_query, self.cursor_position);
+        }
+    }
+
+    pub fn search_cursor_right(&mut self) {
+        if self.cursor_position < self.search_query.len() {
+            self.cursor_position = next_grapheme_boundary(&self.search_query, self.cursor_position);
+        }
+    }
+
+    pub fn clear_search(&mut self) {
+        self.search_query.clear();
+        self.cursor_position = 0;
+        self.selected_row = 0;
+        self.apply_filters();
+    }
+
+    pub fn toggle_downloads(&mut self) {
+        self.show_plan = false;
+        self.show_compare = false;
+        self.show_multi_compare = false;
+        self.show_detail = false;
+        self.show_benchmarks = false;
+        self.show_downloads = !self.show_downloads;
+        if self.show_downloads {
+            self.input_mode = InputMode::DownloadManager;
+            self.dm_focus = DownloadManagerFocus::History;
+            self.dm_confirm_delete = false;
+            self.dm_editing_dir = false;
+        } else {
+            self.input_mode = InputMode::Normal;
+        }
+    }
+
+    pub fn close_downloads(&mut self) {
+        self.show_downloads = false;
+        self.dm_confirm_delete = false;
+        self.dm_editing_dir = false;
+        self.input_mode = InputMode::Normal;
+    }
+
+    pub fn llamacpp_models_dir(&self) -> &std::path::Path {
+        self.llamacpp.models_dir()
+    }
+
+    pub fn start_editing_download_dir(&mut self) {
+        self.dm_dir_input = self.llamacpp.models_dir().display().to_string();
+        self.dm_dir_cursor = self.dm_dir_input.len();
+        self.dm_editing_dir = true;
+    }
+
+    pub fn insert_dm_dir_char(&mut self, c: char) {
+        self.dm_dir_cursor = floor_char_boundary(&self.dm_dir_input, self.dm_dir_cursor);
+        self.dm_dir_input.insert(self.dm_dir_cursor, c);
+        self.dm_dir_cursor += c.len_utf8();
+    }
+
+    pub fn dm_dir_backspace(&mut self) {
+        self.dm_dir_cursor = floor_char_boundary(&self.dm_dir_input, self.dm_dir_cursor);
+        if self.dm_dir_cursor > 0 {
+            let prev = previous_grapheme_boundary(&self.dm_dir_input, self.dm_dir_cursor);
+            self.dm_dir_input.drain(prev..self.dm_dir_cursor);
+            self.dm_dir_cursor = prev;
+        }
+    }
+
+    pub fn dm_dir_delete(&mut self) {
+        self.dm_dir_cursor = floor_char_boundary(&self.dm_dir_input, self.dm_dir_cursor);
+        if self.dm_dir_cursor < self.dm_dir_input.len() {
+            let next = next_grapheme_boundary(&self.dm_dir_input, self.dm_dir_cursor);
+            self.dm_dir_input.drain(self.dm_dir_cursor..next);
+        }
+    }
+
+    pub fn dm_dir_cursor_left(&mut self) {
+        if self.dm_dir_cursor > 0 {
+            self.dm_dir_cursor = previous_grapheme_boundary(&self.dm_dir_input, self.dm_dir_cursor);
+        }
+    }
+
+    pub fn dm_dir_cursor_right(&mut self) {
+        self.dm_dir_cursor = floor_char_boundary(&self.dm_dir_input, self.dm_dir_cursor);
+        if self.dm_dir_cursor < self.dm_dir_input.len() {
+            self.dm_dir_cursor = next_grapheme_boundary(&self.dm_dir_input, self.dm_dir_cursor);
+        }
+    }
+
+    pub fn dm_dir_clear(&mut self) {
+        self.dm_dir_input.clear();
+        self.dm_dir_cursor = 0;
+    }
+
+    pub fn apply_download_dir(&mut self) {
+        let path = std::path::PathBuf::from(&self.dm_dir_input);
+        if let Err(e) = std::fs::create_dir_all(&path) {
+            self.pull_status = Some(format!("Invalid path: {}", e));
+            return;
+        }
+        self.llamacpp.set_models_dir(path);
+        self.pull_status = Some(format!("Models dir set to: {}", self.dm_dir_input));
+        // Persist via FilterConfig
+        let mut saved = FilterConfig::load();
+        saved.download_dir = Some(self.dm_dir_input.clone());
+        saved.save();
+        self.refresh_installed();
+    }
+
+    pub fn delete_selected_download(&mut self) {
+        let len = self.download_history.records.len();
+        if len == 0 || self.dm_history_cursor >= len {
+            return;
+        }
+        // History is displayed newest-first, so map display index to records index
+        let actual_idx = len - 1 - self.dm_history_cursor;
+        let record = &self.download_history.records[actual_idx];
+        let provider_name = record.provider.clone();
+        let model_name = record.model_name.clone();
+        let file_path = record.file_path.clone();
+        let was_error = matches!(record.result, DownloadResult::Error(_));
+
+        // For failed downloads, just remove the history entry — there's nothing
+        // on disk or in the provider to clean up.
+        if was_error {
+            self.pull_status = Some(format!("Removed {} from history", model_name));
+            self.download_history.remove(actual_idx);
+            self.clamp_dm_cursor();
+            return;
+        }
+
+        // For successful downloads, attempt provider-level deletion
+        let result = match provider_name.as_str() {
+            "Ollama" => self.ollama.delete_model(&model_name),
+            "llama.cpp" => {
+                if let Some(ref path) = file_path {
+                    let p = std::path::Path::new(path);
+                    if p.exists() {
+                        std::fs::remove_file(p).map_err(|e| format!("Failed to delete file: {}", e))
+                    } else {
+                        Err("File not found on disk".to_string())
+                    }
+                } else {
+                    // Try matching by name in the models dir
+                    self.llamacpp.delete_model(&model_name)
+                }
+            }
+            _ => Err(format!("Deletion not supported for {}", provider_name)),
+        };
+
+        match result {
+            Ok(()) => {
+                self.pull_status = Some(format!("Deleted {}", model_name));
+                self.download_history.remove(actual_idx);
+                self.clamp_dm_cursor();
+                self.refresh_installed();
+            }
+            Err(e) => {
+                self.pull_status = Some(format!("Delete failed: {}", e));
+            }
+        }
+    }
+
+    fn clamp_dm_cursor(&mut self) {
+        let len = self.download_history.records.len();
+        if len == 0 {
+            self.dm_history_cursor = 0;
+        } else if self.dm_history_cursor >= len {
+            self.dm_history_cursor = len - 1;
+        }
+    }
+
+    pub fn toggle_detail(&mut self) {
+        self.show_plan = false;
+        self.show_compare = false;
+        self.show_downloads = false;
+        self.show_benchmarks = false;
+        self.show_detail = !self.show_detail;
+    }
+
+    pub fn mark_selected_for_compare(&mut self) {
+        let Some(model_name) = self.selected_fit().map(|fit| fit.model.name.clone()) else {
+            self.pull_status = Some("No selected model to mark".to_string());
+            return;
+        };
+        self.compare_mark_model = Some(model_name.clone());
+        self.pull_status = Some(format!("Marked '{}' for compare", model_name));
+    }
+
+    pub fn clear_compare_mark(&mut self) {
+        self.compare_mark_model = None;
+        self.show_compare = false;
+        self.pull_status = Some("Cleared compare mark".to_string());
+    }
+
+    pub fn copy_selected_model_name(&mut self) {
+        let Some(fit) = self.selected_fit() else {
+            self.pull_status = Some("No model selected".to_string());
+            return;
+        };
+        let name = fit.model.name.clone();
+        match arboard::Clipboard::new() {
+            Ok(mut clipboard) => match clipboard.set_text(&name) {
+                Ok(()) => self.pull_status = Some(format!("Copied '{}' to clipboard", name)),
+                Err(e) => self.pull_status = Some(format!("Clipboard error: {}", e)),
+            },
+            Err(e) => self.pull_status = Some(format!("Clipboard error: {}", e)),
+        }
+    }
+
+    pub fn selected_compare_pair(&self) -> Option<(&ModelFit, &ModelFit)> {
+        let selected = self.selected_fit()?;
+        let mark_name = self.compare_mark_model.as_deref()?;
+        let marked = self.all_fits.iter().find(|f| f.model.name == mark_name)?;
+        if marked.model.name == selected.model.name {
+            return None;
+        }
+        Some((marked, selected))
+    }
+
+    pub fn toggle_compare_view(&mut self) {
+        if self.show_compare {
+            self.show_compare = false;
+            return;
+        }
+        if self.compare_mark_model.is_none() {
+            self.pull_status = Some("No marked model. Press m to mark one first".to_string());
+            return;
+        }
+        if self.selected_compare_pair().is_none() {
+            self.pull_status =
+                Some("Select a different model than the marked one to compare".to_string());
+            return;
+        }
+        self.show_detail = false;
+        self.show_plan = false;
+        self.show_downloads = false;
+        self.show_benchmarks = false;
+        self.show_compare = true;
+    }
+
+    pub fn open_plan_mode(&mut self) {
+        let Some(&fit_idx) = self.filtered_fits.get(self.selected_row) else {
+            return;
+        };
+        let fit = &self.all_fits[fit_idx];
+
+        self.show_detail = false;
+        self.show_compare = false;
+        self.show_downloads = false;
+        self.show_benchmarks = false;
+        self.show_plan = true;
+        self.input_mode = InputMode::Plan;
+        self.plan_model_idx = Some(fit_idx);
+        self.plan_field = PlanField::Context;
+        self.plan_context_input = fit.model.context_length.min(8192).to_string();
+        self.plan_quant_input = fit.model.quantization.clone();
+        self.plan_kv_quant_input.clear();
+        self.plan_target_tps_input.clear();
+        self.plan_cursor_position = self.plan_context_input.len();
+        self.refresh_plan_estimate();
+    }
+
+    pub fn close_plan_mode(&mut self) {
+        self.show_plan = false;
+        self.plan_model_idx = None;
+        self.plan_estimate = None;
+        self.plan_error = None;
+        self.input_mode = InputMode::Normal;
+    }
+
+    // ── Benchmarks view ──────────────────────────────────────────────
+
+    pub fn open_benchmarks(&mut self) {
+        self.show_detail = false;
+        self.show_compare = false;
+        self.show_multi_compare = false;
+        self.show_plan = false;
+        self.show_downloads = false;
+        self.show_benchmarks = true;
+        self.input_mode = InputMode::Benchmarks;
+        self.bench_cursor = 0;
+        self.bench_scroll = 0;
+        self.bench_search_query.clear();
+        self.bench_search_active = false;
+
+        // If the selected model is installed and a provider has it, offer to
+        // benchmark it (with optional share-as-PR) before showing the board.
+        if self.bench_offer_rx.is_none()
+            && let Some(fit) = self.selected_fit()
+            && fit.installed
+        {
+            let name = fit.model.name.clone();
+            let providers = self.installed.installed_providers(&fit.model);
+            if !providers.is_empty() {
+                self.bench_offer_state = BenchOfferState::Offer;
+                self.bench_offer_model = name;
+                self.bench_offer_providers = providers;
+                self.bench_offer_pending = llmfit_core::share::pending_benchmarks().len();
+                // Cheap offline check (env var + cached-token file) so the
+                // modal can flag missing credentials before a bench starts.
+                self.bench_offer_share_unavailable =
+                    if llmfit_core::share::resolve_token_noninteractive().is_some()
+                        || llmfit_core::share::oauth_client_id().is_some()
+                    {
+                        None
+                    } else {
+                        Some("no GitHub credentials (set GITHUB_TOKEN)".to_string())
+                    };
+                self.bench_offer_progress = String::new();
+                self.bench_offer_auth = None;
+                self.bench_offer_summary = None;
+                self.bench_offer_pr_url = None;
+                self.bench_offer_share_note = None;
+                self.bench_offer_error = None;
+                self.input_mode = InputMode::BenchOffer;
+            }
+        }
+
+        // Fetch if we have no server data yet (pinned local rows don't count)
+        let has_server_rows = self
+            .bench_entries
+            .iter()
+            .any(|e| !e.id.starts_with("local:"));
+        if !has_server_rows && !self.bench_loading {
+            self.fetch_benchmarks();
+        } else {
+            // Cached board — still refresh the pinned local rows.
+            self.merge_local_bench_rows();
+        }
+    }
+
+    pub fn close_benchmarks(&mut self) {
+        self.show_benchmarks = false;
+        self.input_mode = InputMode::Normal;
+        // Leaving the leaderboard drops any simulated card: the top bar goes
+        // back to the detected GPU, and the cached preset rows are discarded
+        // so the next open refetches for the real hardware.
+        if self.bench_hw_label.take().is_some() {
+            self.bench_entries.clear();
+            self.bench_total = 0;
+            self.bench_cursor = 0;
+            self.bench_scroll = 0;
+            self.bench_error = None;
+            // Discard any in-flight preset fetch so its rows can't land after
+            // the view has reset to the detected hardware.
+            self.bench_fetch_rx = None;
+            self.bench_loading = false;
+        }
+    }
+
+    /// Toggle the "share with llmfit" checkbox in the bench-offer modal.
+    /// A no-op when sharing is unavailable (the modal shows why).
+    pub fn bench_offer_toggle_share(&mut self) {
+        if self.bench_offer_share_unavailable.is_some() {
+            self.bench_offer_share = false;
+            return;
+        }
+        self.bench_offer_share = !self.bench_offer_share;
+    }
+
+    /// Dismiss the bench-offer modal and drop into the leaderboard view. A
+    /// still-running worker is detached: its receiver is dropped and its sends
+    /// fail silently.
+    pub fn bench_offer_dismiss(&mut self) {
+        self.bench_offer_rx = None;
+        self.bench_offer_state = BenchOfferState::Offer;
+        self.input_mode = InputMode::Benchmarks;
+    }
+
+    /// Start the bench(+share) worker for the offered model.
+    pub fn bench_offer_confirm(&mut self) {
+        if self.bench_offer_state != BenchOfferState::Offer {
+            return;
+        }
+        let model_name = self.bench_offer_model.clone();
+        let share = self.bench_offer_share;
+        // Share real hardware, never simulated specs.
+        let specs = self.real_specs.clone();
+
+        let (tx, rx) = mpsc::channel::<BenchOfferMsg>();
+        self.bench_offer_rx = Some(rx);
+        self.bench_offer_state = BenchOfferState::Running;
+        self.bench_offer_progress = "Detecting providers...".to_string();
+
+        thread::spawn(move || {
+            bench_offer_worker(&tx, &model_name, share, &specs);
+        });
+    }
+
+    /// Drain bench-offer worker messages (called every frame, non-blocking).
+    pub fn tick_bench_offer(&mut self) {
+        let mut finished = false;
+        if let Some(rx) = &self.bench_offer_rx {
+            while let Ok(msg) = rx.try_recv() {
+                match msg {
+                    BenchOfferMsg::Progress(s) => {
+                        // Any progress after the auth prompt means the device
+                        // flow completed — stop showing the code.
+                        self.bench_offer_auth = None;
+                        self.bench_offer_progress = s;
+                    }
+                    BenchOfferMsg::AuthCode {
+                        user_code,
+                        verification_uri,
+                    } => {
+                        self.bench_offer_auth = Some((user_code, verification_uri));
+                    }
+                    BenchOfferMsg::Done {
+                        summary,
+                        pr_url,
+                        share_note,
+                    } => {
+                        self.bench_offer_state = BenchOfferState::Done;
+                        self.bench_offer_summary = Some(summary);
+                        self.bench_offer_pr_url = pr_url;
+                        self.bench_offer_share_note = share_note;
+                        self.bench_offer_auth = None;
+                        finished = true;
+                    }
+                    BenchOfferMsg::Error(e) => {
+                        self.bench_offer_state = BenchOfferState::Error;
+                        self.bench_offer_error = Some(e);
+                        self.bench_offer_auth = None;
+                        finished = true;
+                    }
+                }
+            }
+        }
+        if finished {
+            self.bench_offer_rx = None;
+            // The worker stored (and possibly shared) a new local result —
+            // refresh the local rows pinned to the leaderboard behind the
+            // modal and the measured tok/s shown in the main table.
+            self.merge_local_bench_rows();
+            self.refresh_local_measured_tps();
+        }
+    }
+
+    /// Re-annotate fit rows with the latest local benchmark measurements so
+    /// the main table's tok/s column reflects a just-finished bench without a
+    /// restart. Only upgrades rows a local run matches; community-measured
+    /// values elsewhere are left alone. Estimate calibration is then
+    /// recomputed (idempotently) from the updated anchors.
+    pub fn refresh_local_measured_tps(&mut self) {
+        // Same specs the fits were built with: under simulated hardware the
+        // stored runs won't match, so simulated estimates stay untouched.
+        if let Some(idx) = llmfit_core::share::LocalBenchIndex::load(&self.specs) {
+            for fit in &mut self.all_fits {
+                if let Some(m) = idx.lookup(&fit.model.name) {
+                    fit.set_measured_tps(Some(m));
+                }
+            }
+        }
+        llmfit_core::analysis::apply_local_calibration(&mut self.all_fits);
+    }
+
+    /// Rebuild the rows pinned at the top of the leaderboard: your stored
+    /// runs (`local:` ids, "you (local)/(shared)") and llmfit community
+    /// submissions with matching CPU and GPU (`community:` ids,
+    /// "llmfit community"). Skipped while browsing a hardware preset other
+    /// than this machine.
+    pub fn merge_local_bench_rows(&mut self) {
+        use llmfit_core::benchmarks::{
+            LeaderboardEngine, LeaderboardEntry, LeaderboardModel, LeaderboardUser,
+        };
+
+        self.bench_entries
+            .retain(|e| !e.id.starts_with("local:") && !e.id.starts_with("community:"));
+        if self.bench_hw_label.is_some() {
+            return;
+        }
+
+        fn pinned_row(
+            id: String,
+            who: &str,
+            model: &str,
+            provider: &str,
+            tps: Option<f64>,
+            ttft: Option<f64>,
+        ) -> LeaderboardEntry {
+            LeaderboardEntry {
+                id,
+                tok_s_out: tps,
+                tok_s_total: None,
+                ttft_ms: ttft,
+                context_length: None,
+                batch_size: None,
+                peak_vram_gb: None,
+                notes: None,
+                model: Some(LeaderboardModel {
+                    hf_id: model.to_string(),
+                    display_name: None,
+                    family: None,
+                    params: None,
+                    is_mo_e: None,
+                }),
+                hardware: None,
+                engine: Some(LeaderboardEngine {
+                    engine_name: provider.to_string(),
+                    engine_version: None,
+                    quantization: String::new(),
+                    backend: None,
+                }),
+                engine_flags: None,
+                user: Some(LeaderboardUser {
+                    username: Some(who.to_string()),
+                    verified: None,
+                }),
+            }
+        }
+
+        let mut local: Vec<LeaderboardEntry> = Vec::new();
+        let stores = [
+            ("you (local)", llmfit_core::share::pending_benchmarks()),
+            ("you (shared)", llmfit_core::share::shared_benchmarks()),
+        ];
+        for (who, stored) in &stores {
+            for s in stored {
+                let Some(results) = s.payload["results"].as_array() else {
+                    continue;
+                };
+                for (i, r) in results.iter().enumerate() {
+                    local.push(pinned_row(
+                        format!("local:{}:{i}", s.path.display()),
+                        who,
+                        r["model"].as_str().unwrap_or("?"),
+                        r["provider"].as_str().unwrap_or(""),
+                        r["avgTps"].as_f64(),
+                        r["avgTtftMs"].as_f64(),
+                    ));
+                }
+            }
+        }
+        // Newest first, pinned above the fetched leaderboard.
+        local.reverse();
+
+        // Embedded community submissions with matching CPU and GPU. Place them below your
+        // own rows. Your shared runs also live in the embedded data, so skip
+        // community entries that duplicate a local row (same model + tok/s).
+        let is_dup = |model: &str, tps: f64, rows: &[LeaderboardEntry]| {
+            rows.iter()
+                .any(|e| e.hf_id() == model && e.tok_s_out.is_some_and(|t| (t - tps).abs() < 0.005))
+        };
+        let community = llmfit_core::benchmarks::community_results_for_specs(&self.specs);
+        for (i, r) in community.iter().enumerate() {
+            if is_dup(&r.model, r.avg_tps, &local) {
+                continue;
+            }
+            local.push(pinned_row(
+                format!("community:{i}"),
+                "llmfit community",
+                &r.model,
+                &r.provider,
+                Some(r.avg_tps),
+                r.ttft_ms,
+            ));
+        }
+
+        if local.is_empty() {
+            return;
+        }
+        local.append(&mut self.bench_entries);
+        self.bench_entries = local;
+        let visible = self.bench_visible_indices().len();
+        if self.bench_cursor >= visible {
+            self.bench_cursor = visible.saturating_sub(1);
+        }
+    }
+
+    pub fn fetch_benchmarks(&mut self) {
+        self.bench_loading = true;
+        self.bench_error = None;
+
+        let specs = self.specs.clone();
+        let key = self.bench_api_key.clone();
+        let (tx, rx) = mpsc::channel();
+        self.bench_fetch_rx = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(llmfit_core::benchmarks::fetch_leaderboard(
+                &specs,
+                key.as_deref(),
+                100,
+            ));
+        });
+    }
+
+    /// Drain the in-flight leaderboard fetch. Called every event tick; a no-op
+    /// while the worker is still running or when no fetch is active.
+    pub fn tick_bench_fetch(&mut self) {
+        let Some(rx) = &self.bench_fetch_rx else {
+            return;
+        };
+        let result = match rx.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.bench_fetch_rx = None;
+                self.bench_loading = false;
+                return;
+            }
+        };
+        self.bench_fetch_rx = None;
+        self.bench_loading = false;
+        match result {
+            Ok(resp) => {
+                self.bench_total = resp.total;
+                self.bench_entries = resp.rows;
+            }
+            Err(_) => {
+                // API failed — try embedded cache fallback for whichever view
+                // is current (simulated preset or detected hardware).
+                let cached = match &self.bench_hw_label {
+                    Some(label) => llmfit_core::benchmarks::cached_leaderboard_for_preset(label),
+                    None => self.find_cached_for_specs(),
+                };
+                if let Some(cached) = cached {
+                    self.bench_total = cached.total;
+                    self.bench_entries = cached.rows;
+                    self.bench_error = Some("Using cached data (API unreachable)".to_string());
+                } else {
+                    self.bench_error =
+                        Some("API unreachable and no cached data for this hardware".to_string());
+                }
+            }
+        }
+        // Local results render even when the API is unreachable.
+        self.merge_local_bench_rows();
+    }
+
+    pub fn bench_move_up(&mut self) {
+        if self.bench_cursor > 0 {
+            self.bench_cursor -= 1;
+        }
+    }
+
+    pub fn bench_move_down(&mut self) {
+        let visible = self.bench_visible_indices().len();
+        if visible > 0 && self.bench_cursor < visible - 1 {
+            self.bench_cursor += 1;
+        }
+    }
+
+    /// Indices into `bench_entries` that match the `/` search. Same semantics
+    /// as the main table search: space-separated terms, all must appear
+    /// (case-insensitive) somewhere in the row's searchable text.
+    pub fn bench_visible_indices(&self) -> Vec<usize> {
+        let query = self.bench_search_query.to_lowercase();
+        let terms: Vec<&str> = query.split_whitespace().collect();
+        self.bench_entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| {
+                if terms.is_empty() {
+                    return true;
+                }
+                let haystack = format!(
+                    "{} {} {} {}",
+                    e.hf_id().to_lowercase(),
+                    e.engine_name().to_lowercase(),
+                    e.quantization().to_lowercase(),
+                    e.username().to_lowercase(),
+                );
+                terms.iter().all(|t| haystack.contains(t))
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    pub fn bench_search_start(&mut self) {
+        self.bench_search_active = true;
+    }
+
+    /// Accept the current query and return to list navigation; the filter
+    /// stays applied until cleared with Esc or the view is reopened.
+    pub fn bench_search_accept(&mut self) {
+        self.bench_search_active = false;
+    }
+
+    pub fn bench_search_clear(&mut self) {
+        self.bench_search_active = false;
+        self.bench_search_query.clear();
+        self.bench_cursor = 0;
+        self.bench_scroll = 0;
+    }
+
+    pub fn bench_search_input(&mut self, c: char) {
+        if c.is_ascii_graphic() || c == ' ' {
+            self.bench_search_query.push(c);
+            self.bench_cursor = 0;
+            self.bench_scroll = 0;
+        }
+    }
+
+    pub fn bench_search_backspace(&mut self) {
+        self.bench_search_query.pop();
+        self.bench_cursor = 0;
+        self.bench_scroll = 0;
+    }
+
+    pub fn bench_refresh(&mut self) {
+        self.bench_entries.clear();
+        self.bench_error = None;
+        self.fetch_benchmarks();
+    }
+
+    /// Try to find cached benchmark data matching the user's detected hardware.
+    fn find_cached_for_specs(&self) -> Option<llmfit_core::benchmarks::LeaderboardResponse> {
+        let gpu_name = self.specs.gpu_name.as_deref().unwrap_or("");
+        let lower = gpu_name.to_lowercase();
+
+        // Try each preset and see if the GPU name matches
+        for preset in llmfit_core::benchmarks::HardwarePreset::all() {
+            if let Some(hw_name) = preset.hardware_name
+                && lower.contains(&hw_name.to_lowercase())
+                && let Some(cached) =
+                    llmfit_core::benchmarks::cached_leaderboard_for_preset(preset.label)
+                && !cached.rows.is_empty()
+            {
+                return Some(cached);
+            }
+        }
+        None
+    }
+
+    pub fn open_bench_hw_picker(&mut self) {
+        self.bench_hw_picker_open = true;
+        self.bench_hw_picker_cursor = 0;
+    }
+
+    pub fn close_bench_hw_picker(&mut self) {
+        self.bench_hw_picker_open = false;
+    }
+
+    pub fn bench_hw_picker_up(&mut self) {
+        if self.bench_hw_picker_cursor > 0 {
+            self.bench_hw_picker_cursor -= 1;
+        }
+    }
+
+    pub fn bench_hw_picker_down(&mut self) {
+        let presets = llmfit_core::benchmarks::HardwarePreset::all();
+        // +1 for the "My Hardware (auto)" entry at position 0
+        let max = presets.len(); // last valid index = presets.len() (0..=presets.len())
+        if self.bench_hw_picker_cursor < max {
+            self.bench_hw_picker_cursor += 1;
+        }
+    }
+
+    pub fn bench_hw_picker_select(&mut self) {
+        let presets = llmfit_core::benchmarks::HardwarePreset::all();
+        self.bench_hw_picker_open = false;
+
+        if self.bench_hw_picker_cursor == 0 {
+            // "My Hardware (auto)" — reset to detected hardware
+            self.bench_hw_label = None;
+            self.bench_entries.clear();
+            self.fetch_benchmarks();
+        } else {
+            let preset = &presets[self.bench_hw_picker_cursor - 1];
+            self.bench_hw_label = Some(preset.label.to_string());
+            self.bench_entries.clear();
+            self.bench_loading = true;
+            self.bench_error = None;
+
+            let key = self.bench_api_key.clone();
+            let (tx, rx) = mpsc::channel();
+            self.bench_fetch_rx = Some(rx);
+            std::thread::spawn(move || {
+                let _ = tx.send(llmfit_core::benchmarks::fetch_leaderboard_for_preset(
+                    preset,
+                    key.as_deref(),
+                    100,
+                ));
+            });
+        }
+
+        self.bench_cursor = 0;
+        self.bench_scroll = 0;
+    }
+
+    pub fn plan_next_field(&mut self) {
+        self.plan_field = self.plan_field.next();
+        self.plan_cursor_position = self.active_plan_input().len();
+    }
+
+    pub fn plan_prev_field(&mut self) {
+        self.plan_field = self.plan_field.prev();
+        self.plan_cursor_position = self.active_plan_input().len();
+    }
+
+    pub fn plan_cursor_left(&mut self) {
+        if self.plan_cursor_position > 0 {
+            self.plan_cursor_position -= 1;
+        }
+    }
+
+    pub fn plan_cursor_right(&mut self) {
+        let len = self.active_plan_input().len();
+        if self.plan_cursor_position < len {
+            self.plan_cursor_position += 1;
+        }
+    }
+
+    pub fn plan_input(&mut self, c: char) {
+        match self.plan_field {
+            PlanField::Context => {
+                if !c.is_ascii_digit() {
+                    return;
+                }
+            }
+            PlanField::Quant => {
+                if !(c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+                    return;
+                }
+            }
+            PlanField::KvQuant => {
+                if !(c.is_ascii_alphanumeric() || c == '_') {
+                    return;
+                }
+            }
+            PlanField::TargetTps => {
+                if !(c.is_ascii_digit() || c == '.') {
+                    return;
+                }
+                if c == '.' && self.plan_target_tps_input.contains('.') {
+                    return;
+                }
+            }
+        }
+
+        let cursor = self.plan_cursor_position;
+        let input = self.active_plan_input_mut();
+        if cursor <= input.len() {
+            input.insert(cursor, c);
+            self.plan_cursor_position = cursor + 1;
+            self.refresh_plan_estimate();
+        }
+    }
+
+    pub fn plan_backspace(&mut self) {
+        if self.plan_cursor_position == 0 {
+            return;
+        }
+        let cursor = self.plan_cursor_position;
+        let input = self.active_plan_input_mut();
+        if cursor <= input.len() {
+            input.remove(cursor - 1);
+            self.plan_cursor_position = cursor - 1;
+            self.refresh_plan_estimate();
+        }
+    }
+
+    pub fn plan_delete(&mut self) {
+        let cursor = self.plan_cursor_position;
+        let input = self.active_plan_input_mut();
+        if cursor < input.len() {
+            input.remove(cursor);
+            self.refresh_plan_estimate();
+        }
+    }
+
+    pub fn plan_clear_field(&mut self) {
+        self.active_plan_input_mut().clear();
+        self.plan_cursor_position = 0;
+        self.refresh_plan_estimate();
+    }
+
+    pub fn refresh_plan_estimate(&mut self) {
+        let Some(model_idx) = self.plan_model_idx else {
+            self.plan_estimate = None;
+            self.plan_error = Some("No model selected for plan".to_string());
+            return;
+        };
+        let Some(fit) = self.all_fits.get(model_idx) else {
+            self.plan_estimate = None;
+            self.plan_error = Some("Selected model is no longer available".to_string());
+            return;
+        };
+
+        let context = match self.plan_context_input.trim().parse::<u32>() {
+            Ok(v) if v > 0 => v,
+            _ => {
+                self.plan_estimate = None;
+                self.plan_error = Some("Context must be a positive integer".to_string());
+                return;
+            }
+        };
+
+        let quant = if self.plan_quant_input.trim().is_empty() {
+            None
+        } else {
+            Some(self.plan_quant_input.trim().to_string())
+        };
+
+        let target_tps = if self.plan_target_tps_input.trim().is_empty() {
+            None
+        } else {
+            match self.plan_target_tps_input.trim().parse::<f64>() {
+                Ok(v) if v > 0.0 => Some(v),
+                _ => {
+                    self.plan_estimate = None;
+                    self.plan_error = Some("Target TPS must be a positive number".to_string());
+                    return;
+                }
+            }
+        };
+
+        let kv_quant = if self.plan_kv_quant_input.trim().is_empty() {
+            None
+        } else {
+            match llmfit_core::models::KvQuant::parse(self.plan_kv_quant_input.trim()) {
+                Some(k) => Some(k),
+                None => {
+                    self.plan_estimate = None;
+                    self.plan_error =
+                        Some("KV quant must be one of fp16, fp8, q8_0, q4_0, tq".to_string());
+                    return;
+                }
+            }
+        };
+
+        let request = PlanRequest {
+            context,
+            quant,
+            target_tps,
+            kv_quant,
+        };
+
+        // Pass the Advanced Config values so the plan panel and the fit table
+        // agree on speed; `estimate_model_plan` would silently use defaults.
+        match estimate_model_plan_with_config(&fit.model, &request, &self.specs, &self.calc_config)
+        {
+            Ok(plan) => {
+                self.plan_estimate = Some(plan);
+                self.plan_error = None;
+            }
+            Err(e) => {
+                self.plan_estimate = None;
+                self.plan_error = Some(e);
+            }
+        }
+    }
+
+    pub fn plan_model_name(&self) -> Option<&str> {
+        self.plan_model_idx
+            .and_then(|idx| self.all_fits.get(idx))
+            .map(|fit| fit.model.name.as_str())
+    }
+
+    pub fn open_provider_popup(&mut self) {
+        self.input_mode = InputMode::ProviderPopup;
+        self.provider_search.clear();
+        self.provider_search_cursor_position = 0;
+        self.provider_cursor = 0;
+    }
+
+    pub fn close_provider_popup(&mut self) {
+        self.input_mode = InputMode::Normal;
+        self.provider_search.clear();
+        self.provider_search_cursor_position = 0;
+    }
+
+    /// Indices into `self.providers` that match the current fuzzy search query,
+    /// in display order. With an empty query this is every provider.
+    pub fn provider_filtered_indices(&self) -> Vec<usize> {
+        self.providers
+            .iter()
+            .enumerate()
+            .filter(|(_, name)| fuzzy_match(&self.provider_search, name))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    pub fn provider_search_input(&mut self, c: char) {
+        insert_ascii_graphic_input(
+            &mut self.provider_search,
+            &mut self.provider_search_cursor_position,
+            c,
+        );
+        self.clamp_provider_cursor();
+    }
+
+    pub fn provider_search_backspace(&mut self) {
+        backspace_grapheme_input(
+            &mut self.provider_search,
+            &mut self.provider_search_cursor_position,
+        );
+        self.clamp_provider_cursor();
+    }
+
+    pub fn provider_search_delete(&mut self) {
+        delete_grapheme_input(
+            &mut self.provider_search,
+            self.provider_search_cursor_position,
+        );
+        self.clamp_provider_cursor();
+    }
+
+    pub fn provider_search_cursor_left(&mut self) {
+        if self.provider_search_cursor_position > 0 {
+            self.provider_search_cursor_position = previous_grapheme_boundary(
+                &self.provider_search,
+                self.provider_search_cursor_position,
+            );
+        }
+    }
+
+    pub fn provider_search_cursor_right(&mut self) {
+        if self.provider_search_cursor_position < self.provider_search.len() {
+            self.provider_search_cursor_position =
+                next_grapheme_boundary(&self.provider_search, self.provider_search_cursor_position);
+        }
+    }
+
+    pub fn provider_search_cursor_home(&mut self) {
+        self.provider_search_cursor_position = 0;
+    }
+
+    pub fn provider_search_cursor_end(&mut self) {
+        self.provider_search_cursor_position = self.provider_search.len();
+    }
+
+    pub fn provider_search_clear(&mut self) {
+        self.provider_search.clear();
+        self.provider_search_cursor_position = 0;
+        self.clamp_provider_cursor();
+    }
+
+    fn clamp_provider_cursor(&mut self) {
+        let len = self.provider_filtered_indices().len();
+        if len == 0 {
+            self.provider_cursor = 0;
+        } else if self.provider_cursor >= len {
+            self.provider_cursor = len - 1;
+        }
+    }
+
+    pub fn open_use_case_popup(&mut self) {
+        self.input_mode = InputMode::UseCasePopup;
+        // Don't reset cursor -- keep it where it was last time
+    }
+
+    pub fn close_use_case_popup(&mut self) {
+        self.input_mode = InputMode::Normal;
+    }
+
+    pub fn provider_popup_up(&mut self, step: usize) {
+        if self.provider_cursor > 0 {
+            self.provider_cursor = self.provider_cursor.saturating_sub(step);
+        }
+    }
+
+    pub fn provider_popup_down(&mut self, step: usize) {
+        let len = self.provider_filtered_indices().len();
+        if self.provider_cursor + 1 < len {
+            self.provider_cursor = cmp::min(len - 1, self.provider_cursor + step);
+        }
+    }
+
+    pub fn provider_popup_toggle(&mut self) {
+        let filtered = self.provider_filtered_indices();
+        if let Some(&idx) = filtered.get(self.provider_cursor) {
+            self.selected_providers[idx] = !self.selected_providers[idx];
+            self.apply_filters();
+        }
+    }
+
+    /// Toggle all currently-visible (matching) providers. If they are all
+    /// selected, deselect them; otherwise select them all.
+    pub fn provider_popup_select_all(&mut self) {
+        let filtered = self.provider_filtered_indices();
+        if filtered.is_empty() {
+            return;
+        }
+        let all_selected = filtered.iter().all(|&i| self.selected_providers[i]);
+        let new_val = !all_selected;
+        for &i in &filtered {
+            self.selected_providers[i] = new_val;
+        }
+        self.apply_filters();
+    }
+
+    pub fn provider_popup_clear_all(&mut self) {
+        for &i in &self.provider_filtered_indices() {
+            self.selected_providers[i] = false;
+        }
+        self.apply_filters();
+    }
+
+    pub fn use_case_popup_up(&mut self) {
+        if self.use_case_cursor > 0 {
+            self.use_case_cursor -= 1;
+        }
+    }
+
+    pub fn use_case_popup_down(&mut self) {
+        if self.use_case_cursor + 1 < self.use_cases.len() {
+            self.use_case_cursor += 1;
+        }
+    }
+
+    pub fn use_case_popup_toggle(&mut self) {
+        if self.use_case_cursor < self.selected_use_cases.len() {
+            self.selected_use_cases[self.use_case_cursor] =
+                !self.selected_use_cases[self.use_case_cursor];
+            self.apply_filters();
+        }
+    }
+
+    pub fn use_case_popup_select_all(&mut self) {
+        let all_selected = self.selected_use_cases.iter().all(|&s| s);
+        let new_val = !all_selected;
+        for s in &mut self.selected_use_cases {
+            *s = new_val;
+        }
+        self.apply_filters();
+    }
+
+    pub fn open_capability_popup(&mut self) {
+        self.input_mode = InputMode::CapabilityPopup;
+    }
+
+    pub fn close_capability_popup(&mut self) {
+        self.input_mode = InputMode::Normal;
+    }
+
+    pub fn capability_popup_up(&mut self) {
+        if self.capability_cursor > 0 {
+            self.capability_cursor -= 1;
+        }
+    }
+
+    pub fn capability_popup_down(&mut self) {
+        if self.capability_cursor + 1 < self.capabilities.len() {
+            self.capability_cursor += 1;
+        }
+    }
+
+    pub fn capability_popup_toggle(&mut self) {
+        if self.capability_cursor < self.selected_capabilities.len() {
+            self.selected_capabilities[self.capability_cursor] =
+                !self.selected_capabilities[self.capability_cursor];
+            self.apply_filters();
+        }
+    }
+
+    pub fn capability_popup_select_all(&mut self) {
+        let all_selected = self.selected_capabilities.iter().all(|&s| s);
+        let new_val = !all_selected;
+        for s in &mut self.selected_capabilities {
+            *s = new_val;
+        }
+        self.apply_filters();
+    }
+
+    // ── Visual mode ──────────────────────────────────────────────
+
+    pub fn enter_visual_mode(&mut self) {
+        self.visual_anchor = Some(self.selected_row);
+        self.input_mode = InputMode::Visual;
+    }
+
+    pub fn exit_visual_mode(&mut self) {
+        self.visual_anchor = None;
+        self.input_mode = InputMode::Normal;
+    }
+
+    pub fn visual_range(&self) -> Option<std::ops::RangeInclusive<usize>> {
+        let anchor = self.visual_anchor?;
+        let lo = anchor.min(self.selected_row);
+        let hi = anchor.max(self.selected_row);
+        Some(lo..=hi)
+    }
+
+    pub fn visual_selection_count(&self) -> usize {
+        self.visual_range()
+            .map(|r| r.end() - r.start() + 1)
+            .unwrap_or(0)
+    }
+
+    /// In visual mode, compare all selected models.
+    pub fn visual_compare(&mut self) {
+        let Some(range) = self.visual_range() else {
+            return;
+        };
+        let lo = *range.start();
+        let hi = *range.end();
+        if lo == hi {
+            self.pull_status = Some("Select at least 2 models to compare".to_string());
+            return;
+        }
+        // Collect all filtered_fits indices in the visual range
+        self.compare_models = (lo..=hi)
+            .filter_map(|row| self.filtered_fits.get(row).copied())
+            .collect();
+        self.compare_scroll = 0;
+        self.exit_visual_mode();
+        self.show_detail = false;
+        self.show_plan = false;
+        self.show_compare = false;
+        self.show_downloads = false;
+        self.show_benchmarks = false;
+        self.show_multi_compare = true;
+    }
+
+    pub fn close_multi_compare(&mut self) {
+        self.show_multi_compare = false;
+        self.compare_models.clear();
+    }
+
+    pub fn multi_compare_scroll_left(&mut self) {
+        if self.compare_scroll > 0 {
+            self.compare_scroll -= 1;
+        }
+    }
+
+    pub fn multi_compare_scroll_right(&mut self) {
+        if !self.compare_models.is_empty()
+            && self.compare_scroll < self.compare_models.len().saturating_sub(1)
+        {
+            self.compare_scroll += 1;
+        }
+    }
+
+    // ── Select mode ─────────────────────────────────────────────
+
+    pub fn enter_select_mode(&mut self) {
+        self.input_mode = InputMode::Select;
+    }
+
+    pub fn exit_select_mode(&mut self) {
+        self.input_mode = InputMode::Normal;
+    }
+
+    pub fn select_column_left(&mut self) {
+        if self.select_column > 1 {
+            self.select_column -= 1;
+        }
+    }
+
+    pub fn select_column_right(&mut self) {
+        if self.select_column < 14 {
+            self.select_column += 1;
+        }
+    }
+
+    /// Activate the filter for the currently focused column in Select mode.
+    pub fn activate_select_column_filter(&mut self) {
+        match self.select_column {
+            1 => self.cycle_availability_filter(), // Inst
+            2 => {
+                self.input_mode = InputMode::Search;
+            } // Model → search
+            3 => {
+                self.input_mode = InputMode::ProviderPopup;
+            } // Provider
+            4 => {
+                self.input_mode = InputMode::ParamsBucketPopup;
+            } // Params
+            5 => self.set_or_toggle_sort(SortColumn::Score), // Score
+            6 => self.set_or_toggle_sort(SortColumn::Tps), // tok/s
+            7 => {
+                self.input_mode = InputMode::QuantPopup;
+            } // Quant
+            8 => {}                                // Disk (no filter/sort)
+            9 => {
+                self.input_mode = InputMode::RunModePopup;
+            } // Mode
+            10 => self.set_or_toggle_sort(SortColumn::MemPct), // Mem%
+            11 => self.set_or_toggle_sort(SortColumn::Ctx), // Ctx
+            12 => self.set_or_toggle_sort(SortColumn::ReleaseDate), // Date
+            13 => self.cycle_fit_filter(),         // Fit
+            14 => {
+                self.input_mode = InputMode::UseCasePopup;
+            } // Use Case
+            _ => {}
+        }
+    }
+
+    pub fn sorted_table_column(&self) -> usize {
+        self.header_sort_column.unwrap_or(match self.sort_column {
+            SortColumn::Provider => 3,
+            SortColumn::Params => 4,
+            SortColumn::Score => 5,
+            SortColumn::Tps => 6,
+            SortColumn::MemPct => 10,
+            SortColumn::Ctx => 11,
+            SortColumn::ReleaseDate => 12,
+            SortColumn::UseCase => 14,
+        })
+    }
+
+    pub fn table_sort_label(&self) -> &str {
+        match self.header_sort_column {
+            Some(1) => "Inst",
+            Some(2) => "Model",
+            Some(7) => "Quant",
+            Some(8) => "Disk",
+            Some(9) => "Mode",
+            Some(13) => "Fit",
+            _ => self.sort_column.label(),
+        }
+    }
+
+    pub fn table_sort_is_ascending(&self) -> bool {
+        self.table_sort_direction_is_ascending(self.sort_ascending)
+    }
+
+    pub fn table_sort_direction_is_ascending(&self, reversed: bool) -> bool {
+        if matches!(self.sorted_table_column(), 2 | 3 | 7 | 9 | 13 | 14) {
+            !reversed // These columns default to A-Z / best fit first
+        } else {
+            reversed
+        }
+    }
+
+    /// Mouse headers only sort; keyboard Select mode retains its filter actions
+    pub fn sort_model_table_column(&mut self, column: usize) -> bool {
+        let selected = self.selected_fit().map(|fit| fit.model.name.clone());
+        let core_column = match column {
+            3 => Some(SortColumn::Provider),
+            4 => Some(SortColumn::Params),
+            5 => Some(SortColumn::Score),
+            6 => Some(SortColumn::Tps),
+            10 => Some(SortColumn::MemPct),
+            11 => Some(SortColumn::Ctx),
+            12 => Some(SortColumn::ReleaseDate),
+            14 => Some(SortColumn::UseCase),
+            1 | 2 | 7 | 8 | 9 | 13 => None,
+            _ => return false,
+        };
+        if let Some(column) = core_column {
+            self.set_or_toggle_sort(column);
+        } else {
+            self.sort_ascending = self.header_sort_column == Some(column) && !self.sort_ascending;
+            self.header_sort_column = Some(column);
+            self.re_sort();
+        }
+        if let Some(name) = selected
+            && let Some(row) = self
+                .filtered_fits
+                .iter()
+                .position(|&i| self.all_fits[i].model.name == name)
+        {
+            self.selected_row = row;
+        }
+        // Show the start of the new order without changing the selected model
+        *self.table_state.offset_mut() = 0;
+        self.table_follow_selection = false;
+        self.enqueue_capability_probes_for_visible(24);
+        true
+    }
+
+    /// Set sort column, or toggle ascending/descending if already on that column.
+    fn set_or_toggle_sort(&mut self, col: SortColumn) {
+        if self.header_sort_column.is_none() && self.sort_column == col {
+            self.sort_ascending = !self.sort_ascending;
+        } else {
+            self.sort_column = col;
+            self.sort_ascending = false;
+        }
+        self.header_sort_column = None;
+        self.re_sort();
+    }
+
+    // ── Quant popup ─────────────────────────────────────────────
+
+    pub fn close_quant_popup(&mut self) {
+        self.input_mode = InputMode::Normal;
+    }
+
+    pub fn quant_popup_up(&mut self) {
+        if self.quant_cursor > 0 {
+            self.quant_cursor -= 1;
+        }
+    }
+
+    pub fn quant_popup_down(&mut self) {
+        if self.quant_cursor + 1 < self.quants.len() {
+            self.quant_cursor += 1;
+        }
+    }
+
+    pub fn quant_popup_toggle(&mut self) {
+        if self.quant_cursor < self.selected_quants.len() {
+            self.selected_quants[self.quant_cursor] = !self.selected_quants[self.quant_cursor];
+            self.apply_filters();
+        }
+    }
+
+    pub fn quant_popup_select_all(&mut self) {
+        let all_selected = self.selected_quants.iter().all(|&s| s);
+        let new_val = !all_selected;
+        for s in &mut self.selected_quants {
+            *s = new_val;
+        }
+        self.apply_filters();
+    }
+
+    // ── RunMode popup ───────────────────────────────────────────
+
+    pub fn close_run_mode_popup(&mut self) {
+        self.input_mode = InputMode::Normal;
+    }
+
+    pub fn run_mode_popup_up(&mut self) {
+        if self.run_mode_cursor > 0 {
+            self.run_mode_cursor -= 1;
+        }
+    }
+
+    pub fn run_mode_popup_down(&mut self) {
+        if self.run_mode_cursor + 1 < self.run_modes.len() {
+            self.run_mode_cursor += 1;
+        }
+    }
+
+    pub fn run_mode_popup_toggle(&mut self) {
+        if self.run_mode_cursor < self.selected_run_modes.len() {
+            self.selected_run_modes[self.run_mode_cursor] =
+                !self.selected_run_modes[self.run_mode_cursor];
+            self.apply_filters();
+        }
+    }
+
+    pub fn run_mode_popup_select_all(&mut self) {
+        let all_selected = self.selected_run_modes.iter().all(|&s| s);
+        let new_val = !all_selected;
+        for s in &mut self.selected_run_modes {
+            *s = new_val;
+        }
+        self.apply_filters();
+    }
+
+    // ── Params bucket popup ─────────────────────────────────────
+
+    pub fn close_params_bucket_popup(&mut self) {
+        self.input_mode = InputMode::Normal;
+    }
+
+    pub fn params_bucket_popup_up(&mut self) {
+        if self.params_bucket_cursor > 0 {
+            self.params_bucket_cursor -= 1;
+        }
+    }
+
+    pub fn params_bucket_popup_down(&mut self) {
+        if self.params_bucket_cursor + 1 < self.params_buckets.len() {
+            self.params_bucket_cursor += 1;
+        }
+    }
+
+    pub fn params_bucket_popup_toggle(&mut self) {
+        if self.params_bucket_cursor < self.selected_params_buckets.len() {
+            self.selected_params_buckets[self.params_bucket_cursor] =
+                !self.selected_params_buckets[self.params_bucket_cursor];
+            self.apply_filters();
+        }
+    }
+
+    pub fn params_bucket_popup_select_all(&mut self) {
+        let all_selected = self.selected_params_buckets.iter().all(|&s| s);
+        let new_val = !all_selected;
+        for s in &mut self.selected_params_buckets {
+            *s = new_val;
+        }
+        self.apply_filters();
+    }
+
+    // ── License popup ───────────────────────────────────────────
+
+    pub fn open_license_popup(&mut self) {
+        self.input_mode = InputMode::LicensePopup;
+    }
+
+    pub fn close_license_popup(&mut self) {
+        self.input_mode = InputMode::Normal;
+    }
+
+    pub fn license_popup_up(&mut self) {
+        if self.license_cursor > 0 {
+            self.license_cursor -= 1;
+        }
+    }
+
+    pub fn license_popup_down(&mut self) {
+        if self.license_cursor + 1 < self.licenses.len() {
+            self.license_cursor += 1;
+        }
+    }
+
+    pub fn license_popup_toggle(&mut self) {
+        if self.license_cursor < self.selected_licenses.len() {
+            self.selected_licenses[self.license_cursor] =
+                !self.selected_licenses[self.license_cursor];
+            self.apply_filters();
+        }
+    }
+
+    pub fn license_popup_select_all(&mut self) {
+        let all_selected = self.selected_licenses.iter().all(|&s| s);
+        let new_val = !all_selected;
+        for s in &mut self.selected_licenses {
+            *s = new_val;
+        }
+        self.apply_filters();
+    }
+
+    pub fn open_runtime_popup(&mut self) {
+        self.input_mode = InputMode::RuntimePopup;
+    }
+
+    pub fn close_runtime_popup(&mut self) {
+        self.input_mode = InputMode::Normal;
+    }
+
+    pub fn runtime_popup_up(&mut self) {
+        if self.runtime_cursor > 0 {
+            self.runtime_cursor -= 1;
+        }
+    }
+
+    pub fn runtime_popup_down(&mut self) {
+        if self.runtime_cursor + 1 < self.runtimes.len() {
+            self.runtime_cursor += 1;
+        }
+    }
+
+    pub fn runtime_popup_toggle(&mut self) {
+        if self.runtime_cursor < self.selected_runtimes.len() {
+            self.selected_runtimes[self.runtime_cursor] =
+                !self.selected_runtimes[self.runtime_cursor];
+            self.apply_filters();
+        }
+    }
+
+    pub fn runtime_popup_select_all(&mut self) {
+        let all_selected = self.selected_runtimes.iter().all(|&s| s);
+        let new_val = !all_selected;
+        for s in &mut self.selected_runtimes {
+            *s = new_val;
+        }
+        self.apply_filters();
+    }
+
+    pub fn open_help_popup(&mut self) {
+        self.help_scroll = 0;
+        self.input_mode = InputMode::HelpPopup;
+    }
+
+    pub fn close_help_popup(&mut self) {
+        self.input_mode = InputMode::Normal;
+    }
+
+    // ── Hardware simulation ──────────────────────────────────────────
+
+    pub fn open_simulation_popup(&mut self) {
+        self.sim_ram_input = format!("{:.1}", self.specs.total_ram_gb);
+        self.sim_vram_input = format!("{:.1}", self.specs.gpu_vram_gb.unwrap_or(0.0));
+        self.sim_cpu_input = format!("{}", self.specs.total_cpu_cores);
+        self.sim_field = SimulationField::Ram;
+        self.sim_cursor_position = self.sim_ram_input.len();
+        self.input_mode = InputMode::Simulation;
+    }
+
+    pub fn close_simulation_popup(&mut self) {
+        self.input_mode = if self.show_benchmarks {
+            InputMode::Benchmarks
+        } else if self.show_downloads {
+            InputMode::DownloadManager
+        } else if self.show_plan {
+            InputMode::Plan
+        } else {
+            InputMode::Normal
+        };
+    }
+
+    pub fn apply_simulation(&mut self) {
+        let ram: f64 = self
+            .sim_ram_input
+            .parse()
+            .unwrap_or(self.real_specs.total_ram_gb);
+        let vram: f64 = self
+            .sim_vram_input
+            .parse()
+            .unwrap_or(self.real_specs.gpu_vram_gb.unwrap_or(0.0));
+        let cores: usize = self
+            .sim_cpu_input
+            .parse()
+            .unwrap_or(self.real_specs.total_cpu_cores);
+
+        // Start from real specs, apply overrides (RAM first, then VRAM so it wins on unified)
+        let mut specs = self.real_specs.clone();
+        specs = specs.with_ram_override(ram);
+        specs = specs.with_gpu_memory_override(vram);
+        specs = specs.with_cpu_core_override(cores);
+
+        self.specs = specs;
+        self.sim_active = true;
+        self.rebuild_fits();
+        self.close_simulation_popup();
+    }
+
+    pub fn reset_simulation(&mut self) {
+        self.specs = self.real_specs.clone();
+        self.sim_active = false;
+        self.rebuild_fits();
+    }
+
+    /// Re-evaluate all model fits against current `self.specs` and
+    /// `self.calc_config`, preserving installed status and filter selections.
+    ///
+    /// Always goes through `calc_config`, so a rebuild triggered by hardware
+    /// simulation can't quietly drop the `--profile` or advanced-config
+    /// parameters the visible numbers were built from (issue #969).
+    fn rebuild_fits(&mut self) {
+        let db = ModelDatabase::new();
+
+        self.backend_hidden_count =
+            llmfit_core::analysis::backend_hidden_count(db.get_all_models(), &self.specs);
+
+        let measured_index = llmfit_core::benchmarks::MeasuredTpsIndex::for_specs(&self.specs);
+        self.all_fits = llmfit_core::analysis::rankable_models(db.get_all_models(), &self.specs)
+            .map(|m| {
+                let mut fit = llmfit_core::analysis::analyze_with_optional_config(
+                    m,
+                    &self.specs,
+                    self.context_limit,
+                    Some(&self.calc_config),
+                );
+                fit.installed = self.installed.is_installed(m);
+                let measured = measured_index
+                    .as_ref()
+                    .and_then(|idx| idx.lookup(&m.name, &fit.best_quant));
+                fit.set_measured_tps(measured);
+                fit
+            })
+            .collect();
+
+        self.all_fits = llmfit_core::fit::rank_models_by_fit(self.all_fits.drain(..).collect());
+        self.selected_row = 0;
+        self.compare_models.clear();
+        self.compare_mark_model = None;
+        self.apply_filters();
+    }
+
+    fn active_sim_input(&self) -> &str {
+        match self.sim_field {
+            SimulationField::Ram => &self.sim_ram_input,
+            SimulationField::Vram => &self.sim_vram_input,
+            SimulationField::CpuCores => &self.sim_cpu_input,
+        }
+    }
+
+    fn active_sim_input_mut(&mut self) -> &mut String {
+        match self.sim_field {
+            SimulationField::Ram => &mut self.sim_ram_input,
+            SimulationField::Vram => &mut self.sim_vram_input,
+            SimulationField::CpuCores => &mut self.sim_cpu_input,
+        }
+    }
+
+    pub fn sim_next_field(&mut self) {
+        self.sim_field = self.sim_field.next();
+        self.sim_cursor_position = self.active_sim_input().len();
+    }
+
+    pub fn sim_prev_field(&mut self) {
+        self.sim_field = self.sim_field.prev();
+        self.sim_cursor_position = self.active_sim_input().len();
+    }
+
+    pub fn sim_input(&mut self, c: char) {
+        // Only allow digits and '.' for RAM/VRAM, only digits for CPU
+        let allow = match self.sim_field {
+            SimulationField::Ram | SimulationField::Vram => c.is_ascii_digit() || c == '.',
+            SimulationField::CpuCores => c.is_ascii_digit(),
+        };
+        if !allow {
+            return;
+        }
+        let pos = self.sim_cursor_position;
+        self.active_sim_input_mut().insert(pos, c);
+        self.sim_cursor_position += 1;
+    }
+
+    pub fn sim_backspace(&mut self) {
+        if self.sim_cursor_position > 0 {
+            self.sim_cursor_position -= 1;
+            let pos = self.sim_cursor_position;
+            self.active_sim_input_mut().remove(pos);
+        }
+    }
+
+    pub fn sim_delete(&mut self) {
+        let len = self.active_sim_input().len();
+        if self.sim_cursor_position < len {
+            let pos = self.sim_cursor_position;
+            self.active_sim_input_mut().remove(pos);
+        }
+    }
+
+    pub fn sim_clear_field(&mut self) {
+        self.active_sim_input_mut().clear();
+        self.sim_cursor_position = 0;
+    }
+
+    pub fn sim_cursor_left(&mut self) {
+        if self.sim_cursor_position > 0 {
+            self.sim_cursor_position -= 1;
+        }
+    }
+
+    pub fn sim_cursor_right(&mut self) {
+        if self.sim_cursor_position < self.active_sim_input().len() {
+            self.sim_cursor_position += 1;
+        }
+    }
+
+    // ── Advanced Config Popup ──────────────────────────────────────────
+
+    pub fn open_advanced_config_popup(&mut self) {
+        self.adv_config_efficiency_input = format!("{:.2}", self.calc_config.efficiency);
+        self.adv_config_eff_factor_gpu = format!("{:.2}", self.calc_config.run_mode_factors.gpu);
+        self.adv_config_eff_factor_cpu_offload =
+            format!("{:.2}", self.calc_config.run_mode_factors.cpu_offload);
+        self.adv_config_eff_factor_moe =
+            format!("{:.2}", self.calc_config.run_mode_factors.moe_offload);
+        self.adv_config_eff_factor_tp =
+            format!("{:.2}", self.calc_config.run_mode_factors.tensor_parallel);
+        self.adv_config_eff_factor_cpu_only =
+            format!("{:.2}", self.calc_config.run_mode_factors.cpu_only);
+        self.adv_config_context_cap_input = match self.calc_config.context_cap {
+            Some(cap) => cap.to_string(),
+            None => String::new(),
+        };
+        self.adv_config_ddr_bandwidth_input = match self.calc_config.ddr_bandwidth_gbps {
+            Some(bw) => format!("{bw:.0}"),
+            None => String::new(),
+        };
+        self.adv_config_field = AdvConfigField::Efficiency;
+        self.adv_config_cursor_position = self.adv_config_efficiency_input.len();
+        self.adv_config_dirty = false;
+        self.input_mode = InputMode::AdvancedConfig;
+    }
+
+    pub fn close_advanced_config_popup(&mut self) {
+        self.input_mode = InputMode::Normal;
+    }
+
+    // ── Filter Popup ─────────────────────────────────────────────
+
+    pub fn open_filter_popup(&mut self) {
+        self.filter_snapshot = Some(FilterSnapshot {
+            params_min: self.filter_params_min_input.clone(),
+            params_max: self.filter_params_max_input.clone(),
+            mem_pct_min: self.filter_mem_pct_min_input.clone(),
+            mem_pct_max: self.filter_mem_pct_max_input.clone(),
+            sort_ascending: self.sort_ascending,
+            fit_filter: self.fit_filter,
+            availability_filter: self.availability_filter,
+        });
+        self.filter_field = FilterPopupField::ParamsMin;
+        self.filter_cursor_position = self.filter_params_min_input.len();
+        self.filter_sort_ascending = self.sort_ascending;
+        self.input_mode = InputMode::FilterPopup;
+    }
+
+    pub fn close_filter_popup(&mut self) {
+        if let Some(snap) = self.filter_snapshot.take() {
+            self.filter_params_min_input = snap.params_min;
+            self.filter_params_max_input = snap.params_max;
+            self.filter_mem_pct_min_input = snap.mem_pct_min;
+            self.filter_mem_pct_max_input = snap.mem_pct_max;
+            self.sort_ascending = snap.sort_ascending;
+            self.fit_filter = snap.fit_filter;
+            self.availability_filter = snap.availability_filter;
+        }
+        self.input_mode = InputMode::Normal;
+    }
+
+    pub fn filter_next_field(&mut self) {
+        self.filter_field = self.filter_field.next();
+        self.filter_cursor_position = self.active_filter_input_len();
+    }
+
+    pub fn filter_prev_field(&mut self) {
+        self.filter_field = self.filter_field.prev();
+        self.filter_cursor_position = self.active_filter_input_len();
+    }
+
+    pub fn filter_input(&mut self, c: char) {
+        match self.filter_field {
+            FilterPopupField::ParamsMin => {
+                if c == '.' && self.filter_params_min_input.contains('.') {
+                    return;
+                }
+                if !c.is_ascii_digit() && c != '.' {
+                    return;
+                }
+            }
+            FilterPopupField::ParamsMax => {
+                if c == '.' && self.filter_params_max_input.contains('.') {
+                    return;
+                }
+                if !c.is_ascii_digit() && c != '.' {
+                    return;
+                }
+            }
+            FilterPopupField::MemPctMin | FilterPopupField::MemPctMax => {
+                if !c.is_ascii_digit() {
+                    return;
+                }
+            }
+            _ => return,
+        }
+        let pos = self.filter_cursor_position;
+        self.active_filter_input_mut().insert(pos, c);
+        self.filter_cursor_position += 1;
+    }
+
+    pub fn filter_backspace(&mut self) {
+        if self.filter_cursor_position == 0 {
+            return;
+        }
+        self.filter_cursor_position -= 1;
+        let pos = self.filter_cursor_position;
+        self.active_filter_input_mut().remove(pos);
+    }
+
+    pub fn filter_delete(&mut self) {
+        let len = self.active_filter_input_len();
+        if self.filter_cursor_position < len {
+            let pos = self.filter_cursor_position;
+            self.active_filter_input_mut().remove(pos);
+        }
+    }
+
+    fn active_filter_input_len(&self) -> usize {
+        match self.filter_field {
+            FilterPopupField::ParamsMin => self.filter_params_min_input.len(),
+            FilterPopupField::ParamsMax => self.filter_params_max_input.len(),
+            FilterPopupField::MemPctMin => self.filter_mem_pct_min_input.len(),
+            FilterPopupField::MemPctMax => self.filter_mem_pct_max_input.len(),
+            FilterPopupField::SortDirection
+            | FilterPopupField::FitFilter
+            | FilterPopupField::Availability => 0,
+        }
+    }
+
+    fn active_filter_input_mut(&mut self) -> &mut String {
+        match self.filter_field {
+            FilterPopupField::ParamsMin => &mut self.filter_params_min_input,
+            FilterPopupField::ParamsMax => &mut self.filter_params_max_input,
+            FilterPopupField::MemPctMin => &mut self.filter_mem_pct_min_input,
+            FilterPopupField::MemPctMax => &mut self.filter_mem_pct_max_input,
+            FilterPopupField::SortDirection
+            | FilterPopupField::FitFilter
+            | FilterPopupField::Availability => {
+                unreachable!("no text input for toggle fields")
+            }
+        }
+    }
+
+    pub fn filter_clear_active_input(&mut self) {
+        self.active_filter_input_mut().clear();
+        self.filter_cursor_position = 0;
+    }
+
+    pub fn filter_cursor_left(&mut self) {
+        if self.filter_cursor_position > 0 {
+            self.filter_cursor_position -= 1;
+        }
+    }
+
+    pub fn filter_cursor_right(&mut self) {
+        let len = self.active_filter_input_len();
+        if self.filter_cursor_position < len {
+            self.filter_cursor_position += 1;
+        }
+    }
+
+    pub fn filter_toggle_sort_direction(&mut self) {
+        self.filter_sort_ascending = !self.filter_sort_ascending;
+    }
+
+    pub fn cycle_filter_fit(&mut self) {
+        self.fit_filter = self.fit_filter.next();
+    }
+
+    pub fn cycle_filter_availability(&mut self) {
+        self.availability_filter = self.availability_filter.next();
+    }
+
+    pub fn apply_filter_popup(&mut self) {
+        self.filter_snapshot = None;
+        self.sort_ascending = self.filter_sort_ascending;
+        self.apply_filters();
+        self.re_sort();
+        self.save_filters();
+        self.input_mode = InputMode::Normal;
+    }
+
+    fn active_adv_config_input(&self) -> &str {
+        match self.adv_config_field {
+            AdvConfigField::Efficiency => &self.adv_config_efficiency_input,
+            AdvConfigField::FactorGpu => &self.adv_config_eff_factor_gpu,
+            AdvConfigField::FactorCpuOffload => &self.adv_config_eff_factor_cpu_offload,
+            AdvConfigField::FactorMoe => &self.adv_config_eff_factor_moe,
+            AdvConfigField::FactorTp => &self.adv_config_eff_factor_tp,
+            AdvConfigField::FactorCpuOnly => &self.adv_config_eff_factor_cpu_only,
+            AdvConfigField::ContextCap => &self.adv_config_context_cap_input,
+            AdvConfigField::DdrBandwidth => &self.adv_config_ddr_bandwidth_input,
+        }
+    }
+
+    fn active_adv_config_input_mut(&mut self) -> &mut String {
+        match self.adv_config_field {
+            AdvConfigField::Efficiency => &mut self.adv_config_efficiency_input,
+            AdvConfigField::FactorGpu => &mut self.adv_config_eff_factor_gpu,
+            AdvConfigField::FactorCpuOffload => &mut self.adv_config_eff_factor_cpu_offload,
+            AdvConfigField::FactorMoe => &mut self.adv_config_eff_factor_moe,
+            AdvConfigField::FactorTp => &mut self.adv_config_eff_factor_tp,
+            AdvConfigField::FactorCpuOnly => &mut self.adv_config_eff_factor_cpu_only,
+            AdvConfigField::ContextCap => &mut self.adv_config_context_cap_input,
+            AdvConfigField::DdrBandwidth => &mut self.adv_config_ddr_bandwidth_input,
+        }
+    }
+
+    pub fn adv_config_next_field(&mut self) {
+        self.adv_config_field = self.adv_config_field.next();
+        self.adv_config_cursor_position = self.active_adv_config_input().len();
+    }
+
+    pub fn adv_config_prev_field(&mut self) {
+        self.adv_config_field = self.adv_config_field.prev();
+        self.adv_config_cursor_position = self.active_adv_config_input().len();
+    }
+
+    pub fn reset_advanced_config(&mut self) {
+        self.calc_config = self.calc_config_baseline.clone();
+        self.rebuild_fits_with_config();
+        // Refresh input fields to show defaults
+        self.open_advanced_config_popup();
+    }
+
+    pub fn adv_config_input(&mut self, c: char) {
+        let allow = match self.adv_config_field {
+            AdvConfigField::ContextCap => c.is_ascii_digit(),
+            _ => {
+                if c == '.' && self.active_adv_config_input().contains('.') {
+                    false
+                } else {
+                    c.is_ascii_digit() || c == '.'
+                }
+            }
+        };
+        if !allow {
+            return;
+        }
+        let pos = self.adv_config_cursor_position;
+        self.active_adv_config_input_mut().insert(pos, c);
+        self.adv_config_cursor_position += 1;
+        self.adv_config_dirty = true;
+    }
+
+    pub fn adv_config_backspace(&mut self) {
+        if self.adv_config_cursor_position > 0 {
+            self.adv_config_cursor_position -= 1;
+            let pos = self.adv_config_cursor_position;
+            self.active_adv_config_input_mut().remove(pos);
+            self.adv_config_dirty = true;
+        }
+    }
+
+    pub fn adv_config_delete(&mut self) {
+        let len = self.active_adv_config_input().len();
+        if self.adv_config_cursor_position < len {
+            let pos = self.adv_config_cursor_position;
+            self.active_adv_config_input_mut().remove(pos);
+            self.adv_config_dirty = true;
+        }
+    }
+
+    pub fn adv_config_clear_field(&mut self) {
+        self.active_adv_config_input_mut().clear();
+        self.adv_config_cursor_position = 0;
+        self.adv_config_dirty = true;
+    }
+
+    pub fn adv_config_cursor_left(&mut self) {
+        if self.adv_config_cursor_position > 0 {
+            self.adv_config_cursor_position -= 1;
+        }
+    }
+
+    pub fn adv_config_cursor_right(&mut self) {
+        if self.adv_config_cursor_position < self.active_adv_config_input().len() {
+            self.adv_config_cursor_position += 1;
+        }
+    }
+
+    pub fn apply_advanced_config(&mut self) {
+        // Parse all fields with fallbacks to current values
+        let efficiency: f64 = self
+            .adv_config_efficiency_input
+            .parse()
+            .unwrap_or(self.calc_config.efficiency);
+        let gpu: f64 = self
+            .adv_config_eff_factor_gpu
+            .parse()
+            .unwrap_or(self.calc_config.run_mode_factors.gpu);
+        let cpu_offload: f64 = self
+            .adv_config_eff_factor_cpu_offload
+            .parse()
+            .unwrap_or(self.calc_config.run_mode_factors.cpu_offload);
+        let moe: f64 = self
+            .adv_config_eff_factor_moe
+            .parse()
+            .unwrap_or(self.calc_config.run_mode_factors.moe_offload);
+        let tp: f64 = self
+            .adv_config_eff_factor_tp
+            .parse()
+            .unwrap_or(self.calc_config.run_mode_factors.tensor_parallel);
+        let cpu_only: f64 = self
+            .adv_config_eff_factor_cpu_only
+            .parse()
+            .unwrap_or(self.calc_config.run_mode_factors.cpu_only);
+        let context_cap: Option<u32> = if self.adv_config_context_cap_input.is_empty() {
+            None
+        } else {
+            self.adv_config_context_cap_input.parse().ok()
+        };
+        // Empty = auto (env var, then measured, then 50 GB/s fallback).
+        let ddr_bandwidth_gbps: Option<f64> = if self.adv_config_ddr_bandwidth_input.is_empty() {
+            None
+        } else {
+            self.adv_config_ddr_bandwidth_input
+                .parse()
+                .ok()
+                .filter(|bw: &f64| *bw > 0.0)
+        };
+
+        // Update the config
+        self.calc_config = CalcConfig {
+            efficiency,
+            run_mode_factors: llmfit_core::fit::RunModeFactors {
+                gpu,
+                cpu_offload,
+                moe_offload: moe,
+                tensor_parallel: tp,
+                cpu_only,
+            },
+            context_cap,
+            ddr_bandwidth_gbps,
+            ..self.calc_config
+        };
+
+        // Re-run analysis with new config
+        self.rebuild_fits_with_config();
+        self.input_mode = InputMode::Normal;
+    }
+
+    /// Rebuild fits after the advanced-config editor changed `calc_config`.
+    fn rebuild_fits_with_config(&mut self) {
+        self.rebuild_fits();
+    }
+
+    pub fn toggle_installed_first(&mut self) {
+        self.installed_first = !self.installed_first;
+        self.re_sort();
+    }
+
+    /// Re-sort all_fits using current sort column and installed_first preference, then refilter.
+    fn re_sort(&mut self) {
+        if let Some(column) = self.header_sort_column {
+            let direction = self.sort_ascending;
+            let installed_first = self.installed_first;
+            self.all_fits.sort_by(|a, b| {
+                // Keep the existing installed-first / unrunnable-last policy
+                let group = if column == 1 {
+                    let key = b.installed.cmp(&a.installed);
+                    if direction { key.reverse() } else { key }
+                } else if installed_first {
+                    b.installed.cmp(&a.installed)
+                } else {
+                    cmp::Ordering::Equal
+                };
+                let group = group.then_with(|| {
+                    (a.fit_level == FitLevel::TooTight).cmp(&(b.fit_level == FitLevel::TooTight))
+                });
+                if group != cmp::Ordering::Equal {
+                    return group;
+                }
+                let fit_rank = |fit| match fit {
+                    FitLevel::Perfect => 0,
+                    FitLevel::Good => 1,
+                    FitLevel::Marginal => 2,
+                    FitLevel::TooTight => 3,
+                };
+                let key = match column {
+                    2 => a
+                        .model
+                        .name
+                        .to_lowercase()
+                        .cmp(&b.model.name.to_lowercase()),
+                    7 => a.best_quant.cmp(&b.best_quant),
+                    8 => b
+                        .model
+                        .estimate_disk_gb(&b.best_quant)
+                        .total_cmp(&a.model.estimate_disk_gb(&a.best_quant)),
+                    9 => a.run_mode_text().cmp(b.run_mode_text()),
+                    13 => fit_rank(a.fit_level).cmp(&fit_rank(b.fit_level)),
+                    _ => cmp::Ordering::Equal,
+                };
+                let key = if direction { key.reverse() } else { key };
+                key.then_with(|| b.score.total_cmp(&a.score))
+                    .then_with(|| a.model.name.cmp(&b.model.name))
+            });
+        } else {
+            let fits = std::mem::take(&mut self.all_fits);
+            // Apply direction inside the core comparator to keep installed-first
+            // and TooTight-last ordering in both directions
+            self.all_fits = llmfit_core::fit::rank_models_by_fit_opts_col_dir(
+                fits,
+                self.installed_first,
+                self.sort_column,
+                self.sort_ascending,
+            );
+        }
+        self.apply_filters();
+    }
+
+    /// Start pulling the currently selected model via the best available provider.
+    pub fn start_download(&mut self) {
+        let any_available = self.ollama_available
+            || self.mlx_available
+            || self.llamacpp_available
+            || self.docker_mr_available
+            || self.lmstudio_available
+            || self.vllm_available;
+        if !any_available {
+            self.pull_status = Some(
+                "No runtime available — install Ollama, llama.cpp, Docker, LM Studio, or vLLM"
+                    .to_string(),
+            );
+            return;
+        }
+        if self.pull_active.is_some() {
+            return; // already pulling
+        }
+        let Some(fit) = self.selected_fit() else {
+            return;
+        };
+        if fit.installed {
+            self.pull_status = Some("Already installed".to_string());
+            return;
+        }
+        let model_name = fit.model.name.clone();
+        let model_format = fit.model.format;
+        let is_mlx_model = fit.model.is_mlx_model();
+        let has_catalog_gguf = !fit.model.gguf_sources.is_empty();
+
+        let download_options = self.available_download_providers(
+            &model_name,
+            model_format,
+            is_mlx_model,
+            has_catalog_gguf,
+        );
+        if !download_options.is_empty() {
+            self.open_download_provider_popup(model_name, download_options);
+        } else {
+            let any_runtime = self.ollama_available
+                || self.ollama_binary_available
+                || self.llamacpp_available
+                || self.mlx_available
+                || self.docker_mr_available
+                || self.lmstudio_available
+                || self.vllm_available;
+            self.pull_status = Some(if any_runtime {
+                Self::format_no_download_message(model_format, is_mlx_model)
+            } else {
+                "No runtime available — install Ollama, llama.cpp, Docker, LM Studio, or vLLM"
+                    .to_string()
+            });
+        }
+    }
+
+    /// Build a user-friendly message explaining why no download is available,
+    /// based on the model's weight format.
+    fn format_no_download_message(
+        format: llmfit_core::models::ModelFormat,
+        is_mlx_model: bool,
+    ) -> String {
+        use llmfit_core::models::ModelFormat;
+        if is_mlx_model {
+            "MLX model — requires Apple Silicon with MLX installed".to_string()
+        } else {
+            match format {
+                ModelFormat::Awq => {
+                    "AWQ model — requires vLLM or a CUDA/ROCm GPU; no GGUF conversion available"
+                        .to_string()
+                }
+                ModelFormat::Gptq => {
+                    "GPTQ model — requires vLLM or a CUDA/ROCm GPU; no GGUF conversion available"
+                        .to_string()
+                }
+                _ => "No downloadable format found for this model".to_string(),
+            }
+        }
+    }
+
+    fn start_mlx_download(&mut self, model_name: String) {
+        let tag = providers::mlx_pull_tag(&model_name);
+        match self.mlx.start_pull(&tag) {
+            Ok(handle) => {
+                self.pull_model_name = Some(model_name);
+                let repo_display = if tag.contains('/') {
+                    tag
+                } else {
+                    format!("mlx-community/{}", tag)
+                };
+                self.pull_status = Some(format!("Pulling {}...", repo_display));
+                self.pull_percent = None;
+                self.pull_provider = Some(ActivePullProvider::Mlx);
+                self.pull_active = Some(handle);
+            }
+            Err(e) => {
+                self.pull_status = Some(format!("MLX pull failed: {}", e));
+            }
+        }
+    }
+
+    fn start_download_with_provider(&mut self, model_name: String, provider: DownloadProvider) {
+        match provider {
+            DownloadProvider::Ollama => self.start_ollama_download(model_name),
+            DownloadProvider::Mlx => self.start_mlx_download(model_name),
+            DownloadProvider::LlamaCpp => self.start_llamacpp_download_for_model(model_name),
+            DownloadProvider::DockerModelRunner => self.start_docker_mr_download(model_name),
+            DownloadProvider::LmStudio => self.start_lmstudio_download(model_name),
+            DownloadProvider::Vllm => self.start_vllm_download(model_name),
+        }
+    }
+
+    fn start_ollama_download(&mut self, model_name: String) {
+        let Some(tag) = providers::ollama_pull_tag(&model_name) else {
+            self.pull_status = Some("Not available in Ollama registry".to_string());
+            return;
+        };
+        match self.ollama.start_pull(&tag) {
+            Ok(handle) => {
+                self.pull_model_name = Some(model_name);
+                self.pull_status = Some(format!("Pulling {}...", tag));
+                self.pull_percent = Some(0.0);
+                self.pull_provider = Some(ActivePullProvider::Ollama);
+                self.pull_active = Some(handle);
+            }
+            Err(e) => {
+                self.pull_status = Some(format!("Pull failed: {}", e));
+            }
+        }
+    }
+
+    /// Start downloading a GGUF model via the llama.cpp provider.
+    fn start_llamacpp_download_for_model(&mut self, model_name: String) {
+        // Check catalog gguf_sources first (instant), then fall back to HTTP probe
+        let catalog_repo = self
+            .all_fits
+            .iter()
+            .find(|f| f.model.name == model_name)
+            .and_then(|f| f.model.gguf_sources.first())
+            .map(|s| s.repo.clone());
+        let Some(repo) = catalog_repo.or_else(|| providers::first_existing_gguf_repo(&model_name))
+        else {
+            self.pull_status = Some("No GGUF repo found in remote registry".to_string());
+            return;
+        };
+
+        match self.llamacpp.start_pull(&repo) {
+            Ok(handle) => {
+                self.pull_model_name = Some(model_name);
+                self.pull_status = Some(format!("Downloading GGUF from {}...", repo));
+                self.pull_percent = Some(0.0);
+                self.pull_provider = Some(ActivePullProvider::LlamaCpp);
+                self.pull_active = Some(handle);
+            }
+            Err(e) => {
+                self.pull_status = Some(format!("GGUF download failed: {}", e));
+            }
+        }
+    }
+
+    fn start_docker_mr_download(&mut self, model_name: String) {
+        let Some(docker_tag) = providers::docker_mr_pull_tag(&model_name) else {
+            self.pull_status = Some("Not available for Docker Model Runner".to_string());
+            return;
+        };
+        match self.docker_mr.start_pull(&docker_tag) {
+            Ok(handle) => {
+                self.pull_model_name = Some(model_name);
+                self.pull_status = Some(format!("Pulling {} via Docker...", docker_tag));
+                self.pull_percent = None;
+                self.pull_provider = Some(ActivePullProvider::DockerModelRunner);
+                self.pull_active = Some(handle);
+            }
+            Err(e) => {
+                self.pull_status = Some(format!("Docker pull failed: {}", e));
+            }
+        }
+    }
+
+    fn start_lmstudio_download(&mut self, model_name: String) {
+        let Some(tag) = providers::lmstudio_pull_tag(&model_name) else {
+            self.pull_status = Some("Not available for LM Studio".to_string());
+            return;
+        };
+        match self.lmstudio.start_pull(&tag) {
+            Ok(handle) => {
+                self.pull_model_name = Some(model_name);
+                self.pull_status = Some(format!("Downloading {} via LM Studio...", tag));
+                self.pull_percent = Some(0.0);
+                self.pull_provider = Some(ActivePullProvider::LmStudio);
+                self.pull_active = Some(handle);
+            }
+            Err(e) => {
+                self.pull_status = Some(format!("LM Studio download failed: {}", e));
+            }
+        }
+    }
+
+    fn start_vllm_download(&mut self, model_name: String) {
+        let Some(tag) = providers::vllm_pull_tag(&model_name) else {
+            self.pull_status = Some("Not available for vLLM".to_string());
+            return;
+        };
+        match self.vllm.start_pull(&tag) {
+            Ok(handle) => {
+                self.pull_model_name = Some(model_name);
+                self.pull_status = Some(format!("Downloading {} via vLLM...", tag));
+                self.pull_percent = Some(0.0);
+                self.pull_provider = Some(ActivePullProvider::Vllm);
+                self.pull_active = Some(handle);
+            }
+            Err(e) => {
+                self.pull_status = Some(format!("vLLM: {}", e));
+            }
+        }
+    }
+
+    /// Poll the active pull for progress. Called each TUI tick.
+    pub fn tick_pull(&mut self) {
+        self.tick_provider_detection();
+        self.enqueue_capability_probes_for_visible(24);
+        self.tick_download_capability();
+        self.tick_count = self.tick_count.wrapping_add(1);
+        let Some(handle) = &self.pull_active else {
+            return;
+        };
+        // Drain all available events
+        loop {
+            match handle.receiver.try_recv() {
+                Ok(PullEvent::Progress { status, percent }) => {
+                    if let Some(p) = percent {
+                        self.pull_percent = Some(p);
+                    }
+                    self.pull_status = Some(status);
+                }
+                Ok(PullEvent::Done) => {
+                    let provider_label = self
+                        .pull_provider
+                        .map(|p| p.label().to_string())
+                        .unwrap_or_else(|| "unknown".to_string());
+                    let done_msg = format!("Download complete via {}!", provider_label);
+                    self.pull_status = Some(done_msg);
+
+                    // Record in download history
+                    self.download_history.add_record(DownloadRecord {
+                        model_name: self
+                            .pull_model_name
+                            .clone()
+                            .unwrap_or_else(|| "unknown".to_string()),
+                        provider: provider_label,
+                        result: DownloadResult::Success,
+                        timestamp: DownloadHistory::epoch_now(),
+                        file_path: None,
+                    });
+
+                    self.pull_percent = None;
+                    self.pull_active = None;
+                    self.pull_provider = None;
+                    self.refresh_installed();
+                    return;
+                }
+                Ok(PullEvent::Error(e)) => {
+                    let provider_label = self
+                        .pull_provider
+                        .map(|p| p.label().to_string())
+                        .unwrap_or_else(|| "unknown".to_string());
+                    self.pull_status = Some(format!("Error: {}", e));
+
+                    // Record failure in download history
+                    self.download_history.add_record(DownloadRecord {
+                        model_name: self
+                            .pull_model_name
+                            .clone()
+                            .unwrap_or_else(|| "unknown".to_string()),
+                        provider: provider_label,
+                        result: DownloadResult::Error(e),
+                        timestamp: DownloadHistory::epoch_now(),
+                        file_path: None,
+                    });
+
+                    self.pull_percent = None;
+                    self.pull_active = None;
+                    self.pull_provider = None;
+                    return;
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.pull_status = Some("Pull ended".to_string());
+                    self.pull_percent = None;
+                    self.pull_active = None;
+                    self.pull_provider = None;
+                    self.refresh_installed();
+                    return;
+                }
+            }
+        }
+    }
+
+    fn available_download_providers(
+        &self,
+        model_name: &str,
+        model_format: llmfit_core::models::ModelFormat,
+        is_mlx_model: bool,
+        has_catalog_gguf: bool,
+    ) -> Vec<DownloadProvider> {
+        let mut providers_for_model = Vec::new();
+        if providers::has_ollama_mapping(model_name)
+            && (self.ollama_available || self.ollama_binary_available)
+        {
+            providers_for_model.push(DownloadProvider::Ollama);
+        }
+        // AWQ/GPTQ/AutoRound are vLLM/CUDA formats with no MLX equivalent to
+        // guess — offering MLX for them fabricates a nonexistent
+        // mlx-community repo (issue #294). Scanned HF models default to
+        // ModelFormat::Gguf, so the name is checked as well as the format.
+        let prequantized = model_format.is_prequantized()
+            || providers::is_likely_prequantized_repo(&model_name.to_lowercase());
+        if self.mlx_available && (is_mlx_model || !prequantized) {
+            providers_for_model.push(DownloadProvider::Mlx);
+        }
+        // Check catalog gguf_sources first (no HTTP probe needed), then
+        // fall back to the heuristic repo lookup. Cache the result so
+        // both llama.cpp and LM Studio can use it without a double probe.
+        let has_gguf =
+            has_catalog_gguf || providers::first_existing_gguf_repo(model_name).is_some();
+        if self.llamacpp_available && has_gguf {
+            providers_for_model.push(DownloadProvider::LlamaCpp);
+        }
+        if self.docker_mr_available && providers::has_docker_mr_mapping(model_name) {
+            providers_for_model.push(DownloadProvider::DockerModelRunner);
+        }
+        if self.lmstudio_available && has_gguf {
+            providers_for_model.push(DownloadProvider::LmStudio);
+        }
+        if self.vllm_available && providers::has_vllm_mapping(model_name) {
+            providers_for_model.push(DownloadProvider::Vllm);
+        }
+        providers_for_model
+    }
+
+    fn open_download_provider_popup(&mut self, model_name: String, options: Vec<DownloadProvider>) {
+        self.download_provider_model = Some(model_name);
+        self.download_provider_options = options;
+        self.download_provider_cursor = 0;
+        self.input_mode = InputMode::DownloadProviderPopup;
+        self.pull_status = Some("Choose download runtime and press Enter".to_string());
+    }
+
+    pub fn close_download_provider_popup(&mut self) {
+        self.download_provider_model = None;
+        self.download_provider_options.clear();
+        self.download_provider_cursor = 0;
+        self.input_mode = InputMode::Normal;
+        self.pull_status = Some("Download cancelled".to_string());
+    }
+
+    pub fn download_provider_popup_up(&mut self) {
+        if self.download_provider_cursor > 0 {
+            self.download_provider_cursor -= 1;
+        }
+    }
+
+    pub fn download_provider_popup_down(&mut self) {
+        if self.download_provider_cursor + 1 < self.download_provider_options.len() {
+            self.download_provider_cursor += 1;
+        }
+    }
+
+    pub fn confirm_download_provider_selection(&mut self) {
+        let Some(model_name) = self.download_provider_model.clone() else {
+            self.input_mode = InputMode::Normal;
+            return;
+        };
+        let Some(provider) = self
+            .download_provider_options
+            .get(self.download_provider_cursor)
+            .copied()
+        else {
+            self.close_download_provider_popup();
+            return;
+        };
+
+        self.download_provider_model = None;
+        self.download_provider_options.clear();
+        self.download_provider_cursor = 0;
+        self.input_mode = InputMode::Normal;
+        self.start_download_with_provider(model_name, provider);
+    }
+
+    /// Re-query all providers for installed models and update all_fits.
+    pub fn refresh_installed(&mut self) {
+        let (ollama, ollama_count) = self.ollama.installed_models_counted();
+        let mlx = self.mlx.installed_models();
+        let (llamacpp, llamacpp_count) = self.llamacpp.installed_models_counted();
+        let (docker_mr, docker_mr_count) = self.docker_mr.installed_models_counted();
+        let (lmstudio, lmstudio_count) = self.lmstudio.installed_models_counted();
+        let (lmstudio_disk, lmstudio_disk_count) =
+            llmfit_core::providers::scan_lmstudio_models_dir();
+        let (vllm, vllm_count) = self.vllm.installed_models_counted();
+        let (ramalama, ramalama_count) = self.ramalama.installed_models_counted();
+        self.installed = llmfit_core::analysis::InstalledIndex {
+            ollama,
+            ollama_count,
+            mlx,
+            llamacpp,
+            llamacpp_count,
+            docker_mr,
+            docker_mr_count,
+            lmstudio,
+            lmstudio_count,
+            lmstudio_disk,
+            lmstudio_disk_count,
+            vllm,
+            vllm_count,
+            ramalama,
+            ramalama_count,
+        };
+        for fit in &mut self.all_fits {
+            fit.installed = self.installed.is_installed(&fit.model);
+        }
+        self.re_sort();
+        self.enqueue_capability_probes_for_visible(24);
+    }
+
+    pub fn download_capability_for(&self, model_name: &str) -> DownloadCapability {
+        self.download_capabilities
+            .get(model_name)
+            .copied()
+            .unwrap_or(DownloadCapability::Unknown)
+    }
+
+    pub fn enqueue_capability_probes_for_visible(&mut self, window: usize) {
+        if self.filtered_fits.is_empty() {
+            return;
+        }
+        let start = if self.table_follow_selection {
+            self.selected_row.saturating_sub(window / 2)
+        } else {
+            self.table_state.offset()
+        };
+        let end = (start + window).min(self.filtered_fits.len());
+        for idx in start..end {
+            if let Some(&fit_idx) = self.filtered_fits.get(idx) {
+                let model_name = self.all_fits[fit_idx].model.name.clone();
+                let has_catalog_gguf = !self.all_fits[fit_idx].model.gguf_sources.is_empty();
+                self.enqueue_capability_probe(model_name, has_catalog_gguf);
+            }
+        }
+    }
+
+    fn enqueue_capability_probe(&mut self, model_name: String, has_catalog_gguf: bool) {
+        if self.download_capabilities.contains_key(&model_name)
+            || self.download_capability_inflight.contains(&model_name)
+            || self.download_capability_inflight.len() >= 12
+        {
+            return;
+        }
+        self.download_capability_inflight.insert(model_name.clone());
+
+        let tx = self.download_capability_tx.clone();
+        let ollama_runtime_available = self.ollama_available || self.ollama_binary_available;
+        let llamacpp_available = self.llamacpp_available;
+        let docker_mr_available = self.docker_mr_available;
+        let lmstudio_available = self.lmstudio_available;
+        let vllm_available = self.vllm_available;
+        std::thread::spawn(move || {
+            let has_ollama = ollama_runtime_available && providers::has_ollama_mapping(&model_name);
+            let has_llamacpp = if llamacpp_available {
+                // Use catalog data when available to skip slow HTTP probes
+                has_catalog_gguf || providers::first_existing_gguf_repo(&model_name).is_some()
+            } else {
+                false
+            };
+            let has_docker = docker_mr_available && providers::has_docker_mr_mapping(&model_name);
+            let has_lmstudio = lmstudio_available && providers::has_lmstudio_mapping(&model_name);
+            let has_vllm = vllm_available && providers::has_vllm_mapping(&model_name);
+
+            let mut flags = 0u8;
+            if has_ollama {
+                flags |= DL_OLLAMA;
+            }
+            if has_llamacpp {
+                flags |= DL_LLAMACPP;
+            }
+            if has_docker {
+                flags |= DL_DOCKER;
+            }
+            if has_lmstudio {
+                flags |= DL_LMSTUDIO;
+            }
+            if has_vllm {
+                flags |= DL_VLLM;
+            }
+            let _ = tx.send((model_name, DownloadCapability::Known(flags)));
+        });
+    }
+
+    fn tick_download_capability(&mut self) {
+        loop {
+            match self.download_capability_rx.try_recv() {
+                Ok((name, capability)) => {
+                    self.download_capability_inflight.remove(&name);
+                    self.download_capabilities.insert(name, capability);
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => break,
+            }
+        }
+    }
+
+    /// Poll background provider detection threads and merge results.
+    fn tick_provider_detection(&mut self) {
+        let mut got_any = false;
+        loop {
+            match self.provider_detection_rx.try_recv() {
+                Ok(msg) => {
+                    got_any = true;
+                    match msg {
+                        ProviderDetectionMsg::Ollama {
+                            available,
+                            binary_available,
+                            installed,
+                            installed_count,
+                            provider,
+                        } => {
+                            self.ollama_available = available;
+                            self.ollama_binary_available = binary_available;
+                            self.installed.ollama = installed;
+                            self.installed.ollama_count = installed_count;
+                            self.ollama = provider;
+                        }
+                        ProviderDetectionMsg::Mlx {
+                            available,
+                            installed,
+                        } => {
+                            self.mlx_available = available;
+                            self.installed.mlx = installed;
+                        }
+                        ProviderDetectionMsg::DockerMr {
+                            available,
+                            app_installed,
+                            installed,
+                            installed_count,
+                        } => {
+                            self.docker_mr_available = available;
+                            self.docker_desktop_installed = app_installed;
+                            self.installed.docker_mr = installed;
+                            self.installed.docker_mr_count = installed_count;
+                        }
+                        ProviderDetectionMsg::LmStudio {
+                            available,
+                            app_installed,
+                            installed,
+                            installed_count,
+                        } => {
+                            self.lmstudio_available = available;
+                            self.lmstudio_app_installed = app_installed;
+                            self.installed.lmstudio = installed;
+                            self.installed.lmstudio_count = installed_count;
+                        }
+                        ProviderDetectionMsg::Vllm {
+                            available,
+                            installed,
+                            installed_count,
+                        } => {
+                            self.vllm_available = available;
+                            self.installed.vllm = installed;
+                            self.installed.vllm_count = installed_count;
+                        }
+                        ProviderDetectionMsg::RamaLama {
+                            available,
+                            installed,
+                            installed_count,
+                        } => {
+                            self.ramalama_available = available;
+                            self.installed.ramalama = installed;
+                            self.installed.ramalama_count = installed_count;
+                        }
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.providers_loading = false;
+                    break;
+                }
+            }
+        }
+        if got_any {
+            // Re-mark installed status for all models
+            for fit in &mut self.all_fits {
+                fit.installed = self.installed.is_installed(&fit.model);
+            }
+            self.re_sort();
+        }
+    }
+
+    fn active_plan_input(&self) -> &String {
+        match self.plan_field {
+            PlanField::Context => &self.plan_context_input,
+            PlanField::Quant => &self.plan_quant_input,
+            PlanField::KvQuant => &self.plan_kv_quant_input,
+            PlanField::TargetTps => &self.plan_target_tps_input,
+        }
+    }
+
+    fn active_plan_input_mut(&mut self) -> &mut String {
+        match self.plan_field {
+            PlanField::Context => &mut self.plan_context_input,
+            PlanField::Quant => &mut self.plan_quant_input,
+            PlanField::KvQuant => &mut self.plan_kv_quant_input,
+            PlanField::TargetTps => &mut self.plan_target_tps_input,
+        }
+    }
+
+    // ── Live inference-bench view ─────────────────────────────────────────
+
+    /// Open the live bench view. Loads the cache if available and resumes a
+    /// run that was stopped or interrupted; with no usable cache, starts a
+    /// fresh run against all installed Ollama models.
+    pub fn open_bench(&mut self) {
+        self.show_bench = true;
+        self.live_bench_scroll = 0;
+        self.bench_table_offset = 0;
+        self.bench_view_mode = BenchViewMode::Results;
+
+        if self.bench_running {
+            // Reopened while a stop is still finishing the test in flight:
+            // resume as soon as the worker reports `Stopped`.
+            if self.bench_stop_pending() {
+                self.bench_resume_after_stop = true;
+            }
+            return;
+        }
+        if self.ollama_available {
+            self.resume_or_start_bench();
+        }
+    }
+
+    /// Resume a partial cache, show a complete one, or start a fresh run.
+    fn resume_or_start_bench(&mut self) {
+        match self.load_bench_cache() {
+            BenchCacheLoad::Complete => {}
+            BenchCacheLoad::Partial(pending) => self.start_bench(pending, true),
+            BenchCacheLoad::Unusable => {
+                let models = self.installed_bench_models();
+                self.start_bench(models, false);
+            }
+        }
+    }
+
+    /// Force a full re-run of every installed model (`I` in the bench view).
+    pub fn rerun_bench(&mut self) {
+        if !self.bench_running && self.ollama_available {
+            let models = self.installed_bench_models();
+            self.start_bench(models, false);
+        }
+    }
+
+    pub fn close_bench(&mut self) {
+        self.show_bench = false;
+        self.bench_resume_after_stop = false;
+    }
+
+    /// A stop was requested and the worker has not reported `Stopped` yet.
+    fn bench_stop_pending(&self) -> bool {
+        self.bench_cancel
+            .as_ref()
+            .is_some_and(|cancel| cancel.load(Ordering::Relaxed))
+    }
+
+    /// Ask the running bench to stop after the test in flight. Models that
+    /// already finished are in the cache, so reopening the view resumes the
+    /// rest.
+    pub fn stop_bench(&mut self) {
+        if let Some(cancel) = &self.bench_cancel {
+            cancel.store(true, Ordering::Relaxed);
+            self.bench_progress = "Stopping after the current test...".to_string();
+        }
+    }
+
+    /// Installed Ollama models to bench: `:latest` stripped, deduplicated,
+    /// sorted.
+    fn installed_bench_models(&self) -> Vec<String> {
+        let mut seen = std::collections::HashSet::new();
+        let mut models: Vec<String> = self
+            .installed
+            .ollama
+            .iter()
+            .map(|m| m.strip_suffix(":latest").unwrap_or(m).to_string())
+            .filter(|m| seen.insert(m.clone()))
+            .collect();
+        models.sort();
+        models
+    }
+
+    /// One status row per installed model: those with a result are
+    /// complete, the others pending.
+    fn bench_status_rows(&self, roles_total: usize) -> Vec<BenchModelStatus> {
+        self.installed_bench_models()
+            .into_iter()
+            .map(|name| {
+                let is_done = self.bench_results.iter().any(|r| r.model == name);
+                BenchModelStatus {
+                    name,
+                    state: if is_done {
+                        BenchModelState::Complete
+                    } else {
+                        BenchModelState::Pending
+                    },
+                    roles_done: if is_done { roles_total } else { 0 },
+                    roles_total,
+                    current_role: if is_done {
+                        "done".to_string()
+                    } else {
+                        String::new()
+                    },
+                    last_quality: 0.0,
+                    last_speed: 0.0,
+                }
+            })
+            .collect()
+    }
+
+    fn bench_cache_path() -> Option<std::path::PathBuf> {
+        dirs::home_dir().map(|h| h.join(".config").join("llmfit").join("bench-cache.json"))
+    }
+
+    /// The installed-models key a cache is valid for.
+    fn bench_models_hash(&self) -> String {
+        let mut installed: Vec<String> = self
+            .installed
+            .ollama
+            .iter()
+            .map(|m| m.strip_suffix(":latest").unwrap_or(m).to_string())
+            .collect();
+        installed.sort();
+        format!("{:?}", installed)
+    }
+
+    fn save_bench_cache(&self) {
+        if let Some(path) = Self::bench_cache_path() {
+            self.write_bench_cache(&path);
+        }
+    }
+
+    /// Write the results so far. Called after every finished model, so a
+    /// stopped or interrupted run keeps them. The JSON goes to a temporary
+    /// file that is then renamed over the cache, so a write cut short leaves
+    /// the previous checkpoint in place.
+    fn write_bench_cache(&self, path: &std::path::Path) {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let cache = serde_json::json!({
+            "models_hash": self.bench_models_hash(),
+            "results": self.bench_results,
+            "routing": self.bench_routing,
+            "runner_ups": self.bench_runner_ups,
+        });
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(
+            &tmp,
+            serde_json::to_string_pretty(&cache).unwrap_or_default(),
+        )
+        .is_ok()
+        {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+
+    fn load_bench_cache(&mut self) -> BenchCacheLoad {
+        match Self::bench_cache_path() {
+            Some(path) => self.read_bench_cache(&path),
+            None => BenchCacheLoad::Unusable,
+        }
+    }
+
+    /// Load cached results and report whether every installed model has one.
+    fn read_bench_cache(&mut self, path: &std::path::Path) -> BenchCacheLoad {
+        let Ok(data) = std::fs::read_to_string(path) else {
+            return BenchCacheLoad::Unusable;
+        };
+        let Ok(cache) = serde_json::from_str::<serde_json::Value>(&data) else {
+            return BenchCacheLoad::Unusable;
+        };
+
+        // Check if installed models match
+        let cached_hash = cache
+            .get("models_hash")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if self.bench_models_hash() != cached_hash {
+            self.bench_progress = "Models changed — re-running benchmarks...".to_string();
+            return BenchCacheLoad::Unusable;
+        }
+
+        if let Some(results) = cache.get("results")
+            && let Ok(r) =
+                serde_json::from_value::<Vec<quality::ModelQualityResult>>(results.clone())
+        {
+            self.bench_results = r;
+        }
+        if let Some(routing) = cache.get("routing")
+            && let Ok(r) =
+                serde_json::from_value::<Vec<quality::RoutingRecommendation>>(routing.clone())
+        {
+            self.bench_routing = r;
+        }
+        if let Some(ru) = cache.get("runner_ups")
+            && let Ok(r) = serde_json::from_value::<Vec<quality::RoutingRecommendation>>(ru.clone())
+        {
+            self.bench_runner_ups = r;
+        }
+
+        let roles_total = quality::default_quality_config().roles.len();
+        self.bench_model_status = self.bench_status_rows(roles_total);
+        self.bench_running = false;
+
+        let pending: Vec<String> = self
+            .bench_model_status
+            .iter()
+            .filter(|m| m.state != BenchModelState::Complete)
+            .map(|m| m.name.clone())
+            .collect();
+        if pending.is_empty() {
+            // A cache written after the last model but before the routing
+            // was computed still has every result.
+            if self.bench_routing.is_empty() && !self.bench_results.is_empty() {
+                self.bench_routing = quality::compute_routing(&self.bench_results);
+                self.bench_runner_ups = quality::compute_runner_ups(&self.bench_results);
+            }
+            self.bench_progress = "Loaded from cache (I to re-run)".to_string();
+            BenchCacheLoad::Complete
+        } else {
+            BenchCacheLoad::Partial(pending)
+        }
+    }
+
+    pub fn toggle_bench_view(&mut self) {
+        self.bench_view_mode = match self.bench_view_mode {
+            BenchViewMode::Results => BenchViewMode::Routing,
+            BenchViewMode::Routing => BenchViewMode::Results,
+        };
+        self.live_bench_scroll = 0;
+    }
+
+    /// Bench `models`. With `resume`, results already loaded from the cache
+    /// are kept and only `models` (the ones without a result) are run.
+    fn start_bench(&mut self, models: Vec<String>, resume: bool) {
+        self.bench_running = true;
+        self.bench_confirm_quit = false;
+        if !resume {
+            self.bench_results.clear();
+        }
+        self.bench_routing.clear();
+        self.bench_runner_ups.clear();
+        self.bench_tests_done = 0;
+        if !resume {
+            // A full run replaces the previous results on disk as well, so
+            // stopping it and reopening the view resumes this run instead of
+            // bringing the old results back.
+            self.save_bench_cache();
+        }
+
+        let config = quality::default_quality_config();
+        let roles_total = config.roles.len();
+        self.bench_model_status = self.bench_status_rows(roles_total);
+        self.bench_progress = if resume {
+            format!(
+                "Resuming: {} of {} models left...",
+                models.len(),
+                self.bench_model_status.len()
+            )
+        } else {
+            "Starting benchmarks...".to_string()
+        };
+
+        // Compute total tests across the models to run
+        let tests_per_model: usize = config.roles.values().map(|r| r.tests.len()).sum();
+        self.bench_tests_total = tests_per_model * models.len();
+
+        let (tx, rx) = mpsc::channel();
+        self.bench_rx = Some(rx);
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.bench_cancel = Some(Arc::clone(&cancel));
+
+        let ollama_url = llmfit_core::providers::ollama_bench_url();
+        std::thread::spawn(move || {
+            let url = format!("{}/api/generate", ollama_url.trim_end_matches('/'));
+            run_bench_worker(
+                &models,
+                &config,
+                &cancel,
+                &tx,
+                |model, prompt, max_tok, temp| {
+                    quality::quality_ollama_generate(&url, model, prompt, max_tok, temp)
+                },
+            );
+        });
+    }
+
+    pub fn tick_bench(&mut self) {
+        if self.show_bench {
+            self.tick_count = self.tick_count.wrapping_add(1);
+        }
+        let mut resume_now = false;
+        if let Some(rx) = &self.bench_rx {
+            while let Ok(msg) = rx.try_recv() {
+                match msg {
+                    BenchMsg::Progress(s) => self.bench_progress = s,
+                    BenchMsg::ModelStarted(name) => {
+                        self.bench_progress = format!("Benchmarking {}...", name);
+                        if let Some(ms) =
+                            self.bench_model_status.iter_mut().find(|m| m.name == name)
+                        {
+                            ms.state = BenchModelState::Running;
+                        }
+                    }
+                    BenchMsg::TestDone {
+                        model: _,
+                        role,
+                        test_name,
+                    } => {
+                        self.bench_tests_done += 1;
+                        self.bench_progress = format!(
+                            "{}/{} tests [{} > {}]",
+                            self.bench_tests_done, self.bench_tests_total, role, test_name
+                        );
+                    }
+                    BenchMsg::RoleDone {
+                        model,
+                        role,
+                        quality,
+                        speed,
+                        tests_in_role: _,
+                    } => {
+                        if let Some(ms) =
+                            self.bench_model_status.iter_mut().find(|m| m.name == model)
+                        {
+                            ms.roles_done += 1;
+                            ms.current_role = role;
+                            ms.last_quality = quality;
+                            ms.last_speed = speed;
+                        }
+                    }
+                    BenchMsg::ModelDone(result) => {
+                        self.bench_progress = format!("Completed: {}", result.model);
+                        if let Some(ms) = self
+                            .bench_model_status
+                            .iter_mut()
+                            .find(|m| m.name == result.model)
+                        {
+                            ms.state = BenchModelState::Complete;
+                            ms.current_role = "done".to_string();
+                        }
+                        self.bench_results.push(result);
+                        self.save_bench_cache();
+                    }
+                    BenchMsg::Stopped => {
+                        self.bench_running = false;
+                        self.bench_cancel = None;
+                        for ms in &mut self.bench_model_status {
+                            if ms.state == BenchModelState::Running {
+                                ms.state = BenchModelState::Pending;
+                                ms.roles_done = 0;
+                                ms.current_role.clear();
+                            }
+                        }
+                        self.bench_routing = quality::compute_routing(&self.bench_results);
+                        self.bench_runner_ups = quality::compute_runner_ups(&self.bench_results);
+                        self.bench_progress = format!(
+                            "Stopped: {}/{} models done (reopen to resume, I to re-run)",
+                            self.bench_results.len(),
+                            self.bench_model_status.len()
+                        );
+                        resume_now = self.bench_resume_after_stop && self.show_bench;
+                        self.bench_resume_after_stop = false;
+                    }
+                    BenchMsg::AllDone => {
+                        self.bench_running = false;
+                        self.bench_cancel = None;
+                        self.bench_progress = "Benchmark complete! (I to re-run)".to_string();
+                        self.bench_routing = quality::compute_routing(&self.bench_results);
+                        self.bench_runner_ups = quality::compute_runner_ups(&self.bench_results);
+                        self.save_bench_cache();
+                    }
+                }
+            }
+        }
+        if resume_now && self.ollama_available {
+            self.resume_or_start_bench();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use llmfit_core::fit::{InferenceRuntime, RunMode, ScoreComponents};
+    use llmfit_core::hardware::GpuBackend;
+    use llmfit_core::models::{GgufSource, LlmModel, ModelFormat, UseCase};
+
+    fn test_app() -> App {
+        App::with_specs_context_and_config(
+            SystemSpecs {
+                total_ram_gb: 16.0,
+                available_ram_gb: 12.0,
+                total_cpu_cores: 8,
+                cpu_name: "Test CPU".to_string(),
+                has_gpu: false,
+                gpu_vram_gb: None,
+                total_gpu_vram_gb: None,
+                gpu_available_gb: None,
+                gpu_name: None,
+                gpu_count: 0,
+                unified_memory: false,
+                backend: GpuBackend::CpuX86,
+                gpus: Vec::new(),
+                cluster_mode: false,
+                cluster_node_count: 0,
+            },
+            None,
+            None,
+        )
+    }
+
+    /// A 128 GB unified box, so estimator assertions don't depend on whatever
+    /// hardware the test happens to run on.
+    fn unified_specs() -> SystemSpecs {
+        SystemSpecs {
+            total_ram_gb: 128.0,
+            available_ram_gb: 120.0,
+            total_cpu_cores: 16,
+            cpu_name: "Test CPU".to_string(),
+            has_gpu: true,
+            gpu_vram_gb: Some(128.0),
+            total_gpu_vram_gb: Some(128.0),
+            gpu_available_gb: None,
+            gpu_name: Some("Test Unified GPU".to_string()),
+            gpu_count: 1,
+            unified_memory: true,
+            backend: GpuBackend::Rocm,
+            gpus: Vec::new(),
+            cluster_mode: false,
+            cluster_node_count: 0,
+        }
+    }
+
+    /// The TUI builds its own sweep, so the sanitization gate has to hold here
+    /// too rather than only in the CLI's `build_fits` (issue #969, problem 3).
+    #[test]
+    fn tui_sweep_excludes_sanitization_demoted_entries() {
+        let db = ModelDatabase::new();
+        let demoted: std::collections::HashSet<&str> = db
+            .get_all_models()
+            .iter()
+            .filter(|m| m.is_sanitization_demoted())
+            .map(|m| m.name.as_str())
+            .collect();
+        assert!(
+            !demoted.is_empty(),
+            "catalog has no demoted entries to hide"
+        );
+
+        let app = App::with_specs_context_and_config(unified_specs(), None, None);
+
+        assert!(!app.all_fits.is_empty(), "expected some ranked fits");
+        let leaked: Vec<&str> = app
+            .all_fits
+            .iter()
+            .map(|f| f.model.name.as_str())
+            .filter(|name| demoted.contains(name))
+            .collect();
+        assert!(
+            leaked.is_empty(),
+            "demoted models reached the TUI: {leaked:?}"
+        );
+    }
+
+    /// Startup under `--profile` has to seed the estimator config, not just the
+    /// reported capacity, and the advanced-config reset has to return to that
+    /// profile rather than to the generic defaults (issue #969).
+    #[test]
+    fn profile_config_seeds_the_sweep_and_the_advanced_config_reset() {
+        let config = CalcConfig {
+            gpu_bandwidth_gbps_override: Some(777.0),
+            ..CalcConfig::default()
+        };
+        let mut app =
+            App::with_specs_context_and_config(unified_specs(), None, Some(config.clone()));
+
+        let bandwidths: Vec<f64> = app
+            .all_fits
+            .iter()
+            .filter_map(|f| f.estimate_basis.gpu_bandwidth_gbps)
+            .collect();
+        assert!(
+            !bandwidths.is_empty() && bandwidths.iter().all(|bw| *bw == 777.0),
+            "every GPU-path estimate should use the profile bandwidth, got {bandwidths:?}"
+        );
+
+        app.calc_config.gpu_bandwidth_gbps_override = Some(100.0);
+        app.reset_advanced_config();
+
+        assert_eq!(
+            app.calc_config.gpu_bandwidth_gbps_override, config.gpu_bandwidth_gbps_override,
+            "reset should return to the profile, not to CalcConfig::default()"
+        );
+    }
+
+    fn test_model(name: &str) -> LlmModel {
+        LlmModel {
+            name: name.to_string(),
+            provider: "Test".to_string(),
+            parameter_count: "7B".to_string(),
+            parameters_raw: None,
+            min_ram_gb: 4.0,
+            recommended_ram_gb: 8.0,
+            min_vram_gb: Some(4.0),
+            quantization: "Q4_K_M".to_string(),
+            context_length: 8192,
+            use_case: "General".to_string(),
+            is_moe: false,
+            num_experts: None,
+            active_experts: None,
+            active_parameters: None,
+            release_date: None,
+            gguf_sources: Vec::new(),
+            capabilities: Vec::new(),
+            languages: Vec::new(),
+            format: ModelFormat::Gguf,
+            num_attention_heads: None,
+            num_key_value_heads: None,
+            num_hidden_layers: None,
+            head_dim: None,
+            attention_layout: None,
+            license: None,
+            hidden_size: None,
+            moe_intermediate_size: None,
+            vocab_size: None,
+            shared_expert_intermediate_size: None,
+            architecture: None,
+        }
+    }
+
+    fn test_fit(name: &str, fit_level: FitLevel, score: f64) -> ModelFit {
+        ModelFit {
+            model: test_model(name),
+            fit_level,
+            run_mode: RunMode::Gpu,
+            memory_required_gb: 4.0,
+            memory_available_gb: 8.0,
+            utilization_pct: 50.0,
+            notes: Vec::new(),
+            moe_offloaded_gb: None,
+            score,
+            score_components: ScoreComponents {
+                quality: score,
+                speed: score,
+                fit: score,
+                context: score,
+            },
+            estimated_tps: 10.0,
+            best_quant: "Q4_K_M".to_string(),
+            use_case: UseCase::General,
+            runtime: InferenceRuntime::LlamaCpp,
+            installed: false,
+            fits_with_turboquant: false,
+            effective_context_length: 8192,
+            usable_context: 8192,
+            estimate_basis: Default::default(),
+            measured_tps: None,
+            tp_size: None,
+            layout_refusal: None,
+            tp_layout_invalid: false,
+            estimate_confidence: llmfit_core::EstimateConfidence::Estimated,
+            prefill_tps: None,
+            ttft_ms: None,
+        }
+    }
+
+    // ── sort direction regression ────────────────────────────────────
+
+    #[test]
+    fn score_sort_ascending_keeps_too_tight_last() {
+        let mut app = test_app();
+        clear_persisted_filters(&mut app);
+        app.all_fits = vec![
+            test_fit("a-high", FitLevel::Good, 90.0),
+            test_fit("b-tootight", FitLevel::TooTight, 10.0),
+            test_fit("c-mid", FitLevel::Good, 60.0),
+        ];
+        app.providers = vec!["Test".to_string()];
+        app.selected_providers = vec![true];
+        app.sort_column = SortColumn::Score;
+        app.sort_ascending = false;
+        app.re_sort();
+        let names: Vec<&str> = app
+            .filtered_fits
+            .iter()
+            .map(|&i| app.all_fits[i].model.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["a-high", "c-mid", "b-tootight"]);
+
+        // Toggle to ascending: runnable models flip, TooTight must stay last.
+        app.sort_ascending = true;
+        app.re_sort();
+        let names: Vec<&str> = app
+            .filtered_fits
+            .iter()
+            .map(|&i| app.all_fits[i].model.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["c-mid", "a-high", "b-tootight"]);
+    }
+
+    #[test]
+    fn score_sort_keeps_installed_first_in_both_directions() {
+        let mut app = test_app();
+        clear_persisted_filters(&mut app);
+        let mut installed_high = test_fit("a-installed", FitLevel::Good, 95.0);
+        installed_high.installed = true;
+        let not_installed_low = test_fit("b-remote", FitLevel::Good, 40.0);
+        app.all_fits = vec![not_installed_low, installed_high];
+        app.providers = vec!["Test".to_string()];
+        app.selected_providers = vec![true];
+        app.sort_column = SortColumn::Score;
+        app.installed_first = true;
+
+        // Descending: installed stays on top even though the remote model
+        // would never out-score it — but prove the pinning with the direction
+        // where the raw key order would bury it.
+        app.sort_ascending = true;
+        app.re_sort();
+        let names: Vec<&str> = app
+            .filtered_fits
+            .iter()
+            .map(|&i| app.all_fits[i].model.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["a-installed", "b-remote"]);
+    }
+
+    // ── matched GGUF source attribution (issue #569) ─────────────────
+
+    /// `Qwen/Qwen3-4B`-shaped entry: base model from one provider, GGUF quants
+    /// published by others.
+    fn model_with_gguf_sources() -> LlmModel {
+        let mut model = test_model("Qwen/Qwen3-4B");
+        model.provider = "Alibaba".to_string();
+        model.gguf_sources = vec![
+            GgufSource {
+                repo: "unsloth/Qwen3-4B-GGUF".to_string(),
+                provider: "unsloth".to_string(),
+            },
+            GgufSource {
+                repo: "bartowski/Qwen3-4B-GGUF".to_string(),
+                provider: "bartowski".to_string(),
+            },
+        ];
+        model
+    }
+
+    fn providers() -> Vec<String> {
+        ["Alibaba", "unsloth", "bartowski"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn matched_gguf_provider_reports_the_selected_source() {
+        let model = model_with_gguf_sources();
+        let selected = vec![false, true, false];
+        assert_eq!(
+            matched_gguf_provider(&model, &providers(), &selected),
+            Some("unsloth")
+        );
+    }
+
+    #[test]
+    fn matched_gguf_provider_is_none_when_primary_provider_selected() {
+        let model = model_with_gguf_sources();
+        // Both the base provider and a GGUF source are on: the row is there on
+        // its own merit, so there is nothing to attribute.
+        let selected = vec![true, true, false];
+        assert_eq!(matched_gguf_provider(&model, &providers(), &selected), None);
+    }
+
+    #[test]
+    fn matched_gguf_provider_is_none_when_nothing_selected() {
+        let model = model_with_gguf_sources();
+        let selected = vec![false, false, false];
+        assert_eq!(matched_gguf_provider(&model, &providers(), &selected), None);
+    }
+
+    #[test]
+    fn matched_gguf_provider_is_none_without_a_provider_filter() {
+        // No filter is `vec![true; n]` (see `App::new`), so every row is there
+        // on its own merit and the list marker must stay off.
+        let model = model_with_gguf_sources();
+        let selected = vec![true, true, true];
+        assert_eq!(matched_gguf_provider(&model, &providers(), &selected), None);
+    }
+
+    #[test]
+    fn matched_gguf_provider_returns_first_selected_source_in_catalog_order() {
+        let model = model_with_gguf_sources();
+        let selected = vec![false, true, true];
+        assert_eq!(
+            matched_gguf_provider(&model, &providers(), &selected),
+            Some("unsloth")
+        );
+    }
+
+    #[test]
+    fn matched_gguf_provider_is_none_without_gguf_sources() {
+        let mut model = test_model("some/model");
+        model.provider = "Alibaba".to_string();
+        let selected = vec![false, true, true];
+        assert_eq!(matched_gguf_provider(&model, &providers(), &selected), None);
+    }
+
+    #[test]
+    fn provider_selected_tolerates_a_short_selection_slice() {
+        // The names and selection vectors are built in parallel, but never
+        // index out of bounds if they ever drift.
+        assert!(!provider_selected("bartowski", &providers(), &[false]));
+    }
+
+    // ── available_download_providers MLX gating (issue #294) ─────────
+
+    fn mlx_only_app() -> App {
+        let mut app = test_app();
+        app.mlx_available = true;
+        // Keep every other provider off so no network probe runs and the
+        // returned options are exactly the MLX decision.
+        app.ollama_available = false;
+        app.ollama_binary_available = false;
+        app.llamacpp_available = false;
+        app.docker_mr_available = false;
+        app.lmstudio_available = false;
+        app.vllm_available = false;
+        app
+    }
+
+    #[test]
+    fn awq_named_model_is_not_offered_mlx_download() {
+        let app = mlx_only_app();
+        // The #294 model: format comes back as the Gguf default for scanned
+        // HF models, so the name heuristic must catch it.
+        let options = app.available_download_providers(
+            "cyankiwi/Qwen3-30B-A3B-Instruct-2507-AWQ-4bit",
+            ModelFormat::Gguf,
+            false,
+            true,
+        );
+        assert!(options.is_empty(), "got: {options:?}");
+    }
+
+    #[test]
+    fn awq_format_model_is_not_offered_mlx_download() {
+        let app = mlx_only_app();
+        let options =
+            app.available_download_providers("some/quantized-model", ModelFormat::Awq, false, true);
+        assert!(options.is_empty(), "got: {options:?}");
+    }
+
+    #[test]
+    fn plain_model_is_offered_mlx_download() {
+        let app = mlx_only_app();
+        let options = app.available_download_providers(
+            "meta-llama/Llama-3.1-8B-Instruct",
+            ModelFormat::Gguf,
+            false,
+            true,
+        );
+        assert_eq!(options, vec![DownloadProvider::Mlx]);
+    }
+
+    #[test]
+    fn mlx_conversion_keeping_awq_in_name_is_still_offered() {
+        let app = mlx_only_app();
+        let options = app.available_download_providers(
+            "mlx-community/Qwen3-30B-A3B-Instruct-2507-AWQ-4bit-MLX",
+            ModelFormat::Gguf,
+            true,
+            true,
+        );
+        assert_eq!(options, vec![DownloadProvider::Mlx]);
+    }
+
+    #[test]
+    fn initial_best_fit_row_selects_highest_scoring_perfect_or_good_fit() {
+        let fits = vec![
+            test_fit("high marginal", FitLevel::Marginal, 99.0),
+            test_fit("good", FitLevel::Good, 70.0),
+            test_fit("perfect", FitLevel::Perfect, 65.0),
+            test_fit("best good", FitLevel::Good, 95.0),
+        ];
+
+        assert_eq!(App::initial_best_fit_row(&[0, 1, 2, 3], &fits), 3);
+    }
+
+    #[test]
+    fn initial_best_fit_row_falls_back_to_first_row_without_compatible_models() {
+        let fits = vec![
+            test_fit("marginal", FitLevel::Marginal, 80.0),
+            test_fit("too tight", FitLevel::TooTight, 90.0),
+        ];
+
+        assert_eq!(App::initial_best_fit_row(&[0, 1], &fits), 0);
+        assert_eq!(App::initial_best_fit_row(&[], &fits), 0);
+    }
+
+    #[test]
+    fn fuzzy_match_empty_query_matches_everything() {
+        assert!(fuzzy_match("", "Ollama"));
+        assert!(fuzzy_match("", ""));
+    }
+
+    #[test]
+    fn fuzzy_match_is_case_insensitive_subsequence() {
+        // Contiguous substring
+        assert!(fuzzy_match("oll", "Ollama"));
+        // Non-contiguous subsequence, mixed case
+        assert!(fuzzy_match("opn", "OpenAI"));
+        assert!(fuzzy_match("MLX", "mlx"));
+        // Order matters
+        assert!(!fuzzy_match("alo", "Ollama"));
+        // Char not present
+        assert!(!fuzzy_match("ollamax", "Ollama"));
+        assert!(!fuzzy_match("z", "Anthropic"));
+    }
+
+    #[test]
+    fn ascii_graphic_input_inserts_at_cursor_and_rejects_non_ascii() {
+        let mut value = "Ollma".to_string();
+        let mut cursor = "Oll".len();
+
+        insert_ascii_graphic_input(&mut value, &mut cursor, 'a');
+        assert_eq!(value, "Ollama");
+        assert_eq!(cursor, "Olla".len());
+
+        insert_ascii_graphic_input(&mut value, &mut cursor, '你');
+        insert_ascii_graphic_input(&mut value, &mut cursor, ' ');
+        assert_eq!(value, "Ollama");
+        assert_eq!(cursor, "Olla".len());
+    }
+
+    #[test]
+    fn grapheme_input_backspace_and_delete_edit_at_cursor() {
+        let mut value = "LLaamCpp".to_string();
+        let mut cursor = "LLa".len();
+
+        backspace_grapheme_input(&mut value, &mut cursor);
+        assert_eq!(value, "LLamCpp");
+        assert_eq!(cursor, "LL".len());
+
+        delete_grapheme_input(&mut value, cursor);
+        assert_eq!(value, "LLmCpp");
+        assert_eq!(cursor, "LL".len());
+    }
+
+    #[test]
+    fn search_grapheme_boundaries_keep_emoji_sequences_together() {
+        let query = "a👩‍💻b";
+        let after_a = "a".len();
+        let after_emoji = after_a + "👩‍💻".len();
+
+        assert_eq!(next_grapheme_boundary(query, after_a), after_emoji);
+        assert_eq!(previous_grapheme_boundary(query, after_emoji), after_a);
+    }
+
+    #[test]
+    fn search_grapheme_boundaries_handle_multibyte_text() {
+        let query = "a你好";
+        let after_a = "a".len();
+        let after_ni = after_a + "你".len();
+
+        assert_eq!(next_grapheme_boundary(query, after_a), after_ni);
+        assert_eq!(previous_grapheme_boundary(query, after_ni), after_a);
+    }
+
+    #[test]
+    fn download_dir_input_handles_multibyte_text_without_invalid_boundaries() {
+        let mut app = test_app();
+
+        app.insert_dm_dir_char('模');
+        app.insert_dm_dir_char('型');
+        app.insert_dm_dir_char('一');
+
+        assert_eq!(app.dm_dir_input, "模型一");
+        assert_eq!(app.dm_dir_cursor, "模型一".len());
+
+        app.dm_dir_cursor_left();
+        assert_eq!(app.dm_dir_cursor, "模型".len());
+
+        app.insert_dm_dir_char('二');
+        assert_eq!(app.dm_dir_input, "模型二一");
+        assert_eq!(app.dm_dir_cursor, "模型二".len());
+
+        app.dm_dir_backspace();
+        assert_eq!(app.dm_dir_input, "模型一");
+        assert_eq!(app.dm_dir_cursor, "模型".len());
+    }
+
+    #[test]
+    fn download_dir_input_deletes_whole_emoji_graphemes() {
+        let mut app = test_app();
+        app.dm_dir_input = "a👩‍💻b".to_string();
+        app.dm_dir_cursor = "a".len();
+
+        app.dm_dir_delete();
+        assert_eq!(app.dm_dir_input, "ab");
+        assert_eq!(app.dm_dir_cursor, "a".len());
+
+        app.insert_dm_dir_char('🚀');
+        assert_eq!(app.dm_dir_input, "a🚀b");
+        assert_eq!(app.dm_dir_cursor, "a🚀".len());
+
+        app.dm_dir_backspace();
+        assert_eq!(app.dm_dir_input, "ab");
+        assert_eq!(app.dm_dir_cursor, "a".len());
+    }
+
+    #[test]
+    fn download_dir_input_repairs_non_boundary_cursor_before_editing() {
+        let mut app = test_app();
+        app.dm_dir_input = "一a".to_string();
+        app.dm_dir_cursor = 1;
+
+        app.insert_dm_dir_char('二');
+        assert_eq!(app.dm_dir_input, "二一a");
+        assert_eq!(app.dm_dir_cursor, "二".len());
+    }
+
+    #[test]
+    fn download_dir_backspace_repairs_non_boundary_cursor_before_editing() {
+        let mut app = test_app();
+        app.dm_dir_input = "一a".to_string();
+        app.dm_dir_cursor = 2;
+
+        app.dm_dir_backspace();
+        assert_eq!(app.dm_dir_input, "一a");
+        assert_eq!(app.dm_dir_cursor, 0);
+    }
+
+    // Reset every filter that `with_specs_and_context` may restore from a
+    // persisted filters.json so search tests are deterministic regardless of
+    // the developer's saved llmfit state.
+    fn clear_persisted_filters(app: &mut App) {
+        app.header_sort_column = None;
+        app.search_query.clear();
+        app.cursor_position = 0;
+        app.fit_filter = FitFilter::All;
+        app.availability_filter = AvailabilityFilter::All;
+        app.tp_filter = TpFilter::All;
+        app.filter_params_min_input.clear();
+        app.filter_params_max_input.clear();
+        app.filter_mem_pct_min_input.clear();
+        app.filter_mem_pct_max_input.clear();
+        // Persisted use-case / provider / quant / run-mode / capability
+        // toggles load from the real config dir and can zero out
+        // filtered_fits under a developer machine. Reset them all so unit
+        // tests don't depend on ~/.config/llmfit/filters.json.
+        for selected in &mut app.selected_use_cases {
+            *selected = true;
+        }
+        for selected in &mut app.selected_providers {
+            *selected = true;
+        }
+        for selected in &mut app.selected_quants {
+            *selected = true;
+        }
+        for selected in &mut app.selected_run_modes {
+            *selected = true;
+        }
+        for selected in &mut app.selected_capabilities {
+            *selected = true;
+        }
+    }
+
+    #[test]
+    fn changing_search_query_resets_selection_to_top() {
+        let mut app = test_app();
+        clear_persisted_filters(&mut app);
+        app.all_fits = vec![
+            test_fit("gemma-2b", FitLevel::Good, 90.0),
+            test_fit("gemma-7b", FitLevel::Good, 80.0),
+            test_fit("llama-7b", FitLevel::Good, 70.0),
+        ];
+        app.providers = vec!["Test".to_string()];
+        app.selected_providers = vec![true];
+        app.apply_filters();
+        assert_eq!(app.filtered_fits.len(), 3);
+
+        // Cursor parked deep in the full list, mimicking the user having
+        // navigated far down before searching.
+        app.selected_row = app.filtered_fits.len() - 1;
+
+        // Typing a query must snap the viewport back to the top so every
+        // match is visible (issue #657).
+        app.search_input('g');
+        assert!(!app.filtered_fits.is_empty());
+        assert_eq!(app.selected_row, 0);
+
+        // Clearing the search also resets to the top.
+        app.selected_row = app.filtered_fits.len() - 1;
+        app.clear_search();
+        assert_eq!(app.filtered_fits.len(), 3);
+        assert_eq!(app.selected_row, 0);
+
+        // Backspacing the query resets to the top too.
+        app.search_input('g');
+        app.selected_row = app.filtered_fits.len() - 1;
+        app.search_backspace();
+        assert!(!app.filtered_fits.is_empty());
+        assert_eq!(app.selected_row, 0);
+    }
+
+    #[test]
+    fn search_query_with_no_matches_keeps_selection_at_zero() {
+        let mut app = test_app();
+        clear_persisted_filters(&mut app);
+        app.all_fits = vec![test_fit("gemma-2b", FitLevel::Good, 90.0)];
+        app.providers = vec!["Test".to_string()];
+        app.selected_providers = vec![true];
+        app.apply_filters();
+
+        // A query that matches nothing must not panic on the clamp path and
+        // leaves the selection at the top.
+        app.search_input('z');
+        app.search_input('z');
+        app.search_input('z');
+        assert!(app.filtered_fits.is_empty());
+        assert_eq!(app.selected_row, 0);
+    }
+
+    /// Build an app with one installed model, primed so open_benchmarks
+    /// skips the network fetch (bench_loading = true).
+    fn app_with_installed_model(installed: bool) -> App {
+        let mut app = test_app();
+        let mut fit = test_fit("test/llama-3.1-8b", FitLevel::Perfect, 90.0);
+        fit.installed = installed;
+        app.all_fits = vec![fit];
+        app.filtered_fits = vec![0];
+        app.selected_row = 0;
+        if installed {
+            app.installed.ollama.insert("test/llama-3.1-8b".to_string());
+        }
+        app.bench_loading = true; // skip leaderboard fetch in tests
+        app
+    }
+
+    #[test]
+    fn tick_bench_fetch_applies_result_and_clears_loading() {
+        let mut app = test_app();
+        let (tx, rx) = mpsc::channel();
+        app.bench_fetch_rx = Some(rx);
+        app.bench_loading = true;
+
+        // Worker still running — tick is a no-op.
+        app.tick_bench_fetch();
+        assert!(app.bench_loading);
+
+        tx.send(Ok(llmfit_core::benchmarks::LeaderboardResponse {
+            rows: Vec::new(),
+            total: 42,
+            limit: 100,
+            offset: 0,
+        }))
+        .unwrap();
+        app.tick_bench_fetch();
+        assert!(!app.bench_loading);
+        assert!(app.bench_fetch_rx.is_none());
+        assert_eq!(app.bench_total, 42);
+    }
+
+    #[test]
+    fn tick_bench_fetch_error_surfaces_without_freezing_state() {
+        let mut app = test_app();
+        let (tx, rx) = mpsc::channel();
+        app.bench_fetch_rx = Some(rx);
+        app.bench_loading = true;
+
+        tx.send(Err("HTTP error: timeout".to_string())).unwrap();
+        app.tick_bench_fetch();
+        assert!(!app.bench_loading);
+        assert!(app.bench_fetch_rx.is_none());
+        // Either the embedded cache or an error message — never stuck loading.
+        assert!(app.bench_error.is_some() || !app.bench_entries.is_empty());
+    }
+
+    #[test]
+    fn open_benchmarks_offers_bench_for_installed_model() {
+        let mut app = app_with_installed_model(true);
+        app.open_benchmarks();
+        assert_eq!(app.input_mode, InputMode::BenchOffer);
+        assert_eq!(app.bench_offer_state, BenchOfferState::Offer);
+        assert_eq!(app.bench_offer_model, "test/llama-3.1-8b");
+        assert_eq!(app.bench_offer_providers, vec!["Ollama"]);
+        assert!(app.show_benchmarks);
+    }
+
+    #[test]
+    fn open_benchmarks_skips_offer_for_uninstalled_model() {
+        let mut app = app_with_installed_model(false);
+        app.open_benchmarks();
+        assert_eq!(app.input_mode, InputMode::Benchmarks);
+    }
+
+    #[test]
+    fn bench_offer_share_toggle_and_dismiss() {
+        let mut app = app_with_installed_model(true);
+        app.open_benchmarks();
+        // open_benchmarks probes for real GitHub credentials (env token or
+        // cached login), which differ between dev machines and CI runners —
+        // pin the outcome so the toggle path is deterministic.
+        app.bench_offer_share_unavailable = None;
+        assert!(!app.bench_offer_share);
+        app.bench_offer_toggle_share();
+        assert!(app.bench_offer_share);
+        app.bench_offer_toggle_share();
+        assert!(!app.bench_offer_share);
+
+        // Dismiss drops into the leaderboard view, not back to Normal.
+        app.bench_offer_dismiss();
+        assert_eq!(app.input_mode, InputMode::Benchmarks);
+        assert!(app.show_benchmarks);
+    }
+
+    #[test]
+    fn bench_offer_share_toggle_noop_without_credentials() {
+        let mut app = app_with_installed_model(true);
+        app.open_benchmarks();
+        app.bench_offer_share_unavailable = Some("no GitHub credentials".to_string());
+        app.bench_offer_toggle_share();
+        assert!(!app.bench_offer_share);
+    }
+
+    #[test]
+    fn bench_target_matching_reuses_installed_heuristics() {
+        // Exact HF name (as MLX/vLLM report it)
+        assert!(bench_target_matches(
+            "meta-llama/Llama-3.1-8B-Instruct",
+            "meta-llama/Llama-3.1-8B-Instruct"
+        ));
+        // Real Ollama tag resolved through the mapping table
+        assert!(bench_target_matches("llama3.1:8b", "test/llama-3.1-8b"));
+        // Variant tag reported by `ollama list` (quant suffix)
+        assert!(bench_target_matches(
+            "llama3.1:8b-instruct-q4_K_M",
+            "test/llama-3.1-8b"
+        ));
+        // llama-server style: model id is a file path with quant suffix
+        assert!(bench_target_matches(
+            "/home/user/.cache/llmfit/models/gemma-3.Q8_0.gguf",
+            "tiny-random/gemma-3"
+        ));
+        // Unrelated models must not match
+        assert!(!bench_target_matches("qwen2.5:7b", "test/llama-3.1-8b"));
+        assert!(!bench_target_matches(
+            "/home/user/.cache/llmfit/models/gemma-3.Q8_0.gguf",
+            "google/gemma-3-27b-it"
+        ));
+    }
+
+    fn bench_entry(
+        id: &str,
+        model: &str,
+        engine: &str,
+        user: &str,
+    ) -> llmfit_core::benchmarks::LeaderboardEntry {
+        use llmfit_core::benchmarks::{
+            LeaderboardEngine, LeaderboardEntry, LeaderboardModel, LeaderboardUser,
+        };
+        LeaderboardEntry {
+            id: id.to_string(),
+            tok_s_out: Some(10.0),
+            tok_s_total: None,
+            ttft_ms: None,
+            context_length: None,
+            batch_size: None,
+            peak_vram_gb: None,
+            notes: None,
+            model: Some(LeaderboardModel {
+                hf_id: model.to_string(),
+                display_name: None,
+                family: None,
+                params: None,
+                is_mo_e: None,
+            }),
+            hardware: None,
+            engine: Some(LeaderboardEngine {
+                engine_name: engine.to_string(),
+                engine_version: None,
+                quantization: "Q4_K_M".to_string(),
+                backend: None,
+            }),
+            engine_flags: None,
+            user: Some(LeaderboardUser {
+                username: Some(user.to_string()),
+                verified: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn bench_search_filters_by_model_engine_and_user() {
+        let mut app = test_app();
+        app.bench_entries = vec![
+            bench_entry("1", "meta-llama/Llama-3.1-8B", "ollama", "alice"),
+            bench_entry("2", "Qwen/Qwen2.5-7B", "llama.cpp", "bob"),
+            bench_entry("3", "meta-llama/Llama-3.1-70B", "vllm", "carol"),
+        ];
+
+        // Empty query shows everything
+        assert_eq!(app.bench_visible_indices(), vec![0, 1, 2]);
+
+        // Case-insensitive substring on the model id
+        app.bench_search_query = "LLAMA-3.1".to_string();
+        assert_eq!(app.bench_visible_indices(), vec![0, 2]);
+
+        // AND across space-separated terms (model + engine)
+        app.bench_search_query = "llama-3.1 vllm".to_string();
+        assert_eq!(app.bench_visible_indices(), vec![2]);
+
+        // Username matches too
+        app.bench_search_query = "bob".to_string();
+        assert_eq!(app.bench_visible_indices(), vec![1]);
+
+        app.bench_search_query = "nomatch".to_string();
+        assert!(app.bench_visible_indices().is_empty());
+    }
+
+    #[test]
+    fn advanced_range_labels_spell_out_active_ranges() {
+        let mut app = test_app();
+        assert!(app.advanced_range_labels().is_empty());
+
+        app.filter_params_max_input = "2".to_string();
+        assert_eq!(app.advanced_range_labels(), vec!["≤2B"]);
+
+        app.filter_params_min_input = "7".to_string();
+        app.filter_params_max_input = "30".to_string();
+        app.filter_mem_pct_min_input = "50".to_string();
+        assert_eq!(app.advanced_range_labels(), vec!["7–30B", "mem≥50%"]);
+    }
+
+    #[test]
+    fn closing_benchmarks_resets_simulated_card_and_cached_rows() {
+        let mut app = test_app();
+        app.bench_hw_label = Some("RTX 5080 (16 GB)".to_string());
+        app.bench_entries = vec![bench_entry("1", "Qwen/Qwen3.6-35B-A3B", "llama.cpp", "bob")];
+        app.bench_total = 12;
+        app.bench_cursor = 1;
+
+        app.close_benchmarks();
+        assert!(app.bench_hw_label.is_none());
+        assert!(app.bench_entries.is_empty());
+        assert_eq!(app.bench_total, 0);
+        assert_eq!(app.bench_cursor, 0);
+
+        // Without a simulated card the cached board is kept.
+        app.bench_entries = vec![bench_entry("1", "Qwen/Qwen3.6-35B-A3B", "llama.cpp", "bob")];
+        app.close_benchmarks();
+        assert_eq!(app.bench_entries.len(), 1);
+    }
+
+    #[test]
+    fn bench_search_edits_reset_cursor_and_clear_restores() {
+        let mut app = test_app();
+        app.bench_entries = vec![
+            bench_entry("1", "meta-llama/Llama-3.1-8B", "ollama", "alice"),
+            bench_entry("2", "Qwen/Qwen2.5-7B", "llama.cpp", "bob"),
+        ];
+        app.bench_cursor = 1;
+        app.bench_search_start();
+        assert!(app.bench_search_active);
+
+        app.bench_search_input('q');
+        app.bench_search_input('w');
+        assert_eq!(app.bench_cursor, 0);
+        assert_eq!(app.bench_visible_indices(), vec![1]);
+
+        // Cursor moves are bounded by the filtered list, not all entries
+        app.bench_move_down();
+        assert_eq!(app.bench_cursor, 0);
+
+        app.bench_search_accept();
+        assert!(!app.bench_search_active);
+        assert_eq!(app.bench_search_query, "qw");
+
+        app.bench_search_clear();
+        assert!(app.bench_search_query.is_empty());
+        assert_eq!(app.bench_visible_indices(), vec![0, 1]);
+    }
+
+    #[test]
+    fn multi_term_search_matches_capabilities_and_gguf_sources() {
+        use llmfit_core::models::{Capability, GgufSource};
+
+        let mut app = test_app();
+        clear_persisted_filters(&mut app);
+
+        let mut fit_a = test_fit("generic-model-a", FitLevel::Good, 80.0);
+        fit_a.model.provider = "Meta".to_string();
+        fit_a.model.capabilities = vec![Capability::Vision];
+        fit_a.model.gguf_sources = vec![GgufSource {
+            repo: "bartowski/model-a-GGUF".to_string(),
+            provider: "HuggingFace".to_string(),
+        }];
+
+        let mut fit_b = test_fit("generic-model-b", FitLevel::Good, 80.0);
+        fit_b.model.provider = "Meta".to_string();
+        fit_b.model.capabilities = vec![Capability::Audio];
+        fit_b.model.gguf_sources = vec![];
+
+        app.all_fits = vec![fit_a, fit_b];
+        app.providers = vec!["Meta".to_string()];
+        app.selected_providers = vec![true];
+
+        // Multi-term query matching across provider, capabilities, and gguf_sources
+        app.search_query = "meta vision bartowski".to_string();
+        app.apply_filters();
+
+        assert_eq!(app.filtered_fits.len(), 1);
+        assert_eq!(app.filtered_fits[0], 0);
+
+        // Multi-term query matching provider and audio capability
+        app.search_query = "meta audio".to_string();
+        app.apply_filters();
+
+        assert_eq!(app.filtered_fits.len(), 1);
+        assert_eq!(app.filtered_fits[0], 1);
+    }
+
+    #[test]
+    #[ignore = "benchmark test for manual invocation via cargo test -- --ignored"]
+    fn test_benchmark_apply_filters_performance() {
+        use std::time::{Duration, Instant};
+        let mut app = test_app();
+        clear_persisted_filters(&mut app);
+
+        // Build 100 model fits with realistic capabilities and gguf sources
+        let mut fits = Vec::with_capacity(100);
+        for i in 0..100 {
+            let mut fit = test_fit(
+                &format!(
+                    "provider_{}/model-family-{}-{}",
+                    i % 5,
+                    i,
+                    if i % 2 == 0 { "instruct" } else { "coder" }
+                ),
+                FitLevel::Good,
+                80.0,
+            );
+            fit.model.provider = format!("Provider_{}", i % 4);
+            fit.model.parameter_count = format!("{}B", (i % 70) + 1);
+            fit.model.license = Some(format!("License-Type-{}", i % 3));
+            fit.model.gguf_sources = vec![
+                llmfit_core::models::GgufSource {
+                    repo: format!("TheBloke/Model-{}-GGUF", i),
+                    provider: "HuggingFace".to_string(),
+                },
+                llmfit_core::models::GgufSource {
+                    repo: format!("bartowski/Model-{}-GGUF", i),
+                    provider: "HuggingFace".to_string(),
+                },
+            ];
+            fits.push(fit);
+        }
+        app.all_fits = fits;
+        app.providers = (0..5).map(|p| format!("Provider_{}", p)).collect();
+        app.selected_providers = vec![true; 5];
+
+        let queries = vec![
+            "llama",
+            "7b",
+            "coder",
+            "instruct",
+            "license",
+            "thebloke",
+            "gguf",
+            "provider_1",
+            "model-family",
+            "80b",
+        ];
+
+        let iterations = 1000;
+        let start = Instant::now();
+        for i in 0..iterations {
+            app.search_query = queries[i % queries.len()].to_string();
+            app.apply_filters();
+        }
+        let elapsed = start.elapsed();
+        eprintln!(
+            "--- BENCHMARK RESULTS --- Iterations: {}, Total Time: {:?}, Avg per pass: {:?}",
+            iterations,
+            elapsed,
+            elapsed / iterations as u32
+        );
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "Filter performance regressed: 1,000 passes took {:?}",
+            elapsed
+        );
+    }
+
+    fn bench_result(model: &str) -> quality::ModelQualityResult {
+        quality::ModelQualityResult {
+            model: model.to_string(),
+            provider: "ollama".to_string(),
+            roles: vec![quality::RoleScore {
+                role: "coding".to_string(),
+                quality: 7.0,
+                speed: 50.0,
+                composite: 7.5,
+                test_count: 1,
+            }],
+            test_results: Vec::new(),
+            overall_quality: 7.0,
+            overall_speed: 50.0,
+            overall_composite: 7.5,
+        }
+    }
+
+    fn fake_response() -> quality::InferenceResponse {
+        quality::InferenceResponse {
+            text: "def f():\n    return 1".to_string(),
+            eval_count: 8,
+            tok_per_sec: 40.0,
+            ttft_ms: Some(5.0),
+            wall_time_sec: 0.2,
+        }
+    }
+
+    fn bench_cache_test_path(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "llmfit-bench-cache-{}-{}.json",
+            name,
+            std::process::id()
+        ))
+    }
+
+    fn app_with_ollama_models(models: &[&str]) -> App {
+        let mut app = test_app();
+        app.installed.ollama = models.iter().map(|m| m.to_string()).collect();
+        app.ollama_available = true;
+        app
+    }
+
+    #[test]
+    fn bench_worker_stops_between_tests_and_keeps_finished_models() {
+        let config = quality::default_quality_config();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        let models = vec!["a".to_string(), "b".to_string()];
+        let calls_on_b = std::sync::atomic::AtomicUsize::new(0);
+
+        run_bench_worker(&models, &config, &cancel, &tx, |model, _, _, _| {
+            if model == "b" {
+                calls_on_b.fetch_add(1, Ordering::Relaxed);
+                cancel.store(true, Ordering::Relaxed);
+            }
+            Ok(fake_response())
+        });
+
+        let msgs: Vec<BenchMsg> = rx.try_iter().collect();
+        let done: Vec<&str> = msgs
+            .iter()
+            .filter_map(|m| match m {
+                BenchMsg::ModelDone(r) => Some(r.model.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(done, vec!["a"]);
+        assert!(matches!(msgs.last(), Some(BenchMsg::Stopped)));
+        assert!(!msgs.iter().any(|m| matches!(m, BenchMsg::AllDone)));
+        // The flag is read before each test, so only the test in flight on
+        // "b" ran.
+        assert_eq!(calls_on_b.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn bench_worker_without_cancel_finishes_every_model() {
+        let config = quality::default_quality_config();
+        let cancel = AtomicBool::new(false);
+        let (tx, rx) = mpsc::channel();
+        let models = vec!["a".to_string(), "b".to_string()];
+
+        run_bench_worker(&models, &config, &cancel, &tx, |_, _, _, _| {
+            Ok(fake_response())
+        });
+
+        let msgs: Vec<BenchMsg> = rx.try_iter().collect();
+        let done = msgs
+            .iter()
+            .filter(|m| matches!(m, BenchMsg::ModelDone(_)))
+            .count();
+        assert_eq!(done, 2);
+        assert!(matches!(msgs.last(), Some(BenchMsg::AllDone)));
+        assert!(!msgs.iter().any(|m| matches!(m, BenchMsg::Stopped)));
+    }
+
+    #[test]
+    fn partial_bench_cache_resumes_only_models_without_a_result() {
+        let path = bench_cache_test_path("partial");
+        let mut writer = app_with_ollama_models(&["b", "a:latest", "c"]);
+        writer.bench_results = vec![bench_result("a")];
+        writer.write_bench_cache(&path);
+        assert!(!path.with_extension("json.tmp").exists());
+
+        let mut reader = app_with_ollama_models(&["a:latest", "c", "b"]);
+        let loaded = reader.read_bench_cache(&path);
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(
+            loaded,
+            BenchCacheLoad::Partial(vec!["b".to_string(), "c".to_string()])
+        );
+        assert_eq!(reader.bench_results.len(), 1);
+        let states: Vec<(&str, BenchModelState)> = reader
+            .bench_model_status
+            .iter()
+            .map(|m| (m.name.as_str(), m.state))
+            .collect();
+        assert_eq!(
+            states,
+            vec![
+                ("a", BenchModelState::Complete),
+                ("b", BenchModelState::Pending),
+                ("c", BenchModelState::Pending),
+            ]
+        );
+    }
+
+    #[test]
+    fn complete_bench_cache_loads_and_fills_missing_routing() {
+        let path = bench_cache_test_path("complete");
+        let mut writer = app_with_ollama_models(&["a", "b"]);
+        writer.bench_results = vec![bench_result("a"), bench_result("b")];
+        // Saved after the last ModelDone, before AllDone computed routing.
+        writer.write_bench_cache(&path);
+
+        let mut reader = app_with_ollama_models(&["a", "b"]);
+        let loaded = reader.read_bench_cache(&path);
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(loaded, BenchCacheLoad::Complete);
+        assert!(!reader.bench_routing.is_empty());
+        assert!(reader.bench_progress.contains("I to re-run"));
+    }
+
+    #[test]
+    fn bench_cache_for_other_installed_models_is_unusable() {
+        let path = bench_cache_test_path("other-models");
+        let mut writer = app_with_ollama_models(&["a", "b"]);
+        writer.bench_results = vec![bench_result("a")];
+        writer.write_bench_cache(&path);
+
+        let mut reader = app_with_ollama_models(&["a", "b", "c"]);
+        let loaded = reader.read_bench_cache(&path);
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(loaded, BenchCacheLoad::Unusable);
+        assert!(reader.bench_results.is_empty());
+    }
+
+    #[test]
+    fn stop_bench_sets_the_cancel_flag_of_the_running_worker() {
+        let mut app = test_app();
+        let cancel = Arc::new(AtomicBool::new(false));
+        app.bench_cancel = Some(Arc::clone(&cancel));
+        app.bench_running = true;
+
+        app.stop_bench();
+
+        assert!(cancel.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn stopped_message_ends_the_run_and_resets_the_model_in_flight() {
+        let mut app = app_with_ollama_models(&["a", "b"]);
+        app.bench_results = vec![bench_result("a")];
+        app.bench_model_status = app.bench_status_rows(1);
+        app.bench_model_status[1].state = BenchModelState::Running;
+        app.bench_model_status[1].roles_done = 1;
+        app.bench_running = true;
+        app.bench_cancel = Some(Arc::new(AtomicBool::new(true)));
+        let (tx, rx) = mpsc::channel();
+        app.bench_rx = Some(rx);
+        tx.send(BenchMsg::Stopped).unwrap();
+
+        app.tick_bench();
+
+        assert!(!app.bench_running);
+        assert!(app.bench_cancel.is_none());
+        assert_eq!(app.bench_model_status[0].state, BenchModelState::Complete);
+        assert_eq!(app.bench_model_status[1].state, BenchModelState::Pending);
+        assert_eq!(app.bench_model_status[1].roles_done, 0);
+        assert!(app.bench_progress.starts_with("Stopped: 1/2"));
+    }
+
+    #[test]
+    fn reopening_during_a_pending_stop_queues_a_resume_until_closed() {
+        let mut app = app_with_ollama_models(&["a", "b"]);
+        app.bench_running = true;
+        app.bench_cancel = Some(Arc::new(AtomicBool::new(true)));
+
+        app.open_bench();
+        assert!(app.show_bench);
+        assert!(app.bench_resume_after_stop);
+
+        app.close_bench();
+        assert!(!app.bench_resume_after_stop);
+    }
+
+    #[test]
+    fn reopening_a_running_bench_without_a_stop_queues_nothing() {
+        let mut app = app_with_ollama_models(&["a", "b"]);
+        app.bench_running = true;
+        app.bench_cancel = Some(Arc::new(AtomicBool::new(false)));
+
+        app.open_bench();
+
+        assert!(app.show_bench);
+        assert!(!app.bench_resume_after_stop);
+    }
+
+    #[test]
+    fn rewriting_the_bench_cache_replaces_it_whole() {
+        let path = bench_cache_test_path("rewrite");
+        let mut app = app_with_ollama_models(&["a", "b"]);
+        app.bench_results = vec![bench_result("a")];
+        app.write_bench_cache(&path);
+        app.bench_results.push(bench_result("b"));
+        app.write_bench_cache(&path);
+
+        let mut reader = app_with_ollama_models(&["a", "b"]);
+        let loaded = reader.read_bench_cache(&path);
+        let tmp_left = path.with_extension("json.tmp").exists();
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(loaded, BenchCacheLoad::Complete);
+        assert!(!tmp_left);
+    }
+}
