@@ -2,7 +2,10 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="2.0.0"
+VERSION="2.1.0"
+
+# Comprehensive Linux expert system prompt (used by `ai linux` mode).
+LINUX_SYSTEM_PROMPT='Linux expert. Reply with ONE bash command in a ```bash block, or TASK_COMPLETE when done. Use standard POSIX tools. Use output from previous steps. Be concise.'
 
 # Locate the engine automatically (system install, user install, or repo copy).
 ENGINE="${AI_ENGINE:-}"
@@ -33,13 +36,14 @@ AGENT_MAX_ITER="10"
 
 usage() {
     cat <<'EOF'
-ai - AI CLI powered by Hugging Face models (v2.0.0)
+ai - AI CLI powered by Hugging Face models (v2.1.0)
 
 Usage:
   ai "your prompt"
   ai -m <model> -p "your prompt"
   ai chat
   ai agent "task description"
+  ai linux "linux task"       # Linux expert agent: probes system + runs commands
   echo "your prompt" | ai
 
 Options:
@@ -52,7 +56,7 @@ Options:
   --stream               Stream tokens as they are generated
   --execute              Execute the generated bash command via bash
   --json                 Machine-readable JSON output
-  --agent-max-iter <n>   Max agent iterations (default: 10)
+  --agent-max-iter <n>   Max agent iterations (default: 10; linux mode: 15)
   -v, --version          Show version
   -h, --help             Show this help message
 
@@ -141,6 +145,9 @@ while [[ $# -gt 0 ]]; do
         agent)
             MODE="agent"; shift
             ;;
+        linux)
+            MODE="linux"; shift
+            ;;
         -m|--model)
             [[ -n "${2:-}" ]] || { echo "Error: --model requires a value" >&2; exit 2; }
             MODEL="$2"; shift 2
@@ -190,6 +197,72 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+run_linux_agent() {
+    local task="$1"
+    local max_iter="${2:-15}"
+    local context
+    context="$(python3 - "$@" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from linux_expert import build_linux_context
+task = sys.argv[1] if len(sys.argv) > 1 else ""
+print(build_linux_context(task))
+PY
+)"
+
+    local response cmd output help_text
+    local iter=0
+    echo "Linux Expert Agent started. Task: $task"
+    echo "-------------------------------------------"
+    while [[ "$iter" -lt "$max_iter" ]]; do
+        iter="$((iter + 1))"
+        local args
+        mapfile -t args < <(engine_base_args)
+        args+=(--prompt "$context" --max-new-tokens 25)
+        args+=(--system "$LINUX_SYSTEM_PROMPT")
+        response="$(python3 "$ENGINE" "${args[@]}")"
+        if printf '%s' "$response" | grep -qi "TASK_COMPLETE"; then
+            echo "Task complete."
+            break
+        fi
+        cmd="$(printf '%s' "$response" | sed -n '/```bash/,/```/p' | sed '1d;$d' | head -n 1)"
+        cmd="$(printf '%s' "$cmd" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        if [[ -z "${cmd//[[:space:]]/}" ]]; then
+            break
+        fi
+        echo "[$iter] $ $cmd"
+        output="$(bash -c "$cmd" 2>&1)" || true
+        echo "$output" | head -40
+        # If the model asked for tool docs, fetch and inject them
+        help_text="$(python3 - "$response" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from linux_expert import needs_help, get_tool_help
+resp = sys.argv[1] if len(sys.argv) > 1 else ""
+tool = needs_help(resp)
+print(get_tool_help(tool) if tool else "")
+PY
+)"
+        if [[ -n "$help_text" ]]; then
+            echo "--- tool help ---"
+            echo "$help_text" | head -20
+            context="$context
+
+[Tool help]
+$help_text"
+        fi
+        context="$context
+
+[Response: $response]
+[Command: $cmd]
+[Output: $output]"
+    done
+    echo "-------------------------------------------"
+    echo "Linux Expert Agent finished after $iter step(s)."
+}
+
 if [[ "$MODE" == "chat" ]]; then
     run_chat
     exit 0
@@ -197,6 +270,11 @@ fi
 
 if [[ "$MODE" == "agent" ]]; then
     run_agent "$PROMPT" "$AGENT_MAX_ITER"
+    exit 0
+fi
+
+if [[ "$MODE" == "linux" ]]; then
+    run_linux_agent "$PROMPT" "$AGENT_MAX_ITER"
     exit 0
 fi
 
