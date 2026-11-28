@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Syntax checks
+        run: |
+          bash -n ai
+          python3 -m py_compile ai_engine.py ai_utils.py
+      - name: Unit tests
+        run: |
+          python3 -m pip install -q pytest
+          python3 -m pytest -q tests

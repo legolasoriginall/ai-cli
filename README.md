@@ -1,46 +1,62 @@
 # ai-cli
 
-یک ابزار هوش مصنوعی رایگان و محلی برای محیط CLI لینوکس (Bash) — مبتنی بر مدل‌های Hugging Face.
+[![CI](https://github.com/legolasoriginall/ai-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/legolasoriginall/ai-cli/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+
+یک ابزار هوش مصنوعی رایگان و محلی برای محیط CLI لینوکس (Bash) — مبتنی بر مدلهای Hugging Face.
 
 ## مدل پیشفرض
-- `Qwen/Qwen2.5-0.5B-Instruct` — پشتیبانی از فارسی، انگلیسی و مفاهیم فنی لینوکس
+`Qwen/Qwen2.5-0.5B-Instruct` — پشتیبانی از فارسی، انگلیسی و مفاهیم فنی لینوکس.
 
-## ویژگیها
-- اتصال به مدلهای [Hugging Face](https://huggingface.co) و اجرای محلی (`transformers` + `torch`)
-- حالتهای Generate، Chat، Agent، Streaming و Execute
-- قابلیت اجرای خودکار دستورات Bash
+## قابلیتها
+- تولید متن، چت.this this تعاملی، عامل خودکار (Agent)، خروجی لحظهبهمحظه (Streaming)
+- اجرای دستورات Bash تولیدشده توسط مدل
+- پشتیبانی از system prompt و خروجی JSON
+- نصب تکدستوره، CI تست و پکیجینگ استاندارد
+- کپی از ابزار [llmfit](https://github.com/AlexsJones/llmfit) برای تشخیص سختافزار
 
-## نصب
+## نصب سریع
 ```bash
-pip install --break-system-packages torch --index-url https://download.pytorch.org/whl/cpu
-pip install --break-system-packages transformers
+git clone https://github.com/legolasoriginall/ai-cli.git
+cd ai-cli
+bash install.sh
+```
+
+نصب دستی:
+```bash
+pip install --break-system-packages -r requirements.txt
 cp ai /usr/local/bin/ai
-cp ai_engine.py /usr/local/lib/ai/ai_engine.py
-chmod +x /usr/local/bin/ai /usr/local/lib/ai/ai_engine.py
+mkdir -p /usr/local/lib/ai
+cp ai_engine.py ai_utils.py /usr/local/lib/ai/
+chmod +x /usr/local/bin/ai
 ```
 
 ## استفاده
 
 ```bash
-# تولید تکمتنه
+# تولید ساده
 ai "سیستم عامل لینوکس رو توضیح بده"
 
-# Wahl مدل دلخواه
-ai -m Qwen/Qwen2.5-0.5B-Instruct -p "سلام"
+# انتخاب مدل و system prompt
+ai -m Qwen/Qwen2.5-0.5B-Instruct -s "پاسخ به فارسی" -p "TCP چیه؟"
 
-# حالت چت اینترکتیو
+# خروجی JSON (مناسب اسکریپتها)
+ai -p "سلام" --json | jq .generated_text
+
+# چت تعاملی
 ai chat
 
-# Agent خودکار (اجرا + observation + تکرار)
-ai agent "یه فایل تست بساز" --agent-max-iter 10
+# عامل خودکار با حداکثر 5 تکرار
+ai agent "یه فایل تست بساز" --agent-max-iter 5
 
-# خروجی لحظهبهلحظه (streaming)
+# خروجی لحظهای
 ai -p "Write a Python script" --max-tokens 30 --stream
 
-# تولید دستور و اجرای آن
-ai --execute "لیست تمام پروسههای پایتون"
+# اجرای دستور productionشده
+ai --execute "لیست پروسههای پایتون"
 
-# ورودی از stdin
+# stdin
 echo "سلام" | ai
 ```
 
@@ -48,16 +64,32 @@ echo "سلام" | ai
 | گزینه | توضیح | پیشفرض |
 |---|---|---|
 | `-m, --model` | شناسه مدل Hugging Face | `Qwen/Qwen2.5-0.5B-Instruct` |
-| `-p, --prompt` | متن ورودی (از stdin خوانده میشود اگر خالی باشد) | — |
-| `--max-tokens` | حداکثر توکنهای تولیدی | `150` |
+| `-p, --prompt` | متن ورودی | از stdin |
+| `-s, --system` | دستورالعمل سیستم | — |
+| `--max-tokens` | حداکثر توکنها | `150` |
 | `--temperature` | دمای نمونهگیری | `0.8` |
 | `--top-p` | top-p sampling | `0.95` |
-| `--stream` | نمایش توکنها لحظهبهلحظه | خاموش |
-| `--execute` | اجرای دستور Bash تولیدشده | خاموش |
+| `--stream` | خروجی لحظهای | خاموش |
+| `--execute` | اجرای دستور Bash | خاموش |
+| `--json` | خروجی JSON | خاموش |
 | `--agent-max-iter` | حداکثر تکرار Agent | `10` |
+| `-v, --version` | نمایش نسخه | — |
 
-## ابزار همراه
-پوشه `llmfit/` شامل کپی از پروژه [llmfit](https://github.com/AlexsJones/llmfit) است — ابزاری برای تشخیص سختافزار و پیشنهاد مدلهای قابل اجرا.
+## توسعه
+```bash
+make check   # بررسی syntax
+make test    # اجرای تستها
+```
+
+## ساختار
+```
+ai              اسکریپت اصلی CLI
+ai_engine.py    موتور production (transformers)
+ai_utils.py     توابع خالص و قابل تست
+tests/          تستهای واحد
+llmfit/         کپی ابزار llmfit
+.github/        GitHub Actions CI
+```
 
 ## مجوز
-MIT — همان مجوز پروژه اصلی llmfit و کتابخانههای مورد استفاده.
+MIT

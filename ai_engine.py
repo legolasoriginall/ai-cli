@@ -2,46 +2,65 @@
 """AI engine backend for the `ai` CLI tool.
 
 Runs a Hugging Face text-generation model locally via transformers.
-Supports single-shot generation and chat-style prompts with history.
-Supports token streaming via TextIteratorStreamer.
+Supports single-shot generation, chat history, command extraction,
+token streaming, system prompts and JSON output.
 """
 
 import argparse
-import re
+import json
 import sys
 
 from transformers import AutoTokenizer, AutoModelForCausalLM, TextIteratorStreamer, pipeline
 
+from ai_utils import (
+    build_full_prompt,
+    command_only_prompt,
+    extract_bash_command,
+    wrap_system_prompt,
+)
 
-def extract_bash_command(text: str) -> str:
-    m = re.search(r"```(?:bash)?[ \t]*\r?\n(.*?)```", text, re.S)
-    if m:
-        return m.group(1).strip()
-    lines = [l.strip() for l in text.strip().splitlines() if l.strip()]
-    return lines[-1].strip() if lines else text.strip()
-
-
-def build_full_prompt(prompt: str, history: str) -> str:
-    full_prompt = prompt
-    if history and history.strip():
-        full_prompt = f"{history}User: {prompt}\nAssistant:"
-    return full_prompt
+DEFAULT_MODEL = "Qwen/Qwen2.5-0.5B-Instruct"
 
 
-def stream_generate(model_id: str, full_prompt: str, max_new_tokens: int, temperature: float, top_p: float) -> str:
-    tokenizer = AutoTokenizer.from_pretrained(model_id)
-    lm = AutoModelForCausalLM.from_pretrained(model_id)
-    streamer = TextIteratorStreamer(tokenizer, skip_prompt=True)
+def make_streamer(tokenizer):
+    """Create a streamer compatible with both transformers 4.x and 5.x."""
+    try:
+        return TextIteratorStreamer(tokenizer, skip_prompt=True)
+    except TypeError:
+        return TextIteratorStreamer(tokenizer, skip_special_tokens=True)
+
+
+def stream_generate(
+    model_id: str,
+    full_prompt: str,
+    max_new_tokens: int,
+    temperature: float,
+    top_p: float,
+) -> str:
+    """Generate tokens and stream them to stdout as they arrive."""
+    try:
+        tokenizer = AutoTokenizer.from_pretrained(model_id)
+        lm = AutoModelForCausalLM.from_pretrained(model_id)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Error: could not load model '{model_id}': {exc}", file=sys.stderr)
+        raise SystemExit(1)
+
+    streamer = make_streamer(tokenizer)
     inputs = tokenizer(full_prompt, return_tensors="pt")
-    lm.generate(
-        inputs["input_ids"],
-        attention_mask=inputs["attention_mask"],
-        max_new_tokens=max_new_tokens,
-        do_sample=True,
-        temperature=temperature,
-        top_p=top_p,
-        streamer=streamer,
-    )
+    try:
+        lm.generate(
+            inputs["input_ids"],
+            attention_mask=inputs["attention_mask"],
+            max_new_tokens=max_new_tokens,
+            do_sample=True,
+            temperature=temperature,
+            top_p=top_p,
+            streamer=streamer,
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"Error during generation: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+
     generated = ""
     for token in streamer:
         generated += token
@@ -50,96 +69,95 @@ def stream_generate(model_id: str, full_prompt: str, max_new_tokens: int, temper
     return generated
 
 
-def main() -> int:
+def batch_generate(
+    model_id: str,
+    full_prompt: str,
+    max_new_tokens: int,
+    temperature: float,
+    top_p: float,
+) -> str:
+    """Generate the whole response at once using the high-level pipeline."""
+    print(f"Loading model '{model_id}' ...", file=sys.stderr)
+    try:
+        gen_pipe = pipeline("text-generation", model=model_id, device=-1)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Error: could not load model '{model_id}': {exc}", file=sys.stderr)
+        raise SystemExit(1)
+
+    try:
+        result = gen_pipe(
+            full_prompt,
+            max_new_tokens=max_new_tokens,
+            do_sample=True,
+            temperature=temperature,
+            top_p=top_p,
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"Error during generation: {exc}", file=sys.stderr)
+        raise SystemExit(1)
+
+    generated = result[0]["generated_text"]
+    if full_prompt and full_prompt in generated:
+        generated = generated[len(full_prompt):]
+    return generated
+
+
+def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="ai-engine",
         description="Generate text using a Hugging Face model.",
     )
-    parser.add_argument(
-        "--model",
-        default="Qwen/Qwen2.5-0.5B-Instruct",
-        help="Hugging Face model id (default: Qwen/Qwen2.5-0.5B-Instruct)",
-    )
-    parser.add_argument(
-        "--prompt",
-        required=True,
-        help="The prompt to generate from",
-    )
-    parser.add_argument(
-        "--max-new-tokens",
-        type=int,
-        default=150,
-        help="Maximum number of new tokens to generate (default: 150)",
-    )
-    parser.add_argument(
-        "--temperature",
-        type=float,
-        default=0.8,
-        help="Sampling temperature (default: 0.8)",
-    )
-    parser.add_argument(
-        "--top-p",
-        type=float,
-        default=0.95,
-        help="Top-p sampling (default: 0.95)",
-    )
-    parser.add_argument(
-        "--history",
-        default="",
-        help="Optional conversation history (e.g. previous turns)",
-    )
-    parser.add_argument(
-        "--stream",
-        action="store_true",
-        help="Stream tokens as they are generated",
-    )
-    parser.add_argument(
-        "--command-only",
-        action="store_true",
-        help="Generate only a plain bash shell command (no explanation, no markdown)",
-    )
-    args = parser.parse_args()
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="Hugging Face model id")
+    parser.add_argument("--prompt", required=True, help="The prompt to generate from")
+    parser.add_argument("--max-new-tokens", type=int, default=150, help="Max new tokens")
+    parser.add_argument("--temperature", type=float, default=0.8, help="Sampling temperature")
+    parser.add_argument("--top-p", type=float, default=0.95, help="Top-p sampling")
+    parser.add_argument("--history", default="", help="Conversation history")
+    parser.add_argument("--system", default="", help="System instruction")
+    parser.add_argument("--stream", action="store_true", help="Stream tokens live")
+    parser.add_argument("--command-only", action="store_true", help="Output only a bash command")
+    parser.add_argument("--json", action="store_true", help="Output JSON")
+    return parser.parse_args()
 
-    internal_prompt = args.prompt
-    if args.command_only:
-        internal_prompt = (
-            "Output only a valid bash shell command as plain text "
-            "(no explanation, no markdown, no quotes around it) that accomplishes this task: "
-            + args.prompt
-        )
+
+def main() -> int:
+    args = parse_args()
+
+    internal_prompt = (
+        command_only_prompt(args.prompt) if args.command_only else args.prompt
+    )
+    internal_prompt = wrap_system_prompt(args.system, internal_prompt)
     full_prompt = build_full_prompt(internal_prompt, args.history)
 
-    if args.stream:
+    if args.stream and not args.json:
         generated = stream_generate(
-            args.model,
-            full_prompt,
-            args.max_new_tokens,
-            args.temperature,
-            args.top_p,
+            args.model, full_prompt, args.max_new_tokens, args.temperature, args.top_p
         )
-        # tokens were streamed inside stream_generate; nothing else to print
     else:
-        print(f"Loading model '{args.model}' ...", file=sys.stderr)
-        gen_pipe = pipeline(
-            "text-generation",
-            model=args.model,
-            device=-1,
+        generated = batch_generate(
+            args.model, full_prompt, args.max_new_tokens, args.temperature, args.top_p
         )
-        result = gen_pipe(
-            full_prompt,
-            max_new_tokens=args.max_new_tokens,
-            do_sample=True,
-            temperature=args.temperature,
-            top_p=args.top_p,
+
+    if args.command_only:
+        print(extract_bash_command(generated))
+        return 0
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "model": args.model,
+                    "prompt": args.prompt,
+                    "generated_text": generated.strip(),
+                },
+                ensure_ascii=False,
+            )
         )
-        generated = result[0]["generated_text"]
-        if args.command_only:
-            print(extract_bash_command(generated))
-            return 0
-        # Strip echoed prompt/history from the generated output
-        if full_prompt and full_prompt in generated:
-            generated = generated[len(full_prompt):]
+        return 0
+
+    if not args.stream:
         print(generated.strip())
+    return 0
 
 
 if __name__ == "__main__":

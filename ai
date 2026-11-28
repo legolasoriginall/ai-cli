@@ -1,74 +1,98 @@
 #!/usr/bin/env bash
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
-# Usage:
-#   ai "your prompt"
-#   ai -m <huggingface-model> -p "your prompt"
-#   ai chat
-#   echo "your prompt" | ai
 set -euo pipefail
 
-ENGINE="${AI_ENGINE:-/usr/local/lib/ai/ai_engine.py}"
+VERSION="2.0.0"
+
+# Locate the engine automatically (system install, user install, or repo copy).
+ENGINE="${AI_ENGINE:-}"
+if [[ -z "$ENGINE" ]]; then
+    if [[ -f /usr/local/lib/ai/ai_engine.py ]]; then
+        ENGINE=/usr/local/lib/ai/ai_engine.py
+    elif [[ -f "$HOME/.local/lib/ai/ai_engine.py" ]]; then
+        ENGINE="$HOME/.local/lib/ai/ai_engine.py"
+    elif [[ -f "$(dirname "$0")/ai_engine.py" ]]; then
+        ENGINE="$(dirname "$0")/ai_engine.py"
+    else
+        echo "Error: ai_engine.py not found. Run install.sh first." >&2
+        exit 1
+    fi
+fi
+
 MODEL="Qwen/Qwen2.5-0.5B-Instruct"
 PROMPT=""
 MAX_TOKENS="150"
 TEMPERATURE="0.8"
 TOP_P="0.95"
+SYSTEM=""
 MODE="generate"
 STREAM=0
 EXECUTE=0
+JSON=0
 AGENT_MAX_ITER="10"
 
 usage() {
     cat <<'EOF'
-ai - AI CLI powered by Hugging Face models
+ai - AI CLI powered by Hugging Face models (v2.0.0)
 
 Usage:
   ai "your prompt"
   ai -m <model> -p "your prompt"
   ai chat
+  ai agent "task description"
   echo "your prompt" | ai
 
 Options:
   -m, --model <model>    Hugging Face model id (default: Qwen/Qwen2.5-0.5B-Instruct)
   -p, --prompt <text>    Prompt text (reads from stdin if empty)
+  -s, --system <text>    System instruction prepended to the prompt
   --max-tokens <n>       Max new tokens to generate (default: 150)
   --temperature <t>      Sampling temperature (default: 0.8)
   --top-p <p>            Top-p sampling (default: 0.95)
   --stream               Stream tokens as they are generated
   --execute              Execute the generated bash command via bash
-  --agent-max-iter <n>  Max agent iterations (default: 10)
+  --json                 Machine-readable JSON output
+  --agent-max-iter <n>   Max agent iterations (default: 10)
+  -v, --version          Show version
   -h, --help             Show this help message
 
 Examples:
   ai "Write a haiku about the Linux terminal"
-  ai -m gpt2 -p "Explain how TCP works"
-  ai chat
-  ai agent "task description"
-  echo "Summarize this: $(cat file.txt)" | ai
+  ai -s "Answer in Persian" -p "Explain TCP"
+  ai -p "Write code" --json | jq .generated_text
+  ai agent "create a test file" --agent-max-iter 5
 EOF
+}
+
+engine_base_args() {
+    printf '%s\n' --model "$MODEL" --max-new-tokens "$MAX_TOKENS" \
+        --temperature "$TEMPERATURE" --top-p "$TOP_P"
 }
 
 run_chat() {
     echo "AI chat mode started. Type your message (Ctrl+C or Ctrl+D to exit)."
-    local history=""
-    local user_input response
+    local history="" user_input response
     while true; do
         printf "You: "
         if ! read -r user_input; then
             break
         fi
-        # trim whitespace
         user_input="${user_input#"${user_input%%[![:space:]]*}"}"
         user_input="${user_input%"${user_input##*[![:space:]]}"}"
         if [[ -z "$user_input" ]]; then
             continue
         fi
         printf "AI: "
-        CHAT_ENGINE_ARGS=(--model "$MODEL" --prompt "$user_input" --history "$history" --max-new-tokens "$MAX_TOKENS" --temperature "$TEMPERATURE" --top-p "$TOP_P")
-        if [[ "$STREAM" == "1" ]]; then
-            CHAT_ENGINE_ARGS+=(--stream)
+        local args
+        mapfile -t args < <(engine_base_args)
+        args+=(--prompt "$user_input" --history "$history")
+        if [[ -n "$SYSTEM" ]]; then
+            args+=(--system "$SYSTEM")
         fi
-        response="$(python3 "$ENGINE" "${CHAT_ENGINE_ARGS[@]}")"
+        if [[ "$STREAM" == "1" ]]; then
+            args+=(--stream)
+        fi
+        response="$(python3 "$ENGINE" "${args[@]}")"
         echo "$response"
         history="${history}User: ${user_input}"$'\n'"Assistant: ${response}"$'\n'
     done
@@ -82,9 +106,15 @@ run_agent() {
     local iter=0
     while [[ "$iter" -lt "$max_iter" ]]; do
         iter="$((iter + 1))"
-        response="$(python3 "$ENGINE" --model "$MODEL" --prompt "$context" --max-new-tokens 300)"
+        local args
+        mapfile -t args < <(engine_base_args)
+        args+=(--prompt "$context" --max-new-tokens 300)
+        if [[ -n "$SYSTEM" ]]; then
+            args+=(--system "$SYSTEM")
+        fi
+        response="$(python3 "$ENGINE" "${args[@]}")"
         if printf '%s' "$response" | grep -qi "TASK_COMPLETE"; then
-            echo "✅ Task complete."
+            echo "Task complete."
             break
         fi
         cmd="$(printf '%s' "$response" | sed -n '/```bash/,/```/p' | sed '1d;$d' | head -n 1)"
@@ -92,7 +122,7 @@ run_agent() {
         if [[ -z "${cmd//[[:space:]]/}" ]]; then
             break
         fi
-        echo "🤖 Agent [$iter]: Running: $cmd"
+        echo "Agent [$iter]: Running: $cmd"
         output="$(bash -c "$cmd" 2>&1)" || true
         echo "$output"
         context="$context
@@ -106,76 +136,56 @@ run_agent() {
 while [[ $# -gt 0 ]]; do
     case "$1" in
         chat)
-            MODE="chat"
-            shift
+            MODE="chat"; shift
             ;;
         agent)
-            MODE="agent"
-            shift
+            MODE="agent"; shift
             ;;
         -m|--model)
-            if [[ -z "${2:-}" ]]; then
-                echo "Error: --model requires a value" >&2
-                exit 2
-            fi
-            MODEL="$2"
-            shift 2
+            [[ -n "${2:-}" ]] || { echo "Error: --model requires a value" >&2; exit 2; }
+            MODEL="$2"; shift 2
             ;;
         -p|--prompt)
-            if [[ -z "${2:-}" ]]; then
-                echo "Error: --prompt requires a value" >&2
-                exit 2
-            fi
-            PROMPT="$2"
-            shift 2
+            [[ -n "${2:-}" ]] || { echo "Error: --prompt requires a value" >&2; exit 2; }
+            PROMPT="$2"; shift 2
+            ;;
+        -s|--system)
+            [[ -n "${2:-}" ]] || { echo "Error: --system requires a value" >&2; exit 2; }
+            SYSTEM="$2"; shift 2
             ;;
         --max-tokens)
-            if [[ -z "${2:-}" ]]; then
-                echo "Error: --max-tokens requires a value" >&2
-                exit 2
-            fi
-            MAX_TOKENS="$2"
-            shift 2
+            [[ -n "${2:-}" ]] || { echo "Error: --max-tokens requires a value" >&2; exit 2; }
+            MAX_TOKENS="$2"; shift 2
             ;;
         --temperature)
-            if [[ -z "${2:-}" ]]; then
-                echo "Error: --temperature requires a value" >&2
-                exit 2
-            fi
-            TEMPERATURE="$2"
-            shift 2
+            [[ -n "${2:-}" ]] || { echo "Error: --temperature requires a value" >&2; exit 2; }
+            TEMPERATURE="$2"; shift 2
             ;;
         --top-p)
-            if [[ -z "${2:-}" ]]; then
-                echo "Error: --top-p requires a value" >&2
-                exit 2
-            fi
-            TOP_P="$2"
-            shift 2
+            [[ -n "${2:-}" ]] || { echo "Error: --top-p requires a value" >&2; exit 2; }
+            TOP_P="$2"; shift 2
             ;;
         --stream)
-            STREAM=1
-            shift
+            STREAM=1; shift
             ;;
         --execute)
-            EXECUTE=1
-            shift
+            EXECUTE=1; shift
+            ;;
+        --json)
+            JSON=1; shift
             ;;
         --agent-max-iter)
-            if [[ -z "${2:-}" ]]; then
-                echo "Error: --agent-max-iter requires a value" >&2
-                exit 2
-            fi
-            AGENT_MAX_ITER="$2"
-            shift 2
+            [[ -n "${2:-}" ]] || { echo "Error: --agent-max-iter requires a value" >&2; exit 2; }
+            AGENT_MAX_ITER="$2"; shift 2
+            ;;
+        -v|--version)
+            echo "ai $VERSION"; exit 0
             ;;
         -h|--help)
-            usage
-            exit 0
+            usage; exit 0
             ;;
         *)
-            PROMPT="${PROMPT:+$PROMPT }$1"
-            shift
+            PROMPT="${PROMPT:+$PROMPT }$1"; shift
             ;;
     esac
 done
@@ -199,8 +209,14 @@ if [[ -z "$PROMPT" ]]; then
     exit 2
 fi
 
+mapfile -t ENGINE_ARGS < <(engine_base_args)
+ENGINE_ARGS+=(--prompt "$PROMPT")
+if [[ -n "$SYSTEM" ]]; then
+    ENGINE_ARGS+=(--system "$SYSTEM")
+fi
+
 if [[ "$EXECUTE" == "1" ]]; then
-    ENGINE_ARGS=(--model "$MODEL" --prompt "$PROMPT" --max-new-tokens "$MAX_TOKENS" --temperature "$TEMPERATURE" --top-p "$TOP_P" --command-only)
+    ENGINE_ARGS+=(--command-only)
     response="$(python3 "$ENGINE" "${ENGINE_ARGS[@]}")"
     if [[ -n "$response" ]]; then
         bash -c "$response"
@@ -208,8 +224,10 @@ if [[ "$EXECUTE" == "1" ]]; then
     exit 0
 fi
 
-if [[ "$STREAM" == "1" ]]; then
-    exec python3 "$ENGINE" --model "$MODEL" --prompt "$PROMPT" --max-new-tokens "$MAX_TOKENS" --temperature "$TEMPERATURE" --top-p "$TOP_P" --stream
-else
-    exec python3 "$ENGINE" --model "$MODEL" --prompt "$PROMPT" --max-new-tokens "$MAX_TOKENS" --temperature "$TEMPERATURE" --top-p "$TOP_P"
+if [[ "$JSON" == "1" ]]; then
+    ENGINE_ARGS+=(--json)
+elif [[ "$STREAM" == "1" ]]; then
+    ENGINE_ARGS+=(--stream)
 fi
+
+exec python3 "$ENGINE" "${ENGINE_ARGS[@]}"
