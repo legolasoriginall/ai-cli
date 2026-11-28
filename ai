@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="2.1.0"
+VERSION="2.2.0"
 
 # Comprehensive Linux expert system prompt (used by `ai linux` mode).
 LINUX_SYSTEM_PROMPT='Linux expert. Reply with ONE bash command in a ```bash block, or TASK_COMPLETE when done. Use standard POSIX tools. Use output from previous steps. Be concise.'
@@ -22,6 +22,9 @@ if [[ -z "$ENGINE" ]]; then
     fi
 fi
 
+LIB_DIR="$(dirname "$ENGINE")"
+SERVER="${LIB_DIR}/ai_server.py"
+CLIENT="${LIB_DIR}/ai_client.py"
 MODEL="Qwen/Qwen2.5-0.5B-Instruct"
 PROMPT=""
 MAX_TOKENS="150"
@@ -36,7 +39,7 @@ AGENT_MAX_ITER="10"
 
 usage() {
     cat <<'EOF'
-ai - AI CLI powered by Hugging Face models (v2.1.0)
+ai - AI CLI powered by Hugging Face models (v2.2.0)
 
 Usage:
   ai "your prompt"
@@ -44,6 +47,8 @@ Usage:
   ai chat
   ai agent "task description"
   ai linux "linux task"       # Linux expert agent: probes system + runs commands
+  ai serve                    # Start persistent model server (faster agents)
+  ai stop                     # Stop the model server
   echo "your prompt" | ai
 
 Options:
@@ -73,6 +78,56 @@ engine_base_args() {
         --temperature "$TEMPERATURE" --top-p "$TOP_P"
 }
 
+# Call the model: prefer the persistent server when available, else spawn the engine.
+# Usage: call_engine <prompt> <max_tokens> [history] [system] [command-only]
+call_engine() {
+    local prompt="$1" max_tokens="$2" history="${3:-}" system="${4:-}" command_only="${5:-0}"
+
+    if python3 -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; sys.exit(0 if ai_client.is_running() else 1)" 2>/dev/null; then
+        python3 - "$LIB_DIR" "$prompt" "$max_tokens" "$history" "$system" "$command_only" "$TEMPERATURE" "$TOP_P" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import ai_client
+payload = {
+    "prompt": sys.argv[2],
+    "max_new_tokens": int(sys.argv[3]),
+    "history": sys.argv[4],
+    "system": sys.argv[5],
+    "command_only": sys.argv[6] == "1",
+    "temperature": float(sys.argv[7]),
+    "top_p": float(sys.argv[8]),
+}
+print(ai_client.generate(payload))
+PY
+        return
+    fi
+
+    local args=()
+    mapfile -t args < <(engine_base_args)
+    args+=(--prompt "$prompt" --max-new-tokens "$max_tokens")
+    [[ -n "$history" ]] && args+=(--history "$history")
+    [[ -n "$system" ]] && args+=(--system "$system")
+    [[ "$command_only" == "1" ]] && args+=(--command-only)
+    python3 "$ENGINE" "${args[@]}"
+}
+
+start_server_if_needed() {
+    if python3 -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; sys.exit(0 if ai_client.is_running() else 1)" 2>/dev/null; then
+        return
+    fi
+    echo "Starting local AI server (first model load takes a while) ..." >&2
+    nohup python3 "$SERVER" --model "$MODEL" --port "${AI_SERVER_PORT:-8787}" \
+        > /tmp/ai-server.log 2>&1 &
+    for _ in $(seq 1 60); do
+        sleep 2
+        if python3 -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; sys.exit(0 if ai_client.is_running() else 1)" 2>/dev/null; then
+            echo "AI server ready." >&2
+            return
+        fi
+    done
+    echo "Warning: server did not become ready; falling back to direct engine." >&2
+}
+
 run_chat() {
     echo "AI chat mode started. Type your message (Ctrl+C or Ctrl+D to exit)."
     local history="" user_input response
@@ -87,16 +142,15 @@ run_chat() {
             continue
         fi
         printf "AI: "
-        local args
-        mapfile -t args < <(engine_base_args)
-        args+=(--prompt "$user_input" --history "$history")
-        if [[ -n "$SYSTEM" ]]; then
-            args+=(--system "$SYSTEM")
-        fi
         if [[ "$STREAM" == "1" ]]; then
-            args+=(--stream)
+            local args
+            mapfile -t args < <(engine_base_args)
+            args+=(--prompt "$user_input" --history "$history" --stream)
+            [[ -n "$SYSTEM" ]] && args+=(--system "$SYSTEM")
+            response="$(python3 "$ENGINE" "${args[@]}")"
+        else
+            response="$(call_engine "$user_input" "$MAX_TOKENS" "$history" "$SYSTEM")"
         fi
-        response="$(python3 "$ENGINE" "${args[@]}")"
         echo "$response"
         history="${history}User: ${user_input}"$'\n'"Assistant: ${response}"$'\n'
     done
@@ -110,13 +164,7 @@ run_agent() {
     local iter=0
     while [[ "$iter" -lt "$max_iter" ]]; do
         iter="$((iter + 1))"
-        local args
-        mapfile -t args < <(engine_base_args)
-        args+=(--prompt "$context" --max-new-tokens 300)
-        if [[ -n "$SYSTEM" ]]; then
-            args+=(--system "$SYSTEM")
-        fi
-        response="$(python3 "$ENGINE" "${args[@]}")"
+        response="$(call_engine "$context" 300 "" "$SYSTEM")"
         if printf '%s' "$response" | grep -qi "TASK_COMPLETE"; then
             echo "Task complete."
             break
@@ -147,6 +195,12 @@ while [[ $# -gt 0 ]]; do
             ;;
         linux)
             MODE="linux"; shift
+            ;;
+        serve)
+            MODE="serve"; shift
+            ;;
+        stop)
+            MODE="stop"; shift
             ;;
         -m|--model)
             [[ -n "${2:-}" ]] || { echo "Error: --model requires a value" >&2; exit 2; }
@@ -201,12 +255,11 @@ run_linux_agent() {
     local task="$1"
     local max_iter="${2:-15}"
     local context
-    context="$(python3 - "$@" <<'PY'
+    context="$(python3 - "$LIB_DIR" "$PROMPT" <<'PY'
 import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, sys.argv[1])
 from linux_expert import build_linux_context
-task = sys.argv[1] if len(sys.argv) > 1 else ""
+task = sys.argv[2] if len(sys.argv) > 2 else ""
 print(build_linux_context(task))
 PY
 )"
@@ -217,11 +270,7 @@ PY
     echo "-------------------------------------------"
     while [[ "$iter" -lt "$max_iter" ]]; do
         iter="$((iter + 1))"
-        local args
-        mapfile -t args < <(engine_base_args)
-        args+=(--prompt "$context" --max-new-tokens 25)
-        args+=(--system "$LINUX_SYSTEM_PROMPT")
-        response="$(python3 "$ENGINE" "${args[@]}")"
+        response="$(call_engine "$context" 12 "" "$LINUX_SYSTEM_PROMPT")"
         if printf '%s' "$response" | grep -qi "TASK_COMPLETE"; then
             echo "Task complete."
             break
@@ -235,12 +284,11 @@ PY
         output="$(bash -c "$cmd" 2>&1)" || true
         echo "$output" | head -40
         # If the model asked for tool docs, fetch and inject them
-        help_text="$(python3 - "$response" <<'PY'
+        help_text="$(python3 - "$LIB_DIR" "$response" <<'PY'
 import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, sys.argv[1])
 from linux_expert import needs_help, get_tool_help
-resp = sys.argv[1] if len(sys.argv) > 1 else ""
+resp = sys.argv[2] if len(sys.argv) > 2 else ""
 tool = needs_help(resp)
 print(get_tool_help(tool) if tool else "")
 PY
@@ -264,17 +312,29 @@ $help_text"
 }
 
 if [[ "$MODE" == "chat" ]]; then
+    start_server_if_needed
     run_chat
     exit 0
 fi
 
 if [[ "$MODE" == "agent" ]]; then
+    start_server_if_needed
     run_agent "$PROMPT" "$AGENT_MAX_ITER"
     exit 0
 fi
 
 if [[ "$MODE" == "linux" ]]; then
+    start_server_if_needed
     run_linux_agent "$PROMPT" "$AGENT_MAX_ITER"
+    exit 0
+fi
+
+if [[ "$MODE" == "serve" ]]; then
+    exec python3 "$SERVER" --model "$MODEL" --port "${AI_SERVER_PORT:-8787}"
+fi
+
+if [[ "$MODE" == "stop" ]]; then
+    python3 -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; print('Stopped' if ai_client.shutdown() else 'Server not running')"
     exit 0
 fi
 
@@ -294,8 +354,7 @@ if [[ -n "$SYSTEM" ]]; then
 fi
 
 if [[ "$EXECUTE" == "1" ]]; then
-    ENGINE_ARGS+=(--command-only)
-    response="$(python3 "$ENGINE" "${ENGINE_ARGS[@]}")"
+    response="$(call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM" 1)"
     if [[ -n "$response" ]]; then
         bash -c "$response"
     fi
@@ -304,8 +363,18 @@ fi
 
 if [[ "$JSON" == "1" ]]; then
     ENGINE_ARGS+=(--json)
-elif [[ "$STREAM" == "1" ]]; then
+    exec python3 "$ENGINE" "${ENGINE_ARGS[@]}"
+fi
+
+if [[ "$STREAM" == "1" ]]; then
     ENGINE_ARGS+=(--stream)
+    exec python3 "$ENGINE" "${ENGINE_ARGS[@]}"
+fi
+
+# Fast path: use the persistent server when available.
+if python3 -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; sys.exit(0 if ai_client.is_running() else 1)" 2>/dev/null; then
+    call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM"
+    exit 0
 fi
 
 exec python3 "$ENGINE" "${ENGINE_ARGS[@]}"

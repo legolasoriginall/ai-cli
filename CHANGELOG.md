@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## [2.2.0]
+- Added a persistent local model server (`ai serve`) — loads the model once instead of every call
+- Agent/chat/generate modes now reuse the server automatically (~12x faster steps)
+- Added `ai stop` to shut the server down
+- Added thread-safe generation lock and stdlib-only HTTP client (`ai_client.py`)
+- Added `generate_with_pipe` helper and 5 server/client unit tests (19 total)
+
 ## [2.1.0]
 - Added `ai linux <task>` — Linux Expert Agent mode
 - Added `linux_expert.py` with system probing, man/help lookup and expert system prompt

@@ -12,6 +12,7 @@
 ## قابلیتها
 - تولید متن، چت.this this تعاملی، عامل خودکار (Agent)، خروجی لحظهبهمحظه (Streaming)
 - **عامل متخصص لینوکس** (`ai linux`) — کشف خودکار سیستم + دانش کامل ابزارها + اجرای دستورات
+- **سرور دائمی مدل** (`ai serve`) — مدل یک بار لود میشه؛ agentها ~۱۲ برابر سریعتر.step برمیدارن (`ai stop` برای توقف)
 - اجرای دستورات Bash تولیدشده توسط مدل
 - پشتیبانی از system prompt و خروجی JSON
 - نصب تکدستوره، CI تست و پکیجینگ استاندارد
@@ -91,6 +92,8 @@ ai              اسکریپت اصلی CLI
 ai_engine.py    موتور production (transformers)
 ai_utils.py     توابع خالص و قابل تست
 linux_expert.py ماژول متخصص لینوکس (کشف سیستم + مستندات ابزارها)
+ai_server.py    سرور مدل دائمی (HTTP محلی)
+ai_client.py    کلاینت سرور (stdlib)
 tests/          تستهای واحد
 llmfit/         کپی ابزار llmfit
 .github/        GitHub Actions CI

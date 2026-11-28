@@ -69,6 +69,38 @@ def stream_generate(
     return generated
 
 
+def generate_with_pipe(
+    gen_pipe,
+    full_prompt: str,
+    max_new_tokens: int,
+    temperature: float,
+    top_p: float,
+    strip_prompt: bool = True,
+) -> str:
+    """Generate text with an already-loaded pipeline (for the persistent server)."""
+    result = gen_pipe(
+        full_prompt,
+        max_new_tokens=max_new_tokens,
+        do_sample=True,
+        temperature=temperature,
+        top_p=top_p,
+    )
+    generated = result[0]["generated_text"]
+    if strip_prompt and full_prompt and full_prompt in generated:
+        generated = generated[len(full_prompt):]
+    return generated
+
+
+def load_pipeline(model_id: str):
+    """Load a text-generation pipeline once."""
+    print(f"Loading model '{model_id}' ...", file=sys.stderr)
+    try:
+        return pipeline("text-generation", model=model_id, device=-1)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Error: could not load model '{model_id}': {exc}", file=sys.stderr)
+        raise SystemExit(1)
+
+
 def batch_generate(
     model_id: str,
     full_prompt: str,
@@ -77,29 +109,14 @@ def batch_generate(
     top_p: float,
 ) -> str:
     """Generate the whole response at once using the high-level pipeline."""
-    print(f"Loading model '{model_id}' ...", file=sys.stderr)
+    gen_pipe = load_pipeline(model_id)
     try:
-        gen_pipe = pipeline("text-generation", model=model_id, device=-1)
-    except Exception as exc:  # noqa: BLE001
-        print(f"Error: could not load model '{model_id}': {exc}", file=sys.stderr)
-        raise SystemExit(1)
-
-    try:
-        result = gen_pipe(
-            full_prompt,
-            max_new_tokens=max_new_tokens,
-            do_sample=True,
-            temperature=temperature,
-            top_p=top_p,
+        return generate_with_pipe(
+            gen_pipe, full_prompt, max_new_tokens, temperature, top_p
         )
     except Exception as exc:  # noqa: BLE001
         print(f"Error during generation: {exc}", file=sys.stderr)
         raise SystemExit(1)
-
-    generated = result[0]["generated_text"]
-    if full_prompt and full_prompt in generated:
-        generated = generated[len(full_prompt):]
-    return generated
 
 
 def parse_args() -> argparse.Namespace:
