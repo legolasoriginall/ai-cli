@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## [2.4.0]
+- Added `linux_kb.py`: curated knowledge base of 110 Linux commands across 13 categories
+- Task-based retrieval injects only relevant command references into the agent context
+- Linux Expert Agent is now distribution-aware (detects apt/dnf/pacman/apk)
+- Added command output summarization to keep agent context small
+- Added 12 new unit tests (31 total)
+
 ## [2.3.0]
 - Reworked `install.sh` to use an isolated virtualenv (fixes PEP 668 and "regex has no RECORD file" errors)
 - Added `--ignore-installed` fallback for Debian-packaged Python modules

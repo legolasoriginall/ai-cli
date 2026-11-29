@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="2.3.0"
+VERSION="2.4.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 LIB_DIR_HINT="$(cd "$(dirname "$0")" && pwd)"
@@ -16,7 +16,7 @@ fi
 PYTHON="${AI_PYTHON:-python3}"
 
 # Comprehensive Linux expert system prompt (used by `ai linux` mode).
-LINUX_SYSTEM_PROMPT='Linux expert. Reply with ONE bash command in a ```bash block, or TASK_COMPLETE when done. Use standard POSIX tools. Use output from previous steps. Be concise.'
+LINUX_SYSTEM_PROMPT='Expert Linux sysadmin. Reply with ONE bash command in a ```bash block, or TASK_COMPLETE when done. Use standard POSIX tools from the provided command reference. Use previous [Output] to decide next step. Be concise.'
 
 # Locate the engine automatically (system install, user install, or repo copy).
 ENGINE="${AI_ENGINE:-}"
@@ -50,7 +50,7 @@ AGENT_MAX_ITER="10"
 
 usage() {
     cat <<'EOF'
-ai - AI CLI powered by Hugging Face models (v2.3.0)
+ai - AI CLI powered by Hugging Face models (v2.4.0)
 
 Usage:
   ai "your prompt"
@@ -292,7 +292,7 @@ PY
             break
         fi
         echo "[$iter] $ $cmd"
-        output="$(bash -c "$cmd" 2>&1)" || true
+        output="$(bash -c "$cmd" 2>&1 | summarize_output)" || true
         echo "$output" | head -40
         # If the model asked for tool docs, fetch and inject them
         help_text="$("$PYTHON" - "$LIB_DIR" "$response" <<'PY'
@@ -320,6 +320,15 @@ $help_text"
     done
     echo "-------------------------------------------"
     echo "Linux Expert Agent finished after $iter step(s)."
+}
+
+summarize_output() {
+    "$PYTHON" - "$LIB_DIR" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from linux_expert import summarize_output
+print(summarize_output(sys.stdin.read()))
+PY
 }
 
 if [[ "$MODE" == "chat" ]]; then

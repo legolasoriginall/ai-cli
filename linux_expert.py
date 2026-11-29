@@ -87,13 +87,49 @@ def get_tool_help(command: str, max_lines: int = 40) -> str:
     return ""
 
 
-def build_linux_context(task: str, with_probe: bool = True) -> str:
+def detect_package_manager() -> str:
+    """Detect the host package manager for distribution-aware commands."""
+    for name, path in (
+        ("apt", "/usr/bin/apt"),
+        ("dnf", "/usr/bin/dnf"),
+        ("yum", "/usr/bin/yum"),
+        ("pacman", "/usr/bin/pacman"),
+        ("apk", "/sbin/apk"),
+    ):
+        if os.path.exists(path) or shutil.which(name):
+            return name
+    return "unknown"
+
+
+def summarize_output(output: str, max_lines: int = 40, max_chars: int = 3000) -> str:
+    """Trim command output so the agent context stays small."""
+    lines = output.splitlines()
+    trimmed = "\n".join(lines[:max_lines])
+    if len(lines) > max_lines:
+        trimmed += f"\n... ({len(lines) - max_lines} more lines)"
+    if len(trimmed) > max_chars:
+        trimmed = trimmed[:max_chars] + "\n... (truncated)"
+    return trimmed
+
+
+def build_linux_context(task: str, with_probe: bool = True, with_kb: bool = True) -> str:
     """Build the initial context for the Linux expert agent."""
     lines = [f"Task: {task}"]
     if with_probe:
         probe = probe_system()
         if probe:
             lines.append("\n[System probe]\n" + probe)
+        pm = detect_package_manager()
+        if pm != "unknown":
+            lines.append(f"Package manager: {pm}")
+    if with_kb:
+        try:
+            from linux_kb import format_kb_context
+            kb = format_kb_context(task)
+            if kb:
+                lines.append("\n" + kb)
+        except ImportError:
+            pass
     return "\n".join(lines)
 
 

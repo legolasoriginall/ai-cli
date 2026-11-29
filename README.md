@@ -96,6 +96,7 @@ ai              اسکریپت اصلی CLI
 ai_engine.py    موتور production (transformers)
 ai_utils.py     توابع خالص و قابل تست
 linux_expert.py ماژول متخصص لینوکس (کشف سیستم + مستندات ابزارها)
+linux_kb.py     پایگاه دانش ۱۱۰ دستور لینوکس در ۱۳ دسته + retrieval⟩
 ai_server.py    سرور مدل دائمی (HTTP محلی)
 ai_client.py    کلاینت سرور (stdlib)
 tests/          تستهای واحد

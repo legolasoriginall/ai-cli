@@ -41,7 +41,7 @@ echo "Installing dependencies in venv ..."
 
 # Install the CLI scripts.
 mkdir -p "$PREFIX/bin" "$LIB_DIR"
-for f in ai ai_engine.py ai_utils.py linux_expert.py ai_server.py ai_client.py; do
+for f in ai ai_engine.py ai_utils.py linux_expert.py linux_kb.py ai_server.py ai_client.py; do
     if [[ -f "$SOURCE_DIR/$f" ]]; then
         install -m 0644 "$SOURCE_DIR/$f" "$LIB_DIR/$f"
     fi
