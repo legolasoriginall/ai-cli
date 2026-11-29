@@ -19,10 +19,11 @@ from ai_utils import extract_bash_command
 AUTO_SYSTEM = """You are an autonomous Linux agent. Complete the user's goal with NO user interaction.
 Reply with ONLY one of:
 - ```bash\n<single real shell command>\n```   (a command to execute)
+- TOOL <mcp-server> <tool-name> <json-args>   (call an MCP tool — infinite tools)
 - TASK_COMPLETE                              (when the goal is fully achieved)
 You will receive real [Output] after each command. Use it to decide the next step.
 Prefer standard POSIX tools. Combine discovery steps. Never ask the user questions.
-NEVER write prose or questions as a command. Only real executable commands."""
+NEVER write prose or questions as a command. Only real executable commands or TOOL calls."""
 
 
 def valid_command(command: str) -> bool:
@@ -102,6 +103,39 @@ def run_autopilot(
         if "TASK_COMPLETE" in response.upper():
             result.done = True
             break
+
+        # MCP tool call: "TOOL <server> <name> <json-args>" — infinite tools.
+        upper = response.upper()
+        if upper.startswith("TOOL "):
+            parts = response.split(None, 3)
+            if len(parts) >= 3:
+                server, tool = parts[1], parts[2]
+                args_raw = parts[3] if len(parts) > 3 else "{}"
+                try:
+                    import json as _json
+                    import mcp_client
+                    mcp_args = _json.loads(args_raw) if args_raw.strip() else {}
+                    client = mcp_client.get_client(server)
+                    client.initialize()
+                    tool_result = client.call_tool(tool, mcp_args)
+                    output = "\n".join(
+                        item.get("text", "")
+                        for item in tool_result.get("content", [])
+                    ).strip()
+                    output = output or _json.dumps(tool_result, ensure_ascii=False)
+                    step = Step(i, command=f"TOOL {server} {tool} {args_raw}", output=output, ok=True)
+                    result.steps.append(step)
+                    if on_step:
+                        on_step(step)
+                    context += f"\n[Step {i}] TOOL {server} {tool}\n[Output: {output}]\n"
+                    continue
+                except Exception as exc:  # noqa: BLE001
+                    step = Step(i, command=response, error=str(exc), ok=False)
+                    result.steps.append(step)
+                    if on_step:
+                        on_step(step)
+                    context += f"\n[Step {i}] TOOL call failed: {exc}\n[System] Use a real shell command instead.\n"
+                    continue
 
         command = extract_bash_command(response)
         if not command or not valid_command(command):

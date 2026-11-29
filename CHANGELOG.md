@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here.
 
+## [4.6.0]
+- Connected MCP tools into Autopilot: `TOOL <server> <name> <json-args>` (infinite tools)
+- Fully automatic mode now uses MCP tools + shell together
+- Added autopilot MCP test (76 tests total)
+
 ## [4.4.0]
 - Code quality: ruff auto-fixed 43 issues (import sorting, style, safety)
 - All 75 tests still pass, pyflakes + ruff clean

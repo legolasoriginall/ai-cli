@@ -53,6 +53,34 @@ def test_autopilot_completes():
     assert "AUTOSTEP" in result.steps[0].output
 
 
+def test_autopilot_mcp_tool_call(monkeypatch):
+    """Autopilot can call MCP tools (infinite tools) — TOOL server name args."""
+    calls = {"n": 0}
+
+    class FakeClient:
+        def initialize(self):
+            return {}
+
+        def call_tool(self, name, args):
+            return {"content": [{"type": "text", "text": "MCP_RESULT"}]}
+
+    def fake_get_client(server):
+        return FakeClient()
+
+    import mcp_client
+    monkeypatch.setattr(mcp_client, "get_client", fake_get_client)
+
+    def gen(prompt, system=""):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return 'TOOL fake echo {"text":"hi"}'
+        return "TASK_COMPLETE"
+
+    result = ap.run_autopilot("use tool", gen, max_steps=4)
+    assert result.done is True
+    assert any("MCP_RESULT" in s.output for s in result.steps)
+
+
 def test_autopilot_respects_max_steps():
     def fake_generate(prompt, system=""):
         return "```bash\ntrue\n```"
