@@ -63,6 +63,25 @@ def main() -> int:
                 "failover": (args[9] != "0") if len(args) > 9 else True,
             }
         model = payload.get("model", "")
+        if model.startswith("blockrun/") or payload.get("provider") == "blockrun":
+            from blockrun_provider import DEFAULT_MODEL as BR_DEFAULT
+            from blockrun_provider import generate as br_generate
+            name = model.split("/", 1)[1] if model.startswith("blockrun/") else (model or BR_DEFAULT)
+            try:
+                text = br_generate(
+                    payload.get("prompt", ""),
+                    model=name or BR_DEFAULT,
+                    system=payload.get("system", ""),
+                    history=payload.get("history", ""),
+                )
+            except Exception as exc:  # noqa: BLE001
+                print(f"Error: {exc}", file=sys.stderr)
+                return 1
+            if payload.get("command_only"):
+                from ai_utils import extract_bash_command
+                text = extract_bash_command(text)
+            print(text)
+            return 0
         if model.startswith("opencode/"):
             from opencode_provider import generate as oc_generate
             try:

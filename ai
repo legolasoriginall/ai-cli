@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="4.9.0"
+VERSION="5.0.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -124,7 +124,7 @@ Options:
   --stream               Stream tokens as they are generated
   --session <id>         OpenCode session ID for cloud chat continuity
   --no-failover          Disable automatic cloud fallback
-  --provider <name>      Provider: local (HuggingFace) or opencode (free cloud)
+  --provider <name>      Provider: local | opencode | blockrun (all free)
   --execute              Execute the generated bash command via bash
   --command-only         Print the generated command without running it
   --dry-run              With --execute: preview command, do not run it
@@ -167,6 +167,14 @@ extract_command() {
 # Usage: call_engine <prompt> <max_tokens> [history] [system] [command-only]
 call_engine() {
     local prompt="$1" max_tokens="$2" history="${3:-}" system="${4:-}" command_only="${5:-0}"
+
+    # BlockRun free cloud provider (no key, no wallet).
+    if [[ "$PROVIDER" == "blockrun" || "$MODEL" == blockrun/* ]]; then
+        local bmodel="$MODEL"
+        [[ "$bmodel" != blockrun/* ]] && bmodel="blockrun/nvidia/nemotron-3.5-lightning"
+        "$PYTHON" "$HELPER" generate "$prompt" "$max_tokens" "$history" "$system" "$command_only" "$TEMPERATURE" "$TOP_P" "$bmodel" "$OC_SESSION" "$FAILOVER" > "$OUTPUT_FILE"
+        return
+    fi
 
     # Auto-detect OpenCode models: `ai -m opencode/...` works without --provider.
     if [[ "$PROVIDER" == "opencode" || "$MODEL" == opencode/* ]]; then
@@ -882,6 +890,12 @@ if [[ "$EXECUTE" == "1" ]]; then
             bash -c "$response"
         fi
     fi
+    exit 0
+fi
+
+# BlockRun free cloud models (no key, no wallet).
+if [[ "$PROVIDER" == "blockrun" || "$MODEL" == blockrun/* ]]; then
+    call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM"
     exit 0
 fi
 

@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here.
 
+## [5.0.0]
+- Added BlockRun free cloud provider (no key, no wallet, OpenAI-compatible)
+- `ai --provider blockrun` and `ai -m blockrun/<model>`
+- 8 free open-source models via https://blockrun.ai/api/v1/chat/completions
+
 ## [4.9.0]
 - Added `ai explain <command>` using 110-command KB + model
 - Fixed deprecated torch_dtype -> dtype for transformers v5
