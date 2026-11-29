@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## [4.2.0]
+- Added `ai test` self-test command
+- Added context windowing (`truncate_history`) for chat + autopilot
+- Added retry with exponential backoff for transient OpenCode errors
+- OpenCode session handling preserved across retries
+
 ## [4.0.0]
 - Added `./run` — smart single entry point: no need to know which file to execute
 - `./run` with no args opens an interactive menu; `./run "task"` talks to AI directly

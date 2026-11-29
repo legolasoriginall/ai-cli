@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="4.1.0"
+VERSION="4.2.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -302,6 +302,9 @@ while [[ $# -gt 0 ]]; do
         models)
             MODE="models"; shift
             ;;
+        test)
+            MODE="test"; shift
+            ;;
         auto)
             MODE="auto"; shift
             PROMPT="${1:-}"; shift || true
@@ -498,6 +501,17 @@ fi
 if [[ "$MODE" == "stop" ]]; then
     "$PYTHON" -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; print('Stopped' if ai_client.shutdown() else 'Server not running')"
     exit 0
+fi
+
+if [[ "$MODE" == "test" ]]; then
+    "$PYTHON" - "$LIB_DIR" <<'PY'
+import subprocess, sys
+sys.path.insert(0, sys.argv[1])
+print("Running ai-cli self-tests ...")
+code = subprocess.run([sys.executable, "-m", "pytest", "-q", sys.argv[1] + "/../tests"]).returncode
+sys.exit(code)
+PY
+    exit $?
 fi
 
 if [[ "$MODE" == "auto" ]]; then

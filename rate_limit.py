@@ -13,6 +13,32 @@ LIMIT_FILE = Path(
 )
 
 
+def retry_with_backoff(fn, attempts: int = 3, base_delay: float = 1.0, retry_on=None):
+    """Retry `fn` with exponential backoff for transient errors.
+
+    retry_on: optional tuple/list of exception types to retry on. Retries
+    RuntimeError/network errors by default. `retryAfterMs` from rate limits
+    is honored when present.
+    """
+    import time as _time
+    for attempt in range(1, attempts + 1):
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001
+            if retry_on is not None and not isinstance(exc, retry_on):
+                raise
+            if attempt >= attempts:
+                raise
+            delay = base_delay * (2 ** (attempt - 1))
+            retry_ms = parse_retry_after(str(exc))
+            if retry_ms:
+                delay = max(delay, retry_ms / 1000.0)
+                # Don't sleep forever on a hard limit; cap the wait.
+                delay = min(delay, 30.0)
+            _time.sleep(delay)
+    raise RuntimeError("unreachable")
+
+
 def parse_retry_after(raw: str) -> int:
     """Extract retryAfterMs from an opencode error response (milliseconds)."""
     match = re.search(r'"retryAfterMs"\s*:\s*(\d+)', raw or "")

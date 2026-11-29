@@ -59,6 +59,22 @@ def wrap_system_prompt(system: str, prompt: str) -> str:
     return f"System: {system.strip()}\nUser: {prompt}\nAssistant:"
 
 
+def truncate_history(history: str, max_chars: int = 8000, keep_last_turns: int = 6) -> str:
+    """Keep a conversation history inside the model's context window.
+
+    Keeps the most recent `keep_last_turns` turns and trims to `max_chars`,
+    preserving whole lines so the model sees coherent turns.
+    """
+    if len(history) <= max_chars:
+        return history
+    lines = history.splitlines(keepends=True)
+    # Keep recent lines, then trim leading text until it fits.
+    trimmed = "".join(lines[-(keep_last_turns * 2 + 8):])
+    if len(trimmed) > max_chars:
+        trimmed = trimmed[-max_chars:]
+    return trimmed
+
+
 def compose_prompt(prompt: str, system: str = "", history: str = "", command_only: bool = False) -> str:
     """Compose the final prompt from all parts without duplicating role markers.
 
@@ -68,7 +84,7 @@ def compose_prompt(prompt: str, system: str = "", history: str = "", command_onl
     if command_only:
         prompt = command_only_prompt(prompt)
     if history and history.strip():
-        result = f"{history}User: {prompt}\nAssistant:"
+        result = f"{truncate_history(history)}User: {prompt}\nAssistant:"
     else:
         result = prompt
     if system and system.strip():

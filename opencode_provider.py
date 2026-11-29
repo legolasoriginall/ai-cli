@@ -127,6 +127,21 @@ def _extract_text(raw: str) -> str:
     return "".join(chunks).strip()
 
 
+def _call_opencode_once(binary: str, model: str, message: str, timeout: int, session: str = "") -> subprocess.CompletedProcess:
+    """Single subprocess invocation (no retry)."""
+    cmd = [binary, "run", "-m", model, "--format", "json"]
+    if session:
+        cmd += ["--session", session, "--continue"]
+    cmd.append(message)
+    return subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env={**os.environ, "NO_COLOR": "1", "OPENCODE_DISABLE_FREE_MODELS": ""},
+    )
+
+
 def generate(
     prompt: str,
     model: str = DEFAULT_MODEL,
@@ -150,20 +165,17 @@ def generate(
         if system:
             message = f"System: {system}\n{message}"
 
-    cmd = [binary, "run", "-m", model, "--format", "json"]
+    # Apply exponential-backoff retry for transient failures.
+    # OpenCode requires session IDs starting with "ses".
+    sid = ""
     if session:
-        # OpenCode requires session IDs starting with "ses".
         sid = session if session.startswith("ses") else f"ses_{session}"
-        cmd += ["--session", sid, "--continue"]
-    cmd.append(message)
-
     try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            env={**os.environ, "NO_COLOR": "1", "OPENCODE_DISABLE_FREE_MODELS": ""},
+        from rate_limit import retry_with_backoff
+        result = retry_with_backoff(
+            lambda: _call_opencode_once(binary, model, message, timeout, sid),
+            attempts=2,
+            base_delay=1.0,
         )
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"opencode timed out after {timeout}s") from None

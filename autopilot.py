@@ -117,6 +117,7 @@ def run_autopilot(
 
         # Truncate long output to keep the context small.
         from linux_expert import summarize_output
+        from ai_utils import truncate_history
         short_output = summarize_output(output)
         context += (
             f"\n[Step {i}] $ {command}\n"
@@ -124,6 +125,7 @@ def run_autopilot(
         )
         if code != 0:
             context += "[System] Command failed. Diagnose and try a corrected command.\n"
+        context = truncate_history(context, max_chars=6000, keep_last_turns=8)
 
     result.summary = format_result(result)
     return result
