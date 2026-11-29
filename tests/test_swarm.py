@@ -1,4 +1,3 @@
-import sys
 
 import swarm
 import rate_limit

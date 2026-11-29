@@ -1,6 +1,3 @@
-import json
-import threading
-from http.server import ThreadingHTTPServer
 
 import ai_server
 import pytest

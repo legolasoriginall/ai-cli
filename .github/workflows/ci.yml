@@ -16,7 +16,12 @@ jobs:
       - name: Syntax checks
         run: |
           bash -n ai
-          python3 -m py_compile ai_engine.py ai_utils.py
+          bash -n run
+          python3 -m py_compile *.py
+      - name: Lint
+        run: |
+          python3 -m pip install -q pyflakes
+          python3 -m pyflakes *.py tests/*.py
       - name: Unit tests
         run: |
           python3 -m pip install -q pytest

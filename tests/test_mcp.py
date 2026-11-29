@@ -1,5 +1,3 @@
-import json
-import sys
 
 import mcp_client as mcp
 
