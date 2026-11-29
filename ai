@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="3.3.0"
+VERSION="3.4.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -68,6 +68,7 @@ SESSION_NAME="default"
 RESUME_NAME="default"
 OC_SESSION=""
 FAILOVER=1
+OUTPUT_FILE="/dev/stdout"
 
 usage() {
     cat <<'EOF'
@@ -153,7 +154,7 @@ call_engine() {
     if [[ "$PROVIDER" == "opencode" || "$MODEL" == opencode/* ]]; then
         local model="$MODEL"
         [[ "$model" != opencode/* ]] && model="$DEFAULT_OC_MODEL"
-        "$PYTHON" "$HELPER" generate "$prompt" "$max_tokens" "$history" "$system" "$command_only" "$TEMPERATURE" "$TOP_P" "$model" "$OC_SESSION" "$FAILOVER"
+        "$PYTHON" "$HELPER" generate "$prompt" "$max_tokens" "$history" "$system" "$command_only" "$TEMPERATURE" "$TOP_P" "$model" "$OC_SESSION" "$FAILOVER" > "$OUTPUT_FILE"
         return
     fi
 
@@ -297,6 +298,13 @@ while [[ $# -gt 0 ]]; do
             ;;
         --no-failover)
             FAILOVER=0; shift
+            ;;
+        init)
+            MODE="init"; shift
+            ;;
+        --output)
+            [[ -n "${2:-}" ]] || { echo "Error: --output requires a value" >&2; exit 2; }
+            OUTPUT_FILE="$2"; shift 2
             ;;
         doctor)
             MODE="doctor"; shift
@@ -443,6 +451,16 @@ fi
 
 if [[ "$MODE" == "stop" ]]; then
     "$PYTHON" -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; print('Stopped' if ai_client.shutdown() else 'Server not running')"
+    exit 0
+fi
+
+if [[ "$MODE" == "init" ]]; then
+    "$PYTHON" - "$LIB_DIR" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from wizard import run_wizard
+run_wizard()
+PY
     exit 0
 fi
 

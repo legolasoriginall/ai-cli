@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## [3.4.0]
+- Added `ai init` — interactive setup wizard (inspired by `alphacode --wizard`)
+- Added `--output <file>` to write AI responses directly to a file
+- Added `wizard.py` module with provider/model/temperature prompts
+- Added 9 tests for config and wizard (49 tests total)
+
 ## [3.3.0]
 - `--session <id>` flag now wired to OpenCode provider (persistent cloud chat)
 - `--no-failover` flag to disable automatic cloud fallback
