@@ -34,7 +34,12 @@ VENV_PY="$VENV_DIR/bin/python"
 # NOTE: do NOT run `pip install --upgrade pip setuptools wheel` here — on Debian
 # those packages are often apt-managed without a RECORD file and pip would
 # fail with "uninstall-no-record-file". The venv pip from ensurepip is enough.
-echo "Installing dependencies in venv ..."
+echo "Installing dependencies in venv (CPU-only build) ..."
+# IMPORTANT: install torch from the official CPU-only index first. The default
+# PyPI torch wheel bundles ~3.3 GB of NVIDIA CUDA libraries, which are useless
+# on phones/CPU-only machines and waste mobile data. The CPU wheel is ~180 MB.
+"$VENV_PY" -m pip install --quiet --ignore-installed --no-cache-dir \
+    --index-url https://download.pytorch.org/whl/cpu torch
 # --ignore-installed avoids "no RECORD file" errors from Debian-packaged packages
 # if the venv happens to see system site packages.
 "$VENV_PY" -m pip install --quiet --ignore-installed --no-cache-dir -r "$SOURCE_DIR/requirements.txt"

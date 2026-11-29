@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="2.4.0"
+VERSION="2.5.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 LIB_DIR_HINT="$(cd "$(dirname "$0")" && pwd)"
@@ -50,7 +50,7 @@ AGENT_MAX_ITER="10"
 
 usage() {
     cat <<'EOF'
-ai - AI CLI powered by Hugging Face models (v2.4.0)
+ai - AI CLI powered by Hugging Face models (v2.5.0)
 
 Usage:
   ai "your prompt"

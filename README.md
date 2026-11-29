@@ -28,10 +28,15 @@ bash install.sh
 نصب دستی (توصیه میشود از install.sh استفاده کنید — یک venv جدا میسازد):
 ```bash
 python3 -m venv ~/.local/lib/ai-cli/venv
+# مهم: torch رو از ایندکس CPU بگیرید (نسخه PyPI حدود ۴.۵GB CUDA اضافه دانلود میکند)
+~/.local/lib/ai-cli/venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch
 ~/.local/lib/ai-cli/venv/bin/pip install --ignore-installed -r requirements.txt
-# از pip install --break-system-packages kullanmayın — Debian/Ubuntu
-# خطای uninstall-no-record-file میدهد (مثلاً برای regex).
+# از pip install --break-system-packages استفاده نکنید — Debian/Ubuntu
+# خطای uninstall-no-record-file میدهد (مثلاً для regex).
 # همیشه از venv یا install.sh استفاده کنید.
+
+💡 صرفهجویی اینترنت: نسخه CPU torch حدود ۱۸۰MB است ولی نسخه پیشفرض
+PyPI حدود ۴.۵GB بسته CUDA اضافه دانلود میکند که روی گوشی بیاستعمال است.
 cp ai /usr/local/bin/ai
 mkdir -p /usr/local/lib/ai
 cp ai_engine.py ai_utils.py /usr/local/lib/ai/

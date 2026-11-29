@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## [2.5.0]
+- Installer now uses the official CPU-only PyTorch index instead of default PyPI
+- Avoids downloading ~4.5 GB of unused NVIDIA CUDA libraries on phones/CPU-only hosts
+- Updated manual install docs with the CPU-index command
+- Reduces venv size from ~5.7 GB to ~400 MB
+
 ## [2.4.0]
 - Added `linux_kb.py`: curated knowledge base of 110 Linux commands across 13 categories
 - Task-based retrieval injects only relevant command references into the agent context
