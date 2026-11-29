@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="3.2.0"
+VERSION="3.3.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -66,6 +66,8 @@ COMMAND_ONLY=0
 SESSION_ACTION="list"
 SESSION_NAME="default"
 RESUME_NAME="default"
+OC_SESSION=""
+FAILOVER=1
 
 usage() {
     cat <<'EOF'
@@ -101,6 +103,8 @@ Options:
   --temperature <t>      Sampling temperature (default: 0.8)
   --top-p <p>            Top-p sampling (default: 0.95)
   --stream               Stream tokens as they are generated
+  --session <id>         OpenCode session ID for cloud chat continuity
+  --no-failover          Disable automatic cloud fallback
   --provider <name>      Provider: local (HuggingFace) or opencode (free cloud)
   --execute              Execute the generated bash command via bash
   --command-only         Print the generated command without running it
@@ -149,7 +153,7 @@ call_engine() {
     if [[ "$PROVIDER" == "opencode" || "$MODEL" == opencode/* ]]; then
         local model="$MODEL"
         [[ "$model" != opencode/* ]] && model="$DEFAULT_OC_MODEL"
-        "$PYTHON" "$HELPER" generate "$prompt" "$max_tokens" "$history" "$system" "$command_only" "$TEMPERATURE" "$TOP_P" "$model"
+        "$PYTHON" "$HELPER" generate "$prompt" "$max_tokens" "$history" "$system" "$command_only" "$TEMPERATURE" "$TOP_P" "$model" "$OC_SESSION" "$FAILOVER"
         return
     fi
 
@@ -286,6 +290,13 @@ while [[ $# -gt 0 ]]; do
                 exit 2
             fi
             PROVIDER="$2"; shift 2
+            ;;
+        --session)
+            [[ -n "${2:-}" ]] || { echo "Error: --session requires a value" >&2; exit 2; }
+            OC_SESSION="$2"; shift 2
+            ;;
+        --no-failover)
+            FAILOVER=0; shift
             ;;
         doctor)
             MODE="doctor"; shift

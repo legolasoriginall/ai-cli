@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## [3.3.0]
+- `--session <id>` flag now wired to OpenCode provider (persistent cloud chat)
+- `--no-failover` flag to disable automatic cloud fallback
+- Free-tier usage-limit detection (HTTP 429 / `FreeUsageLimitError`) with clear message
+- Automatic model switching when a free model hits its usage limit
+- Session IDs auto-prefixed with `ses` for OpenCode compatibility
+
 ## [3.2.0]
 - Added `ai_config.py`: persistent configuration via `~/.ai-cli.json` (env vars override)
 - Added automatic failover: if local model fails, falls back to free OpenCode cloud model

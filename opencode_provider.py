@@ -15,6 +15,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 import urllib.request
 from pathlib import Path
@@ -151,7 +152,9 @@ def generate(
 
     cmd = [binary, "run", "-m", model, "--format", "json"]
     if session:
-        cmd += ["--session", session, "--continue"]
+        # OpenCode requires session IDs starting with "ses".
+        sid = session if session.startswith("ses") else f"ses_{session}"
+        cmd += ["--session", sid, "--continue"]
     cmd.append(message)
 
     try:
@@ -168,5 +171,28 @@ def generate(
     text = _extract_text(result.stdout)
     if text:
         return text
-    detail = (result.stderr or result.stdout or "no output").strip()[:400]
+
+    raw = (result.stdout or "") + (result.stderr or "")
+    if "free-limit" in raw or "FreeUsageLimitError" in raw or '"status":429' in raw:
+        # Try the other free models before giving up.
+        for alt in FREE_MODELS:
+            if alt == model:
+                continue
+            try:
+                alt_cmd = [binary, "run", "-m", alt, "--format", "json", message]
+                alt_result = subprocess.run(
+                    alt_cmd, capture_output=True, text=True, timeout=timeout,
+                    env={**os.environ, "NO_COLOR": "1"},
+                )
+                alt_text = _extract_text(alt_result.stdout)
+                if alt_text:
+                    print(f"[opencode] {model} hit free limit; switched to {alt}", file=sys.stderr)
+                    return alt_text
+            except Exception:  # noqa: BLE001
+                continue
+        raise RuntimeError(
+            f"Free usage limit reached for all tested models. "
+            "Wait for reset or subscribe to OpenCode Go."
+        )
+    detail = raw.strip()[:400]
     raise RuntimeError(f"opencode returned no text: {detail}")

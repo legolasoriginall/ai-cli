@@ -55,6 +55,8 @@ def main() -> int:
                 "temperature": float(args[5] or 0.8),
                 "top_p": float(args[6] or 0.95),
                 "model": args[7] if len(args) > 7 else "",
+                "session": args[8] if len(args) > 8 else "",
+                "failover": (args[9] != "0") if len(args) > 9 else True,
             }
         model = payload.get("model", "")
         if model.startswith("opencode/"):
