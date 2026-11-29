@@ -11,6 +11,12 @@ test: check
 	python3 -m pip install -q pytest
 	python3 -m pytest -q tests
 
+cache:
+	ai cache
+
+cache-clear:
+	ai cache clear
+
 clean:
 	find . -type d -name __pycache__ -exec rm -rf {} +
 	rm -rf .pytest_cache

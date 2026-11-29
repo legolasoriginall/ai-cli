@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here.
 
+## [2.6.0]
+- FIXED: server now honors conversation history (chat no longer loses context)
+- FIXED: prompt composition no longer duplicates User/Assistant role markers
+- FIXED: prompt echo stripping only triggers on a real prefix match
+- Added LRU response cache (`ai cache` / `ai cache clear`) — repeated prompts are ~400x faster
+- Added server warmup and `/cache` stats endpoints
+- Fast health checks via curl (10ms instead of ~500ms Python spawn)
+- Unified bash/Python command extraction into one source of truth
+- Added `pyproject.toml` for modern packaging; CPU-only torch pinned in requirements
+- 38 unit tests (up from 31)
+
 ## [2.5.0]
 - Installer now uses the official CPU-only PyTorch index instead of default PyPI
 - Avoids downloading ~4.5 GB of unused NVIDIA CUDA libraries on phones/CPU-only hosts

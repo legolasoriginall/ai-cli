@@ -13,10 +13,8 @@ import sys
 from transformers import AutoTokenizer, AutoModelForCausalLM, TextIteratorStreamer, pipeline
 
 from ai_utils import (
-    build_full_prompt,
-    command_only_prompt,
+    compose_prompt,
     extract_bash_command,
-    wrap_system_prompt,
 )
 
 DEFAULT_MODEL = "Qwen/Qwen2.5-0.5B-Instruct"
@@ -86,7 +84,9 @@ def generate_with_pipe(
         top_p=top_p,
     )
     generated = result[0]["generated_text"]
-    if strip_prompt and full_prompt and full_prompt in generated:
+    # Only strip when the model echoes the prompt at the START. Using `in`
+    # could corrupt output if the prompt text happens to appear mid-answer.
+    if strip_prompt and full_prompt and generated.startswith(full_prompt):
         generated = generated[len(full_prompt):]
     return generated
 
@@ -140,11 +140,12 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
 
-    internal_prompt = (
-        command_only_prompt(args.prompt) if args.command_only else args.prompt
+    full_prompt = compose_prompt(
+        args.prompt,
+        system=args.system,
+        history=args.history,
+        command_only=args.command_only,
     )
-    internal_prompt = wrap_system_prompt(args.system, internal_prompt)
-    full_prompt = build_full_prompt(internal_prompt, args.history)
 
     if args.stream and not args.json:
         generated = stream_generate(

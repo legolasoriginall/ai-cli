@@ -2,10 +2,9 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="2.5.0"
+VERSION="2.6.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
-LIB_DIR_HINT="$(cd "$(dirname "$0")" && pwd)"
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
     # shellcheck disable=SC1091
     source /usr/local/lib/ai/env.sh
@@ -35,7 +34,6 @@ fi
 
 LIB_DIR="$(dirname "$ENGINE")"
 SERVER="${LIB_DIR}/ai_server.py"
-CLIENT="${LIB_DIR}/ai_client.py"
 MODEL="Qwen/Qwen2.5-0.5B-Instruct"
 PROMPT=""
 MAX_TOKENS="150"
@@ -50,7 +48,7 @@ AGENT_MAX_ITER="10"
 
 usage() {
     cat <<'EOF'
-ai - AI CLI powered by Hugging Face models (v2.5.0)
+ai - AI CLI powered by Hugging Face models (v2.6.0)
 
 Usage:
   ai "your prompt"
@@ -60,6 +58,8 @@ Usage:
   ai linux "linux task"       # Linux expert agent: probes system + runs commands
   ai serve                    # Start persistent model server (faster agents)
   ai stop                     # Stop the model server
+  ai cache                    # Show response cache stats
+  ai cache clear              # Clear response cache
   echo "your prompt" | ai
 
 Options:
@@ -89,12 +89,32 @@ engine_base_args() {
         --temperature "$TEMPERATURE" --top-p "$TOP_P"
 }
 
+# Fast server health check: curl costs ~10ms vs spawning Python (~500ms).
+server_is_running() {
+    local url="${AI_SERVER_URL:-http://127.0.0.1:${AI_SERVER_PORT:-8787}}"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsS --max-time 2 "$url/health" >/dev/null 2>&1
+    else
+        "$PYTHON" -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; sys.exit(0 if ai_client.is_running() else 1)" 2>/dev/null
+    fi
+}
+
+# Single source of truth for extracting bash commands from model output.
+extract_command() {
+    "$PYTHON" - "$LIB_DIR" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from ai_utils import extract_bash_command
+print(extract_bash_command(sys.stdin.read()))
+PY
+}
+
 # Call the model: prefer the persistent server when available, else spawn the engine.
 # Usage: call_engine <prompt> <max_tokens> [history] [system] [command-only]
 call_engine() {
     local prompt="$1" max_tokens="$2" history="${3:-}" system="${4:-}" command_only="${5:-0}"
 
-    if "$PYTHON" -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; sys.exit(0 if ai_client.is_running() else 1)" 2>/dev/null; then
+    if server_is_running; then
         "$PYTHON" - "$LIB_DIR" "$prompt" "$max_tokens" "$history" "$system" "$command_only" "$TEMPERATURE" "$TOP_P" <<'PY'
 import json, sys
 sys.path.insert(0, sys.argv[1])
@@ -123,7 +143,7 @@ PY
 }
 
 start_server_if_needed() {
-    if "$PYTHON" -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; sys.exit(0 if ai_client.is_running() else 1)" 2>/dev/null; then
+    if server_is_running; then
         return
     fi
     echo "Starting local AI server (first model load takes a while) ..." >&2
@@ -131,7 +151,7 @@ start_server_if_needed() {
         > /tmp/ai-server.log 2>&1 &
     for _ in $(seq 1 60); do
         sleep 2
-        if "$PYTHON" -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; sys.exit(0 if ai_client.is_running() else 1)" 2>/dev/null; then
+        if server_is_running; then
             echo "AI server ready." >&2
             return
         fi
@@ -180,8 +200,7 @@ run_agent() {
             echo "Task complete."
             break
         fi
-        cmd="$(printf '%s' "$response" | sed -n '/```bash/,/```/p' | sed '1d;$d' | head -n 1)"
-        cmd="$(printf '%s' "$cmd" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        cmd="$(printf '%s' "$response" | extract_command)"
         if [[ -z "${cmd//[[:space:]]/}" ]]; then
             break
         fi
@@ -212,6 +231,9 @@ while [[ $# -gt 0 ]]; do
             ;;
         stop)
             MODE="stop"; shift
+            ;;
+        cache)
+            MODE="cache"; shift
             ;;
         -m|--model)
             [[ -n "${2:-}" ]] || { echo "Error: --model requires a value" >&2; exit 2; }
@@ -286,8 +308,7 @@ PY
             echo "Task complete."
             break
         fi
-        cmd="$(printf '%s' "$response" | sed -n '/```bash/,/```/p' | sed '1d;$d' | head -n 1)"
-        cmd="$(printf '%s' "$cmd" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        cmd="$(printf '%s' "$response" | extract_command)"
         if [[ -z "${cmd//[[:space:]]/}" ]]; then
             break
         fi
@@ -358,6 +379,22 @@ if [[ "$MODE" == "stop" ]]; then
     exit 0
 fi
 
+if [[ "$MODE" == "cache" ]]; then
+    url="${AI_SERVER_URL:-http://127.0.0.1:${AI_SERVER_PORT:-8787}}"
+    if [[ "${1:-}" == "clear" ]]; then
+        if command -v curl >/dev/null 2>&1; then
+            curl -fsS -X POST "$url/cache/clear" || echo "Server not running"
+        else
+            "$PYTHON" -c "import sys,urllib.request; sys.path.insert(0, '$LIB_DIR'); import ai_client; urllib.request.urlopen(ai_client.server_url()+'/cache/clear', data=b'{}')" || echo "Server not running"
+        fi
+    elif command -v curl >/dev/null 2>&1; then
+        curl -fsS "$url/cache" || echo "Server not running"
+    else
+        "$PYTHON" -c "import sys,urllib.request; sys.path.insert(0, '$LIB_DIR'); import ai_client; print(urllib.request.urlopen(ai_client.server_url()+'/cache').read().decode())" || echo "Server not running"
+    fi
+    exit 0
+fi
+
 if [[ -z "$PROMPT" ]]; then
     PROMPT="$(cat)"
 fi
@@ -392,7 +429,7 @@ if [[ "$STREAM" == "1" ]]; then
 fi
 
 # Fast path: use the persistent server when available.
-if "$PYTHON" -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; sys.exit(0 if ai_client.is_running() else 1)" 2>/dev/null; then
+if server_is_running; then
     call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM"
     exit 0
 fi

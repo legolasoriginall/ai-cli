@@ -2,13 +2,21 @@
 """Persistent model server for ai-cli.
 
 Loads the Hugging Face model once and serves generation requests over a
-local HTTP API. This removes the multi-minute model reload on every agent
-step. Binds only to 127.0.0.1 by default.
+local HTTP API. Removes the multi-minute model reload on every agent step.
+Binds only to 127.0.0.1 by default.
+
+Features:
+  - Conversation history support (chat no longer loses context)
+  - LRU response cache for identical prompts (saves CPU and battery)
+  - Thread-safe generation serialization
+  - Graceful shutdown + warmup on startup
 
 Endpoints:
-    GET  /health  -> server/model status
-    POST /generate -> {"prompt": ..., "max_new_tokens": ..., ...}
-    POST /shutdown -> stop the server
+  GET  /health       -> server/model/cache status
+  GET  /cache        -> cache statistics
+  POST /cache/clear  -> clear the response cache
+  POST /generate     -> {"prompt": ..., "max_new_tokens": ..., ...}
+  POST /shutdown     -> stop the server
 """
 
 import argparse
@@ -17,21 +25,45 @@ import os
 import signal
 import sys
 import threading
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ai_engine import DEFAULT_MODEL, generate_with_pipe, load_pipeline
-from ai_utils import wrap_system_prompt, command_only_prompt
+from ai_utils import compose_prompt
 
 PIPE = None
 MODEL_ID = ""
 STARTUP_ERROR = ""
 # A single pipeline is not thread-safe: serialize generation requests.
 GENERATION_LOCK = threading.Lock()
+# LRU cache: identical prompts get an instant answer with zero CPU.
+CACHE = OrderedDict()
+CACHE_LOCK = threading.Lock()
+CACHE_MAX = int(os.environ.get("AI_CACHE_SIZE", "128"))
+CACHE_HITS = 0
+CACHE_MISSES = 0
+
+
+def make_cache_key(data: dict) -> str:
+    """Stable key for a generation request."""
+    relevant = {
+        "model": MODEL_ID,
+        "prompt": data.get("prompt", ""),
+        "system": data.get("system", ""),
+        "history": data.get("history", ""),
+        "command_only": bool(data.get("command_only")),
+        "max_new_tokens": int(data.get("max_new_tokens", 150)),
+        "temperature": float(data.get("temperature", 0.8)),
+        "top_p": float(data.get("top_p", 0.95)),
+    }
+    return json.dumps(relevant, sort_keys=True, ensure_ascii=False)
 
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
-        print("[server] " + (fmt % args), file=sys.stderr)
+        # Keep logs quiet on mobile; only errors matter.
+        if "POST" in fmt and "404" in (args[1] if len(args) > 1 else ""):
+            print("[server] " + (fmt % args), file=sys.stderr)
 
     def _send(self, code, payload):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -42,6 +74,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        global CACHE_HITS, CACHE_MISSES
         if self.path == "/health":
             self._send(
                 200 if PIPE is not None else 503,
@@ -49,15 +82,36 @@ class Handler(BaseHTTPRequestHandler):
                     "status": "ok" if PIPE is not None else "error",
                     "model": MODEL_ID,
                     "error": STARTUP_ERROR,
+                    "cache_size": len(CACHE),
+                },
+            )
+        elif self.path == "/cache":
+            self._send(
+                200,
+                {
+                    "size": len(CACHE),
+                    "max": CACHE_MAX,
+                    "hits": CACHE_HITS,
+                    "misses": CACHE_MISSES,
                 },
             )
         else:
             self._send(404, {"error": "not found"})
 
     def do_POST(self):
+        global CACHE_HITS, CACHE_MISSES
+
         if self.path == "/shutdown":
             self._send(200, {"status": "shutting down"})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
+
+        if self.path == "/cache/clear":
+            with CACHE_LOCK:
+                CACHE.clear()
+                CACHE_HITS = 0
+                CACHE_MISSES = 0
+            self._send(200, {"status": "cache cleared"})
             return
 
         if self.path != "/generate":
@@ -75,27 +129,56 @@ class Handler(BaseHTTPRequestHandler):
             self._send(503, {"error": "model not loaded", "detail": STARTUP_ERROR})
             return
 
-        prompt = data.get("prompt", "")
-        system = data.get("system", "")
-        if data.get("command_only"):
-            prompt = command_only_prompt(prompt)
-        if system:
-            prompt = wrap_system_prompt(system, prompt)
+        key = make_cache_key(data)
+        with CACHE_LOCK:
+            if key in CACHE:
+                CACHE_HITS += 1
+                CACHE.move_to_end(key)
+                self._send(200, {"model": MODEL_ID, "generated_text": CACHE[key], "cached": True})
+                return
+            CACHE_MISSES += 1
+
+        # FIX: history is honored and role markers are never duplicated.
+        full_prompt = compose_prompt(
+            data.get("prompt", ""),
+            system=data.get("system", ""),
+            history=data.get("history", ""),
+            command_only=bool(data.get("command_only")),
+        )
 
         try:
             with GENERATION_LOCK:
                 generated = generate_with_pipe(
                     PIPE,
-                    prompt,
+                    full_prompt,
                     int(data.get("max_new_tokens", 150)),
                     float(data.get("temperature", 0.8)),
                     float(data.get("top_p", 0.95)),
+                    strip_prompt=True,
                 )
         except Exception as exc:  # noqa: BLE001
             self._send(500, {"error": f"generation failed: {exc}"})
             return
 
-        self._send(200, {"model": MODEL_ID, "generated_text": generated.strip()})
+        answer = generated.strip()
+        if CACHE_MAX > 0:
+            with CACHE_LOCK:
+                CACHE[key] = answer
+                CACHE.move_to_end(key)
+                while len(CACHE) > CACHE_MAX:
+                    CACHE.popitem(last=False)
+
+        self._send(200, {"model": MODEL_ID, "generated_text": answer, "cached": False})
+
+
+def warmup(pipe, max_new_tokens: int = 1) -> None:
+    """Run a tiny generation so the first real request is fast."""
+    try:
+        with GENERATION_LOCK:
+            pipe("hi", max_new_tokens=max_new_tokens, do_sample=False)
+        print("Warmup complete.", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Warmup skipped: {exc}", file=sys.stderr)
 
 
 def main() -> int:
@@ -106,7 +189,12 @@ def main() -> int:
     parser.add_argument(
         "--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)"
     )
-    parser.add_argument("--port", type=int, default=int(os.environ.get("AI_SERVER_PORT", 8787)))
+    parser.add_argument(
+        "--port", type=int, default=int(os.environ.get("AI_SERVER_PORT", "8787"))
+    )
+    parser.add_argument(
+        "--no-warmup", action="store_true", help="Skip startup warmup generation"
+    )
     args = parser.parse_args()
 
     MODEL_ID = args.model
@@ -116,9 +204,12 @@ def main() -> int:
         STARTUP_ERROR = str(exc)
         print(f"Server starting without a model: {STARTUP_ERROR}", file=sys.stderr)
 
+    if PIPE is not None and not args.no_warmup:
+        warmup(PIPE)
+
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     print(f"AI server ready at http://{args.host}:{args.port}", file=sys.stderr)
-    print(f"POST /generate | GET /health | POST /shutdown", file=sys.stderr)
+    print(f"POST /generate | GET /health | GET /cache | POST /cache/clear", file=sys.stderr)
 
     def handle_sigterm(signum, frame):
         threading.Thread(target=server.shutdown, daemon=True).start()

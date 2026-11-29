@@ -40,3 +40,20 @@ def wrap_system_prompt(system: str, prompt: str) -> str:
     if not system or not system.strip():
         return prompt
     return f"System: {system.strip()}\nUser: {prompt}\nAssistant:"
+
+
+def compose_prompt(prompt: str, system: str = "", history: str = "", command_only: bool = False) -> str:
+    """Compose the final prompt from all parts without duplicating role markers.
+
+    Order: System -> conversation history -> current user turn -> Assistant.
+    This is the single source of truth used by both the engine and the server.
+    """
+    if command_only:
+        prompt = command_only_prompt(prompt)
+    if history and history.strip():
+        result = f"{history}User: {prompt}\nAssistant:"
+    else:
+        result = prompt
+    if system and system.strip():
+        result = f"System: {system.strip()}\n{result}"
+    return result
