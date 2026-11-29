@@ -191,7 +191,7 @@ def generate(
             except Exception:  # noqa: BLE001
                 continue
         raise RuntimeError(
-            f"Free usage limit reached for all tested models. "
+            "Free usage limit reached for all tested models. "
             "Wait for reset or subscribe to OpenCode Go."
         )
     detail = raw.strip()[:400]

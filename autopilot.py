@@ -10,12 +10,11 @@ Give it a goal in plain language. Autopilot:
 Usage: ai auto "install nginx and verify it runs"
 """
 
-import json
 import subprocess
 import sys
 from dataclasses import dataclass, field
 
-from ai_utils import compose_prompt, extract_bash_command
+from ai_utils import extract_bash_command
 
 AUTO_SYSTEM = """You are an autonomous Linux agent. Complete the user's goal with NO user interaction.
 Reply with ONLY one of:

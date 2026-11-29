@@ -25,7 +25,7 @@ import json
 import sys
 
 from ai_client import generate, is_running
-from ai_utils import compose_prompt, extract_bash_command
+from ai_utils import compose_prompt
 from linux_expert import summarize_output
 from session import load_session, save_session
 

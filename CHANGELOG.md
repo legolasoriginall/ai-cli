@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## [3.9.0]
+- Fixed all pyflakes issues: unused imports, redefinitions, unused globals
+- Fixed critical async model loading: `PIPE` was never assigned in `--no-warmup` mode (server broken)
+- Fixed server `global` declarations (CACHE_HITS/MISSES assignments)
+- Fixed f-string without placeholders in opencode_provider
+- All 75 tests pass, pyflakes clean, all CLI paths verified
+
 ## [3.8.0]
 - Added `ai auto` — FULLY AUTOMATIC mode: give a goal, it plans, executes commands, observes output, self-corrects and finishes
 - No manual command typing needed — just `ai auto "what you want"`

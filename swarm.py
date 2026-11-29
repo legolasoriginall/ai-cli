@@ -10,7 +10,7 @@ Runs on a phone because subtasks use fast cloud models by default.
 import concurrent.futures
 import json
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable
 
 PLANNER_SYSTEM = (

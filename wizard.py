@@ -1,10 +1,9 @@
 """Interactive setup wizard for ai-cli (inspired by `alphacode --wizard`)."""
 
 import json
-import os
 from pathlib import Path
 
-from ai_config import DEFAULT_PATH, DEFAULTS, load_config, save_config
+from ai_config import DEFAULTS, load_config, save_config
 from opencode_provider import FREE_MODELS, is_available
 
 

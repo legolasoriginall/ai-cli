@@ -100,7 +100,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def do_GET(self):
-        global CACHE_HITS, CACHE_MISSES
+        # CACHE_HITS/MISSES are read here; assignments happen in do_POST.
         if self.path == "/health":
             self._send(
                 200 if PIPE is not None else 503,
@@ -212,7 +212,6 @@ def warmup(pipe, max_new_tokens: int = 1) -> None:
 
 def load_model_async(model_id: str) -> None:
     """Load the model in a background thread so /health responds immediately."""
-    global PIPE, STARTUP_ERROR
     def worker():
         global PIPE, STARTUP_ERROR
         try:
@@ -225,7 +224,7 @@ def load_model_async(model_id: str) -> None:
 
 
 def main() -> int:
-    global MODEL_ID
+    global MODEL_ID, PIPE, STARTUP_ERROR
 
     parser = argparse.ArgumentParser(prog="ai-server")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Hugging Face model id")
