@@ -20,22 +20,43 @@ import urllib.request
 API_URL = "https://blockrun.ai/api/v1/chat/completions"
 DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning"
 
-# Free open-source models (cost: 0). BlockRun re-routes when one is busy.
+# Free open-source chat models (cost: 0). BlockRun re-routes when one is busy.
+# Fetched live from /api/v1/models; this is a safe fallback.
 FREE_MODELS = [
     "nvidia/nemotron-3.5-lightning",
     "nvidia/nemotron-3-super-120b",
     "nvidia/nemotron-3-ultra-550b",
-    "nvidia/nemotron-3-nano-omni",
-    "nvidia/nemotron-3.5-super-120b",
-    "meta/muse-glimmer-30b",
-    "openai/gpt-oss-120b",
-    "openai/gpt-oss-20b",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    "nvidia/nemotron-3.5-bolt",
+    "nvidia/muse-glimmer-30b",
+    "nvidia/minimax-m3.1-flash",
+    "poolside/laguna-xs-2.1",
 ]
 
 PROVIDER_NAME = "blockrun"
+MODELS_URL = "https://blockrun.ai/api/v1/models"
 
 
-def list_models() -> list:
+def list_models(refresh: bool = False) -> list:
+    """Return free chat models, fetching the live catalog when possible."""
+    try:
+        req = urllib.request.Request(MODELS_URL)
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        items = data.get("data", [])
+        free_chat = []
+        for m in items:
+            pricing = m.get("pricing", {}) or {}
+            is_free = m.get("billing_mode") == "free" or (
+                pricing.get("input", 0) == 0 and pricing.get("output", 0) == 0
+            )
+            cats = m.get("categories", []) or []
+            if is_free and "chat" in cats and m.get("id"):
+                free_chat.append(m["id"])
+        if free_chat:
+            return sorted(free_chat)
+    except Exception:  # noqa: BLE001
+        pass
     return list(FREE_MODELS)
 
 

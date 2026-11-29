@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented here.
 
+## [5.1.0]
+- BlockRun: all free chat models listed (8), live catalog from /api/v1/models
+- `ai models` now shows both OpenCode + BlockRun free models (19 total)
+
 ## [5.0.0]
 - Added BlockRun free cloud provider (no key, no wallet, OpenAI-compatible)
 - `ai --provider blockrun` and `ai -m blockrun/<model>`

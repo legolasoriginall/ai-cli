@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="5.0.0"
+VERSION="5.1.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -742,6 +742,14 @@ for m in list_models():
 print("-" * 40)
 print("CLI available:", "yes" if is_available() else "no")
 print("\nUse: ai -m <model> --provider opencode \"prompt\"")
+
+from blockrun_provider import list_models as br_models
+print("\nBlockRun free models (cost: $0, no key):")
+print("-" * 40)
+for m in br_models():
+    print(f"  blockrun/{m}")
+print("-" * 40)
+print("\nUse: ai -m blockrun/<model> --provider blockrun \"prompt\"")
 PY
     exit 0
 fi
