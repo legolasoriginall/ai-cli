@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## [4.3.0]
+- Fixed `ai test` finding test suite (was `/usr/local/lib/ai/../tests`)
+- Added `ai test` self-test mode
+- Clean error handling: provider failures show `Error: ...` not raw tracebacks
+- OpenCode failures no longer dump stack traces to users
+
 ## [4.2.0]
 - Added `ai test` self-test command
 - Added context windowing (`truncate_history`) for chat + autopilot

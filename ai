@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="4.2.0"
+VERSION="4.3.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -504,13 +504,17 @@ if [[ "$MODE" == "stop" ]]; then
 fi
 
 if [[ "$MODE" == "test" ]]; then
-    "$PYTHON" - "$LIB_DIR" <<'PY'
-import subprocess, sys
-sys.path.insert(0, sys.argv[1])
-print("Running ai-cli self-tests ...")
-code = subprocess.run([sys.executable, "-m", "pytest", "-q", sys.argv[1] + "/../tests"]).returncode
-sys.exit(code)
-PY
+    # Find the test suite: repo copy first, then installed location.
+    TEST_DIR="$LIB_DIR/tests"
+    if [[ ! -d "$TEST_DIR" && -d "$LIB_DIR/../tests" ]]; then
+        TEST_DIR="$LIB_DIR/../tests"
+    fi
+    if [[ ! -d "$TEST_DIR" ]]; then
+        for candidate in "$PWD/tests" "$PWD/../tests" "$PWD"; do
+            if [[ -d "$candidate" ]]; then TEST_DIR="$candidate"; break; fi
+        done
+    fi
+    "$PYTHON" -m pytest -q "$TEST_DIR"
     exit $?
 fi
 
@@ -852,7 +856,10 @@ fi
 
 # OpenCode models (explicit --provider or auto-detected from model id).
 if [[ "$PROVIDER" == "opencode" || "$MODEL" == opencode/* ]]; then
-    call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM"
+    if ! call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM"; then
+        echo "Error: AI provider request failed." >&2
+        exit 1
+    fi
     exit 0
 fi
 

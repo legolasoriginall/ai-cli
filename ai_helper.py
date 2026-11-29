@@ -40,6 +40,10 @@ def main() -> int:
     if command == "running":
         return 0 if is_running() else 1
 
+    def _handle_ai_error(exc):
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
     # Route OpenCode free models through the opencode CLI (no torch needed).
     if command == "generate":
         if len(sys.argv) > 2 and sys.argv[2].strip().startswith("{"):
@@ -61,13 +65,17 @@ def main() -> int:
         model = payload.get("model", "")
         if model.startswith("opencode/"):
             from opencode_provider import generate as oc_generate
-            text = oc_generate(
-                payload.get("prompt", ""),
-                model=model,
-                system=payload.get("system", ""),
-                history=payload.get("history", ""),
-                session=payload.get("session", ""),
-            )
+            try:
+                text = oc_generate(
+                    payload.get("prompt", ""),
+                    model=model,
+                    system=payload.get("system", ""),
+                    history=payload.get("history", ""),
+                    session=payload.get("session", ""),
+                )
+            except Exception as exc:  # noqa: BLE001
+                print(f"Error: {exc}", file=sys.stderr)
+                return 1
             if payload.get("command_only"):
                 from ai_utils import extract_bash_command
                 text = extract_bash_command(text)
