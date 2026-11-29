@@ -1,20 +1,27 @@
 """OpenCode free-model provider for ai-cli.
 
 Uses the locally installed `opencode` CLI in headless mode to call the
-free-tier models (big-pickle, hy4-flash-free, etc.). The free lane requires
-the OpenCode client, so we shell out to `opencode run --format json`.
+free-tier models (big-pickle, hy4-flash-free, etc.). Free-tier chat models
+require the OpenCode client, so we shell out to `opencode run --format json`.
 
-No API key needed. No torch/transformers import needed.
+Features:
+  - Auto-detection of `opencode/*` model IDs
+  - Live model catalog from https://opencode.ai/inference/v1/models (with cache)
+  - Persistent OpenCode sessions for chat continuity
+  - No API key, no torch/transformers import needed
 """
 
 import json
 import os
 import shutil
 import subprocess
+import time
+import urllib.request
+from pathlib import Path
 
 DEFAULT_MODEL = "opencode/hy4-flash-free"
 
-# All free-tier chat models listed by OpenCode (cost = 0).
+# Fallback list used when the live catalog is unreachable (offline / no network).
 FREE_MODELS = [
     "opencode/seaglass-alpha-free",
     "opencode/tidepool-alpha-free",
@@ -29,9 +36,17 @@ FREE_MODELS = [
     "opencode/big-pickle",
 ]
 
+MODELS_API = "https://opencode.ai/inference/v1/models"
+CACHE_FILE = Path(
+    os.environ.get(
+        "AI_OPENCODE_MODELS_CACHE",
+        os.path.expanduser("~/.cache/ai-cli/opencode-models.json"),
+    )
+)
+CACHE_TTL = 3600  # seconds
+
 
 def find_opencode() -> str | None:
-    """Locate the opencode CLI binary."""
     for name in ("opencode2", "opencode"):
         path = shutil.which(name)
         if path:
@@ -43,12 +58,58 @@ def is_available() -> bool:
     return find_opencode() is not None
 
 
-def list_models() -> list:
+def is_opencode_model(model: str) -> bool:
+    return model.startswith("opencode/")
+
+
+def _load_cache() -> tuple[list, float]:
+    try:
+        data = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
+        return data.get("models", []), data.get("fetched", 0)
+    except (OSError, ValueError):
+        return [], 0.0
+
+
+def _save_cache(models: list) -> None:
+    try:
+        CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        CACHE_FILE.write_text(
+            json.dumps({"models": models, "fetched": time.time()}, indent=2),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
+def list_models(refresh: bool = False) -> list:
+    """Return free models from the live catalog, falling back to the baked list."""
+    cached, fetched = _load_cache()
+    if not refresh and cached and time.time() - fetched < CACHE_TTL:
+        return cached
+
+    try:
+        with urllib.request.urlopen(MODELS_API, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        items = data.get("data", data if isinstance(data, list) else [])
+        models = []
+        for item in items:
+            mid = item.get("id") if isinstance(item, dict) else str(item)
+            if not isinstance(mid, str):
+                continue
+            # Keep only free models we can route through OpenCode CLI.
+            cost = item.get("cost", {}) if isinstance(item, dict) else {}
+            free = (not cost) or all((c or 0) == 0 for c in cost.values() if isinstance(c, (int, float)))
+            if mid.startswith("opencode/") and free:
+                models.append(mid)
+        if models:
+            _save_cache(models)
+            return models
+    except Exception:  # noqa: BLE001
+        pass
     return list(FREE_MODELS)
 
 
 def _extract_text(raw: str) -> str:
-    """Join all `text` parts from opencode's JSONL output."""
     chunks = []
     for line in raw.splitlines():
         line = line.strip()
@@ -59,8 +120,7 @@ def _extract_text(raw: str) -> str:
         except ValueError:
             continue
         if event.get("type") == "text":
-            part = event.get("part", {})
-            text = part.get("text")
+            text = event.get("part", {}).get("text", "")
             if text:
                 chunks.append(text)
     return "".join(chunks).strip()
@@ -72,18 +132,15 @@ def generate(
     system: str = "",
     history: str = "",
     timeout: int = 180,
+    session: str = "",
 ) -> str:
-    """Run a one-shot prompt against a free OpenCode model.
-
-    Returns the model's text answer. Raises RuntimeError on failure.
-    """
+    """Generate text with a free OpenCode model, optionally continuing a session."""
     binary = find_opencode()
     if not binary:
         raise RuntimeError("opencode CLI not found")
-    if model not in FREE_MODELS and not model.startswith("opencode/"):
-        raise RuntimeError(f"model '{model}' is not a known OpenCode free model")
+    if not is_opencode_model(model) and model not in FREE_MODELS:
+        raise RuntimeError(f"model '{model}' is not an OpenCode model")
 
-    # Compose system + history + prompt into a single message.
     try:
         from ai_utils import compose_prompt
         message = compose_prompt(prompt, system=system, history=history)
@@ -92,7 +149,11 @@ def generate(
         if system:
             message = f"System: {system}\n{message}"
 
-    cmd = [binary, "run", "-m", model, "--format", "json", message]
+    cmd = [binary, "run", "-m", model, "--format", "json"]
+    if session:
+        cmd += ["--session", session, "--continue"]
+    cmd.append(message)
+
     try:
         result = subprocess.run(
             cmd,

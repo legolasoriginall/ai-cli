@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## [3.1.0]
+- Auto-detect OpenCode models: `ai -m opencode/<model> "prompt"` works without `--provider`
+- Live model catalog from `https://opencode.ai/inference/v1/models` with 1h cache
+- Added persistent OpenCode session support (`--session`) for chat continuity
+- Added 9 unit tests for the OpenCode provider (40 tests total)
+
 ## [3.0.0]
 - Added OpenCode free-model provider (`opencode_provider.py`) — 11 free models, no API key
 - New `ai models` command lists all free models

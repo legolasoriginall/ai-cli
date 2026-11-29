@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="3.0.0"
+VERSION="3.1.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -51,10 +51,11 @@ SESSION_ACTION="list"
 SESSION_NAME="default"
 RESUME_NAME="default"
 PROVIDER="${AI_PROVIDER:-local}"
+DEFAULT_OC_MODEL="opencode/hy4-flash-free"
 
 usage() {
     cat <<'EOF'
-ai - AI CLI powered by Hugging Face models (v3.0.0)
+ai - AI CLI powered by Hugging Face models (v3.1.0)
 
 Usage:
   ai "your prompt"
@@ -130,9 +131,10 @@ extract_command() {
 call_engine() {
     local prompt="$1" max_tokens="$2" history="${3:-}" system="${4:-}" command_only="${5:-0}"
 
-    if [[ "$PROVIDER" == "opencode" ]]; then
-        local model="${MODEL:-opencode/hy4-flash-free}"
-        [[ "$model" != opencode/* ]] && model="opencode/hy4-flash-free"
+    # Auto-detect OpenCode models: `ai -m opencode/...` works without --provider.
+    if [[ "$PROVIDER" == "opencode" || "$MODEL" == opencode/* ]]; then
+        local model="$MODEL"
+        [[ "$model" != opencode/* ]] && model="$DEFAULT_OC_MODEL"
         "$PYTHON" "$HELPER" generate "$prompt" "$max_tokens" "$history" "$system" "$command_only" "$TEMPERATURE" "$TOP_P" "$model"
         return
     fi
@@ -435,20 +437,6 @@ PY
     exit 0
 fi
 
-if [[ "$MODE" == "models" ]]; then
-    "$PYTHON" - "$LIB_DIR" <<'PY'
-import sys
-sys.path.insert(0, sys.argv[1])
-from opencode_provider import is_available, find_opencode, FREE_MODELS
-print("OpenCode free models (cost: $0):")
-print(f"  CLI: {find_opencode() or 'not found'}")
-for m in FREE_MODELS:
-    print(f"  {m}")
-print(f"\nTotal: {len(FREE_MODELS)} free models")
-PY
-    exit 0
-fi
-
 if [[ "$MODE" == "doctor" ]]; then
     "$PYTHON" - "$LIB_DIR" <<'PY'
 import sys
@@ -609,6 +597,12 @@ fi
 if [[ "$STREAM" == "1" ]]; then
     ENGINE_ARGS+=(--stream)
     exec "$PYTHON" "$ENGINE" "${ENGINE_ARGS[@]}"
+fi
+
+# OpenCode models are auto-detected from the model id (no --provider needed).
+if [[ "$MODEL" == opencode/* || "$PROVIDER" == "opencode" ]]; then
+    call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM"
+    exit 0
 fi
 
 # Fast path: use the persistent server when available.
