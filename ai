@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="3.7.0"
+VERSION="3.8.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -78,6 +78,7 @@ MCP_ACTION="list"
 MCP_SERVER=""
 MCP_TOOL=""
 MCP_ARGS=""
+AUTO_STEPS="12"
 
 usage() {
     cat <<'EOF'
@@ -103,6 +104,7 @@ Usage:
   ai --resume [name]          # Resume a saved chat session
   ai --command-only "task"    # Print command without running it
   ai --execute --dry-run ...  # Preview generated command safely
+  ai auto "task" [N]         # FULLY AUTOMATIC: plan → execute → verify (no typing!)
   ai mcp list|add|call      # MCP tools — access to infinite tools
   ai swarm "complex task" [N] # Parallel sub-agents (plan → execute → merge)
   ai prompt list|save|show|delete|run  # Reusable prompt templates
@@ -300,6 +302,11 @@ while [[ $# -gt 0 ]]; do
         models)
             MODE="models"; shift
             ;;
+        auto)
+            MODE="auto"; shift
+            PROMPT="${1:-}"; shift || true
+            AUTO_STEPS="${1:-12}"; shift || true
+            ;;
         mcp)
             MODE="mcp"; shift
             MCP_ACTION="${1:-list}"; shift || true
@@ -490,6 +497,35 @@ fi
 
 if [[ "$MODE" == "stop" ]]; then
     "$PYTHON" -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; print('Stopped' if ai_client.shutdown() else 'Server not running')"
+    exit 0
+fi
+
+if [[ "$MODE" == "auto" ]]; then
+    "$PYTHON" - "$LIB_DIR" "$PROMPT" "$AUTO_STEPS" "$PROVIDER" "$MODEL" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from autopilot import run_autopilot
+goal = sys.argv[2]
+steps = int(sys.argv[3])
+provider = sys.argv[4]
+model = sys.argv[5]
+
+def on_step(step):
+    status = "OK" if step.ok else "FAIL"
+    print(f"[{step.number}] {status} $ {step.command or step.error}", flush=True)
+    if step.output:
+        print("  " + step.output[:200].replace("\n", "\n  "), flush=True)
+
+if provider == "opencode" or model.startswith("opencode/"):
+    from opencode_provider import generate as gen
+    generate = lambda p, system="": gen(p, model=model, system=system)
+else:
+    from ai_engine import batch_generate
+    generate = lambda p, system="": batch_generate(model, p, 80, 0.8, 0.95)
+
+result = run_autopilot(goal, generate, max_steps=steps, on_step=on_step)
+print("\n" + result.summary)
+PY
     exit 0
 fi
 

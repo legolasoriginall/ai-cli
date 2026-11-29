@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ai-cli"
-version = "3.7.0"
+version = "3.8.0"
 description = "Free local AI CLI for Linux (bash) powered by Hugging Face models"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -21,7 +21,7 @@ test = ["pytest>=7"]
 # The `ai` command is a bash script installed by install.sh, not a Python entry point.
 
 [tool.setuptools]
-py-modules = ["ai_engine", "ai_utils", "ai_server", "ai_client", "ai_helper", "ai_config", "wizard", "prompts", "swarm", "rate_limit", "mcp_client", "linux_expert", "linux_kb", "bench", "shell_integration", "doctor", "session"]
+py-modules = ["ai_engine", "ai_utils", "ai_server", "ai_client", "ai_helper", "ai_config", "wizard", "prompts", "swarm", "rate_limit", "mcp_client", "autopilot", "linux_expert", "linux_kb", "bench", "shell_integration", "doctor", "session"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

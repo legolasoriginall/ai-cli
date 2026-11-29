@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## [3.8.0]
+- Added `ai auto` — FULLY AUTOMATIC mode: give a goal, it plans, executes commands, observes output, self-corrects and finishes
+- No manual command typing needed — just `ai auto "what you want"`
+- Added command validation to reject prose/questions emitted as commands
+- Added 8 autopilot tests (75 tests total)
+
 ## [3.7.0]
 - Added MCP (Model Context Protocol) client — access to infinite tools
 - `ai mcp list|add|call` — connect stdio and HTTP MCP servers
