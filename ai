@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="2.7.0"
+VERSION="2.8.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -47,10 +47,13 @@ JSON=0
 AGENT_MAX_ITER="10"
 DRY_RUN=0
 COMMAND_ONLY=0
+SESSION_ACTION="list"
+SESSION_NAME="default"
+RESUME_NAME="default"
 
 usage() {
     cat <<'EOF'
-ai - AI CLI powered by Hugging Face models (v2.7.0)
+ai - AI CLI powered by Hugging Face models (v2.8.0)
 
 Usage:
   ai "your prompt"
@@ -65,6 +68,9 @@ Usage:
   ai bench [tokens]           # Measure real tokens/second (stored locally)
   ai shell [bash|zsh|fish]    # Generate shell integration file
   ai kb build                 # Build offline help index for 110 commands
+  ai doctor                   # System health diagnostics
+  ai session list|show|delete # Manage saved chat sessions
+  ai --resume [name]          # Resume a saved chat session
   ai --command-only "task"    # Print command without running it
   ai --execute --dry-run ...  # Preview generated command safely
   echo "your prompt" | ai
@@ -170,7 +176,8 @@ start_server_if_needed() {
 
 run_chat() {
     echo "AI chat mode started. Type your message (Ctrl+C or Ctrl+D to exit)."
-    local history="" user_input response
+    echo "Session is auto-saved; resume with: ai --resume <name>"
+    local history="${HISTORY_INIT:-}" user_input response
     while true; do
         printf "You: "
         if ! read -r user_input; then
@@ -193,6 +200,12 @@ run_chat() {
         fi
         echo "$response"
         history="${history}User: ${user_input}"$'\n'"Assistant: ${response}"$'\n'
+        "$PYTHON" - "$LIB_DIR" "${SESSION_NAME:-default}" "$history" <<'PY' >/dev/null 2>&1 || true
+import sys
+sys.path.insert(0, sys.argv[1])
+from session import save_session
+save_session(sys.argv[2], sys.argv[3])
+PY
     done
 }
 
@@ -258,6 +271,17 @@ while [[ $# -gt 0 ]]; do
             KB_ACTION="${1:-build}"
             KB_PATH="${2:-$HOME/.local/share/ai-cli/help_index.json}"
             set --
+            ;;
+        doctor)
+            MODE="doctor"; shift
+            ;;
+        session)
+            MODE="session"; shift
+            SESSION_ACTION="${1:-list}"; SESSION_NAME="${2:-default}"; set --
+            ;;
+        --resume)
+            MODE="resume"; shift
+            RESUME_NAME="${1:-default}"; set --
             ;;
         --dry-run)
             DRY_RUN=1; shift
@@ -407,6 +431,58 @@ fi
 if [[ "$MODE" == "stop" ]]; then
     "$PYTHON" -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; print('Stopped' if ai_client.shutdown() else 'Server not running')"
     exit 0
+fi
+
+if [[ "$MODE" == "doctor" ]]; then
+    "$PYTHON" - "$LIB_DIR" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from doctor import run_doctor, format_report
+print(format_report(run_doctor()))
+PY
+    exit 0
+fi
+
+if [[ "$MODE" == "session" ]]; then
+    "$PYTHON" - "$LIB_DIR" "$SESSION_ACTION" "$SESSION_NAME" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from session import list_sessions, load_session, delete_session
+action, name = sys.argv[2], sys.argv[3]
+if action in ("list", "ls"):
+    items = list_sessions()
+    if not items:
+        print("No saved sessions.")
+    for item in items:
+        print(f"  {item['name']}  turns={item['turns']}  {item['updated']}")
+elif action == "show":
+    data = load_session(name)
+    print(data["history"] if data else f"Session '{name}' not found")
+elif action in ("delete", "rm"):
+    print(f"Deleted: {name}" if delete_session(name) else f"Session '{name}' not found")
+else:
+    print("Usage: ai session [list|show|delete] [name]")
+PY
+    exit 0
+fi
+
+if [[ "$MODE" == "resume" ]]; then
+    RESUME_HISTORY="$("$PYTHON" - "$LIB_DIR" "$RESUME_NAME" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from session import load_session
+data = load_session(sys.argv[2])
+print(data["history"] if data else "")
+PY
+)"
+    if [[ -n "$RESUME_HISTORY" ]]; then
+        echo "Resumed session '$RESUME_NAME'."
+        echo "$RESUME_HISTORY"
+    else
+        echo "Session '$RESUME_NAME' not found — starting fresh."
+    fi
+    MODE="chat"
+    HISTORY_INIT="$RESUME_HISTORY"
 fi
 
 if [[ "$MODE" == "bench" ]]; then

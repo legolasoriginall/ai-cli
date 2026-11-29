@@ -46,6 +46,18 @@ cp ai_engine.py ai_utils.py /usr/local/lib/ai/
 chmod +x /usr/local/bin/ai
 ```
 
+## الهام گرفته از AlphaCode
+
+```bash
+# چک سلامت کامل سیستم (الهام از alphacode doctor)
+ai doctor
+
+# جلسات چت پایدار — save خودکار + بازیابی بعد از crash
+ai chat
+ai session list
+ai --resume default
+```
+
 ##}c栈 قابلیتهای پیشرفته
 
 ```bash

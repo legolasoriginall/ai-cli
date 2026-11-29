@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## [2.8.0]
+Inspired by AlphaCode (alphacli.github.io):
+- Added `ai doctor` — full system health diagnostics (Python, modules, server, paths, tools)
+- Added persistent chat sessions with auto-save and `ai --resume [name]`
+- Added `ai session list|show|delete` for session management
+- Chat sessions survive crashes and restarts
+
 ## [2.7.0]
 - Added `ai bench [tokens]` — measures real tok/s, stores results locally (no uploads)
 - Added `ai shell [bash|zsh|fish] [path]` — generates shell integration with aliases
