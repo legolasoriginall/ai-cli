@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="3.6.0"
+VERSION="3.7.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -74,6 +74,10 @@ PROMPT_ACTION="list"
 PROMPT_NAME=""
 PROMPT_ARGS=()
 SWARM_TASKS="4"
+MCP_ACTION="list"
+MCP_SERVER=""
+MCP_TOOL=""
+MCP_ARGS=""
 
 usage() {
     cat <<'EOF'
@@ -99,6 +103,7 @@ Usage:
   ai --resume [name]          # Resume a saved chat session
   ai --command-only "task"    # Print command without running it
   ai --execute --dry-run ...  # Preview generated command safely
+  ai mcp list|add|call      # MCP tools — access to infinite tools
   ai swarm "complex task" [N] # Parallel sub-agents (plan → execute → merge)
   ai prompt list|save|show|delete|run  # Reusable prompt templates
   ai init                    # Interactive setup wizard
@@ -295,6 +300,14 @@ while [[ $# -gt 0 ]]; do
         models)
             MODE="models"; shift
             ;;
+        mcp)
+            MODE="mcp"; shift
+            MCP_ACTION="${1:-list}"; shift || true
+            MCP_SERVER="${1:-}"; shift || true
+            MCP_TOOL="${1:-}"; shift || true
+            MCP_ARGS="${1:-}"; shift || true
+            set --
+            ;;
         swarm)
             MODE="swarm"; shift
             PROMPT="${1:-}"; shift || true
@@ -477,6 +490,62 @@ fi
 
 if [[ "$MODE" == "stop" ]]; then
     "$PYTHON" -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; print('Stopped' if ai_client.shutdown() else 'Server not running')"
+    exit 0
+fi
+
+if [[ "$MODE" == "mcp" ]]; then
+    "$PYTHON" - "$LIB_DIR" "$MCP_ACTION" "$MCP_SERVER" "$MCP_TOOL" "$MCP_ARGS" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import mcp_client as mcp
+action, server, tool, args_raw = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+if action in ("list", "ls"):
+    servers = mcp.list_servers()
+    if not servers:
+        print("No MCP servers configured.")
+        print(f"Config: {mcp.MCP_CONFIG}")
+        print('Example: {"servers":{"fs":{"command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","/root"]}}}')
+    for name in servers:
+        print(f"\n[{name}]")
+        try:
+            client = mcp.get_client(name)
+            client.initialize()
+            tools = client.list_tools()
+            for t in tools:
+                desc = str(t.get("description", ""))[:60]
+                print(f"  {t.get('name')}: {desc}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"  error: {exc}")
+elif action == "add":
+    name = server
+    if not name:
+        print("Usage: ai mcp add <name> <command> [args...] or <name> --url <url>")
+        sys.exit(1)
+    if args_raw == "--url":
+        print("Configured:", mcp.add_server(name, url=tool))
+    else:
+        print("Configured:", mcp.add_server(name, command=tool, args=[a for a in args_raw.split() if a]))
+elif action == "call":
+    if not server or not tool:
+        print("Usage: ai mcp call <server> <tool> '{\"arg\":\"value\"}'")
+        sys.exit(1)
+    try:
+        args = json.loads(args_raw) if args_raw else {}
+    except ValueError:
+        print("Error: arguments must be valid JSON")
+        sys.exit(1)
+    try:
+        client = mcp.get_client(server)
+        client.initialize()
+        result = client.call_tool(tool, args)
+        for item in result.get("content", []):
+            print(item.get("text", ""))
+    except Exception as exc:  # noqa: BLE001
+        print(f"Error: {exc}")
+        sys.exit(1)
+else:
+    print("Usage: ai mcp [list|add|call] ...")
+PY
     exit 0
 fi
 

@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## [3.7.0]
+- Added MCP (Model Context Protocol) client — access to infinite tools
+- `ai mcp list|add|call` — connect stdio and HTTP MCP servers
+- Pure stdlib JSON-RPC implementation (no extra dependencies)
+- Added 9 MCP tests (67 tests total)
+
 ## [3.6.0]
 - Added `ai swarm` — parallel sub-agents (planner → N workers → merged result)
 - Added automatic local-model fallback when OpenCode free-tier limit is hit
