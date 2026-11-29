@@ -25,9 +25,11 @@ cd ai-cli
 bash install.sh
 ```
 
-نصب دستی:
+نصب دستی (توصیه میشود از install.sh استفاده کنید — یک venv جدا میسازد):
 ```bash
-pip install --break-system-packages -r requirements.txt
+python3 -m venv ~/.local/lib/ai-cli/venv
+~/.local/lib/ai-cli/venv/bin/pip install --ignore-installed -r requirements.txt
+pip install --break-system-packages -r requirements.txt  # فقط اگر venv不能使用
 cp ai /usr/local/bin/ai
 mkdir -p /usr/local/lib/ai
 cp ai_engine.py ai_utils.py /usr/local/lib/ai/

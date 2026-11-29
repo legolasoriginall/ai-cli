@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## [2.3.0]
+- Reworked `install.sh` to use an isolated virtualenv (fixes PEP 668 and "regex has no RECORD file" errors)
+- Added `--ignore-installed` fallback for Debian-packaged Python modules
+- CLI now uses the venv interpreter via `AI_PYTHON` / `env.sh`
+- Installer copies all modules including the server and Linux expert helpers
+
 ## [2.2.0]
 - Added a persistent local model server (`ai serve`) — loads the model once instead of every call
 - Agent/chat/generate modes now reuse the server automatically (~12x faster steps)
