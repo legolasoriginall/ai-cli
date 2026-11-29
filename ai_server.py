@@ -210,8 +210,22 @@ def warmup(pipe, max_new_tokens: int = 1) -> None:
         print(f"Warmup skipped: {exc}", file=sys.stderr)
 
 
+def load_model_async(model_id: str) -> None:
+    """Load the model in a background thread so /health responds immediately."""
+    global PIPE, STARTUP_ERROR
+    def worker():
+        global PIPE, STARTUP_ERROR
+        try:
+            PIPE = load_pipeline(model_id)
+        except SystemExit as exc:
+            STARTUP_ERROR = str(exc)
+        if PIPE is not None:
+            warmup(PIPE)
+    threading.Thread(target=worker, daemon=True, name="model-loader").start()
+
+
 def main() -> int:
-    global PIPE, MODEL_ID, STARTUP_ERROR
+    global MODEL_ID
 
     parser = argparse.ArgumentParser(prog="ai-server")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Hugging Face model id")
@@ -227,18 +241,20 @@ def main() -> int:
     args = parser.parse_args()
 
     MODEL_ID = args.model
-    try:
-        PIPE = load_pipeline(MODEL_ID)
-    except SystemExit as exc:
-        STARTUP_ERROR = str(exc)
-        print(f"Server starting without a model: {STARTUP_ERROR}", file=sys.stderr)
-
-    if PIPE is not None and not args.no_warmup:
-        warmup(PIPE)
+    # Start the HTTP server first, then load the model in the background.
+    # /health will report 503 until the model is ready; clients poll it.
+    if not args.no_warmup:
+        load_model_async(MODEL_ID)
+    else:
+        try:
+            PIPE = load_pipeline(MODEL_ID)
+        except SystemExit as exc:
+            STARTUP_ERROR = str(exc)
 
     server = ThreadingHTTPServer((args.host, args.port), Handler)
-    print(f"AI server ready at http://{args.host}:{args.port}", file=sys.stderr)
-    print(f"POST /generate | GET /health | GET /cache | POST /cache/clear", file=sys.stderr)
+    print(f"AI server listening at http://{args.host}:{args.port}", file=sys.stderr)
+    print("POST /generate | GET /health | GET /cache | POST /cache/clear", file=sys.stderr)
+    print("Model loading in background; /health becomes ready when done.", file=sys.stderr)
 
     def handle_sigterm(signum, frame):
         threading.Thread(target=server.shutdown, daemon=True).start()

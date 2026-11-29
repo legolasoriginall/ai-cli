@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="2.8.0"
+VERSION="2.9.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -53,7 +53,7 @@ RESUME_NAME="default"
 
 usage() {
     cat <<'EOF'
-ai - AI CLI powered by Hugging Face models (v2.8.0)
+ai - AI CLI powered by Hugging Face models (v2.9.0)
 
 Usage:
   ai "your prompt"
@@ -104,24 +104,21 @@ engine_base_args() {
         --temperature "$TEMPERATURE" --top-p "$TOP_P"
 }
 
+HELPER="${LIB_DIR}/ai_helper.py"
+
 # Fast server health check: curl costs ~10ms vs spawning Python (~500ms).
 server_is_running() {
     local url="${AI_SERVER_URL:-http://127.0.0.1:${AI_SERVER_PORT:-8787}}"
     if command -v curl >/dev/null 2>&1; then
         curl -fsS --max-time 2 "$url/health" >/dev/null 2>&1
     else
-        "$PYTHON" -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; sys.exit(0 if ai_client.is_running() else 1)" 2>/dev/null
+        "$PYTHON" "$HELPER" running 2>/dev/null
     fi
 }
 
 # Single source of truth for extracting bash commands from model output.
 extract_command() {
-    "$PYTHON" - "$LIB_DIR" <<'PY'
-import sys
-sys.path.insert(0, sys.argv[1])
-from ai_utils import extract_bash_command
-print(extract_bash_command(sys.stdin.read()))
-PY
+    "$PYTHON" "$HELPER" extract
 }
 
 # Call the model: prefer the persistent server when available, else spawn the engine.
@@ -130,21 +127,7 @@ call_engine() {
     local prompt="$1" max_tokens="$2" history="${3:-}" system="${4:-}" command_only="${5:-0}"
 
     if server_is_running; then
-        "$PYTHON" - "$LIB_DIR" "$prompt" "$max_tokens" "$history" "$system" "$command_only" "$TEMPERATURE" "$TOP_P" <<'PY'
-import json, sys
-sys.path.insert(0, sys.argv[1])
-import ai_client
-payload = {
-    "prompt": sys.argv[2],
-    "max_new_tokens": int(sys.argv[3]),
-    "history": sys.argv[4],
-    "system": sys.argv[5],
-    "command_only": sys.argv[6] == "1",
-    "temperature": float(sys.argv[7]),
-    "top_p": float(sys.argv[8]),
-}
-print(ai_client.generate(payload))
-PY
+        "$PYTHON" "$HELPER" generate "$prompt" "$max_tokens" "$history" "$system" "$command_only" "$TEMPERATURE" "$TOP_P"
         return
     fi
 
@@ -200,12 +183,7 @@ run_chat() {
         fi
         echo "$response"
         history="${history}User: ${user_input}"$'\n'"Assistant: ${response}"$'\n'
-        "$PYTHON" - "$LIB_DIR" "${SESSION_NAME:-default}" "$history" <<'PY' >/dev/null 2>&1 || true
-import sys
-sys.path.insert(0, sys.argv[1])
-from session import save_session
-save_session(sys.argv[2], sys.argv[3])
-PY
+        printf '%s' "$history" | "$PYTHON" "$HELPER" save "${SESSION_NAME:-default}" >/dev/null 2>&1 || true
     done
 }
 
@@ -370,15 +348,7 @@ PY
         output="$(bash -c "$cmd" 2>&1 | summarize_output)" || true
         echo "$output" | head -40
         # If the model asked for tool docs, fetch and inject them
-        help_text="$("$PYTHON" - "$LIB_DIR" "$response" <<'PY'
-import sys
-sys.path.insert(0, sys.argv[1])
-from linux_expert import needs_help, get_tool_help
-resp = sys.argv[2] if len(sys.argv) > 2 else ""
-tool = needs_help(resp)
-print(get_tool_help(tool) if tool else "")
-PY
-)"
+        help_text="$("$PYTHON" "$HELPER" help "$response")"
         if [[ -n "$help_text" ]]; then
             echo "--- tool help ---"
             echo "$help_text" | head -20
@@ -398,12 +368,7 @@ $help_text"
 }
 
 summarize_output() {
-    "$PYTHON" - "$LIB_DIR" <<'PY'
-import sys
-sys.path.insert(0, sys.argv[1])
-from linux_expert import summarize_output
-print(summarize_output(sys.stdin.read()))
-PY
+    "$PYTHON" "$HELPER" summarize
 }
 
 if [[ "$MODE" == "chat" ]]; then

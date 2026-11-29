@@ -67,6 +67,12 @@ if ! deps_ok; then
     exit 1
 fi
 
+# Optional slimming: sympy/networkx are only used by torch's scheduler helpers
+# and are never needed for inference. Removing them frees ~93 MB of storage.
+if [[ "${AI_CLI_SLIM:-1}" == "1" ]]; then
+    "$VENV_PY" -m pip uninstall -y -q sympy networkx >/dev/null 2>&1 || true
+fi
+
 # Install the CLI scripts.
 mkdir -p "$PREFIX/bin" "$LIB_DIR"
 for f in ai ai_engine.py ai_utils.py linux_expert.py linux_kb.py ai_server.py ai_client.py; do

@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## [2.9.0]
+- Added `ai_helper.py`: unified Python helper (0.27s vs 14s cold start) — no torch/transformers import for bookkeeping
+- Bash launcher now uses one helper instead of 3-5 inline Python processes per chat turn
+- Server starts HTTP immediately and loads model in a background thread (health responds in 0.06s vs 21s)
+- Installer removes unused sympy/networkx after install (~110 MB storage saved)
+- 39 tests pass
+
 ## [2.8.0]
 Inspired by AlphaCode (alphacli.github.io):
 - Added `ai doctor` — full system health diagnostics (Python, modules, server, paths, tools)

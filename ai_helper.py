@@ -1,0 +1,104 @@
+"""Unified CLI helper for ai-cli.
+
+Bundles all small Python-side operations into a single interpreter call so
+the bash launcher does not spawn 3-5 separate Python processes per turn.
+Used internally by the `ai` shell script.
+
+Usage:
+    ai_helper.py <command> [args...]
+
+Commands:
+    running              -> exit 0 if server is up, 1 otherwise
+    generate args...     -> generate via server (JSON payload or positional args)
+    extract              -> read stdin, print extracted bash command
+    summarize            -> read stdin, print trimmed output
+    save <name>          -> read stdin, save chat session
+    load <name>          -> print saved session history
+    help <response>      -> detect & print tool help
+    compose <json>       -> compose prompt from parts, print result
+
+NOTE: this module deliberately avoids importing torch/transformers (~14s cold
+start). All chat/agent bookkeeping therefore costs only ~0.2s per call.
+"""
+
+import json
+import sys
+
+from ai_client import generate, is_running
+from ai_utils import compose_prompt, extract_bash_command
+from linux_expert import summarize_output
+from session import load_session, save_session
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print("Usage: ai_helper.py <command> [args]", file=sys.stderr)
+        return 2
+
+    command = sys.argv[1]
+
+    if command == "running":
+        return 0 if is_running() else 1
+
+    if command == "generate":
+        # Prefer JSON payload, otherwise build it from positional args:
+        # generate <prompt> <max_tokens> <history> <system> <command_only> <temperature> <top_p>
+        if len(sys.argv) > 2 and sys.argv[2].strip().startswith("{"):
+            payload = json.loads(sys.argv[2])
+        else:
+            args = sys.argv[2:] + [""] * (7 - len(sys.argv[2:]))
+            payload = {
+                "prompt": args[0],
+                "max_new_tokens": int(args[1] or 150),
+                "history": args[2],
+                "system": args[3],
+                "command_only": args[4] == "1",
+                "temperature": float(args[5] or 0.8),
+                "top_p": float(args[6] or 0.95),
+            }
+        print(generate(payload))
+        return 0
+
+    if command == "extract":
+        print(extract_bash_command(sys.stdin.read()))
+        return 0
+
+    if command == "summarize":
+        print(summarize_output(sys.stdin.read()))
+        return 0
+
+    if command == "save":
+        name = sys.argv[2] if len(sys.argv) > 2 else "default"
+        save_session(name, sys.stdin.read())
+        return 0
+
+    if command == "load":
+        name = sys.argv[2] if len(sys.argv) > 2 else "default"
+        data = load_session(name)
+        print(data["history"] if data else "")
+        return 0
+
+    if command == "help":
+        from linux_expert import get_tool_help, needs_help
+        tool = needs_help(sys.argv[2] if len(sys.argv) > 2 else "")
+        print(get_tool_help(tool) if tool else "")
+        return 0
+
+    if command == "compose":
+        parts = json.loads(sys.argv[2])
+        print(
+            compose_prompt(
+                parts.get("prompt", ""),
+                system=parts.get("system", ""),
+                history=parts.get("history", ""),
+                command_only=bool(parts.get("command_only", False)),
+            )
+        )
+        return 0
+
+    print(f"Unknown command: {command}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
