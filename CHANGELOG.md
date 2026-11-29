@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## [3.2.0]
+- Added `ai_config.py`: persistent configuration via `~/.ai-cli.json` (env vars override)
+- Added automatic failover: if local model fails, falls back to free OpenCode cloud model
+- Provider routing now fully wired: config file `provider`/`model` respected
+- Auto-detect OpenCode models from config as well as `-m` flag
+
 ## [3.1.0]
 - Auto-detect OpenCode models: `ai -m opencode/<model> "prompt"` works without `--provider`
 - Live model catalog from `https://opencode.ai/inference/v1/models` with 1h cache

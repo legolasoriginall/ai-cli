@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="3.1.0"
+VERSION="3.2.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -34,24 +34,38 @@ fi
 
 LIB_DIR="$(dirname "$ENGINE")"
 SERVER="${LIB_DIR}/ai_server.py"
-MODEL="Qwen/Qwen2.5-0.5B-Instruct"
+
+# Load config file + env defaults first; explicit CLI flags below still override.
+eval "$("$PYTHON" - "$LIB_DIR" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from ai_config import load_config
+c = load_config()
+for key in ("provider", "model", "system", "session"):
+    print(f"CFG_{key.upper()}={str(c[key])!r}")
+for key in ("temperature", "top_p", "max_tokens", "agent_max_iter"):
+    print(f"CFG_{key.upper()}={c[key]}")
+PY
+)"
+
+MODEL="${CFG_MODEL:-Qwen/Qwen2.5-0.5B-Instruct}"
+TEMPERATURE="${CFG_TEMPERATURE:-0.8}"
+TOP_P="${CFG_TOP_P:-0.95}"
+MAX_TOKENS="${CFG_MAX_TOKENS:-150}"
+SYSTEM="${CFG_SYSTEM:-}"
+PROVIDER="${CFG_PROVIDER:-local}"
+AGENT_MAX_ITER="${CFG_AGENT_MAX_ITER:-10}"
+DEFAULT_OC_MODEL="opencode/hy4-flash-free"
 PROMPT=""
-MAX_TOKENS="150"
-TEMPERATURE="0.8"
-TOP_P="0.95"
-SYSTEM=""
 MODE="generate"
 STREAM=0
 EXECUTE=0
 JSON=0
-AGENT_MAX_ITER="10"
 DRY_RUN=0
 COMMAND_ONLY=0
 SESSION_ACTION="list"
 SESSION_NAME="default"
 RESUME_NAME="default"
-PROVIDER="${AI_PROVIDER:-local}"
-DEFAULT_OC_MODEL="opencode/hy4-flash-free"
 
 usage() {
     cat <<'EOF'
@@ -584,7 +598,8 @@ if [[ "$EXECUTE" == "1" ]]; then
     exit 0
 fi
 
-if [[ "$PROVIDER" == "opencode" ]]; then
+# OpenCode models (explicit --provider or auto-detected from model id).
+if [[ "$PROVIDER" == "opencode" || "$MODEL" == opencode/* ]]; then
     call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM"
     exit 0
 fi
@@ -600,10 +615,6 @@ if [[ "$STREAM" == "1" ]]; then
 fi
 
 # OpenCode models are auto-detected from the model id (no --provider needed).
-if [[ "$MODEL" == opencode/* || "$PROVIDER" == "opencode" ]]; then
-    call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM"
-    exit 0
-fi
 
 # Fast path: use the persistent server when available.
 if server_is_running; then

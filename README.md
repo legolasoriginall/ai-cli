@@ -18,6 +18,21 @@ ai -m opencode/deepseek-v4.1-flash-free --provider opencode "..."
 ```
 > مدلهای رایگان از طریق CLI نصبشدهی OpenCode (`opencode2`) کار میکنن — هزینه صفر، نیاز به کلید نیست.
 
+## تنظیمات پایدار (Config)
+```bash
+# ~/.ai-cli.json بسازید تا هر بار فلگها رو تکرار نکنید
+cat > ~/.ai-cli.json <<'EOF'
+{
+  "provider": "opencode",
+  "model": "opencode/big-pickle",
+  "temperature": 0.7,
+  "system": "Answer in Persian"
+}
+EOF
+
+ai "سلام"     # حالا خودکار از مدل رایگان استفاده میکند
+```
+
 ## مدل پیشفرض
 `Qwen/Qwen2.5-0.5B-Instruct` — پشتیبانی از فارسی، انگلیسی و مفاهیم فنی لینوکس.
 

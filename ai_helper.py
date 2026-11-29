@@ -64,14 +64,34 @@ def main() -> int:
                 model=model,
                 system=payload.get("system", ""),
                 history=payload.get("history", ""),
+                session=payload.get("session", ""),
             )
             if payload.get("command_only"):
                 from ai_utils import extract_bash_command
                 text = extract_bash_command(text)
             print(text)
             return 0
-        print(generate(payload))
-        return 0
+        # Local provider: try it, with optional automatic cloud failover.
+        try:
+            print(generate(payload))
+            return 0
+        except Exception as exc:  # noqa: BLE001
+            if not payload.get("failover", True):
+                raise
+            from opencode_provider import DEFAULT_MODEL as OC_DEFAULT
+            from opencode_provider import generate as oc_generate
+            print(f"[failover] local failed ({str(exc)[:100]}); using free OpenCode model", file=sys.stderr)
+            text = oc_generate(
+                payload.get("prompt", ""),
+                model=OC_DEFAULT,
+                system=payload.get("system", ""),
+                history=payload.get("history", ""),
+            )
+            if payload.get("command_only"):
+                from ai_utils import extract_bash_command
+                text = extract_bash_command(text)
+            print(text)
+            return 0
 
     if command == "extract":
         print(extract_bash_command(sys.stdin.read()))
