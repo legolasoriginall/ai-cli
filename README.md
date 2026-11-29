@@ -35,8 +35,9 @@ python3 -m venv ~/.local/lib/ai-cli/venv
 # خطای uninstall-no-record-file میدهد (مثلاً для regex).
 # همیشه از venv یا install.sh استفاده کنید.
 
-💡 صرفهجویی اینترنت: نسخه CPU torch حدود ۱۸۰MB است ولی نسخه پیشفرض
-PyPI حدود ۴.۵GB بسته CUDA اضافه دانلود میکند که روی گوشی بیاستعمال است.
+💡 صرفهجویی اینترنت: install.sh فقط نسخه CPU(torch 2.15.0+cpu، ~180MB) رو میگیره.
+نسخه پیشفرض PyPI حدود ۴.۵GB بسته CUDA اضافه دانلود میکرد (روی گوشی بیکار).
+حجم کل venv: ~1.1GB به جای 5.7GB. installer روی شبکه ناپایدار تا ۴ بارillation تلاش میکنه.
 cp ai /usr/local/bin/ai
 mkdir -p /usr/local/lib/ai
 cp ai_engine.py ai_utils.py /usr/local/lib/ai/

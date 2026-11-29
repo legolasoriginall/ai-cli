@@ -6,7 +6,8 @@ All notable changes to this project are documented here.
 - Installer now uses the official CPU-only PyTorch index instead of default PyPI
 - Avoids downloading ~4.5 GB of unused NVIDIA CUDA libraries on phones/CPU-only hosts
 - Updated manual install docs with the CPU-index command
-- Reduces venv size from ~5.7 GB to ~400 MB
+- Reduces venv size from ~5.7 GB to ~1.1 GB (all NVIDIA CUDA packages eliminated)
+- Added install retry logic with import verification for flaky mobile networks
 
 ## [2.4.0]
 - Added `linux_kb.py`: curated knowledge base of 110 Linux commands across 13 categories

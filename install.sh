@@ -38,11 +38,34 @@ echo "Installing dependencies in venv (CPU-only build) ..."
 # IMPORTANT: install torch from the official CPU-only index first. The default
 # PyPI torch wheel bundles ~3.3 GB of NVIDIA CUDA libraries, which are useless
 # on phones/CPU-only machines and waste mobile data. The CPU wheel is ~180 MB.
-"$VENV_PY" -m pip install --quiet --ignore-installed --no-cache-dir \
-    --index-url https://download.pytorch.org/whl/cpu torch
-# --ignore-installed avoids "no RECORD file" errors from Debian-packaged packages
-# if the venv happens to see system site packages.
-"$VENV_PY" -m pip install --quiet --ignore-installed --no-cache-dir -r "$SOURCE_DIR/requirements.txt"
+#
+# Mobile networks often drop connections mid-download, which pip reports as a
+# hash mismatch. Retry the whole dependency set until every import works.
+# NOTE: do NOT use --ignore-installed here — it would force pip to reinstall
+# torch from the default PyPI index (the huge CUDA build) a second time.
+DEPS="torch, transformers, huggingface_hub, regex, numpy, tokenizers, safetensors"
+deps_ok() {
+    "$VENV_PY" -c "import $DEPS" >/dev/null 2>&1
+}
+
+attempt=1
+while [[ "$attempt" -le 4 ]]; do
+    if deps_ok; then
+        break
+    fi
+    echo "  installing dependencies (attempt $attempt/4) ..." >&2
+    "$VENV_PY" -m pip install --quiet --no-cache-dir --retries 10 --timeout 120 \
+        --index-url https://download.pytorch.org/whl/cpu torch || true
+    "$VENV_PY" -m pip install --quiet --no-cache-dir --retries 10 --timeout 120 \
+        -r "$SOURCE_DIR/requirements.txt" || true
+    attempt=$((attempt + 1))
+    sleep 3
+done
+
+if ! deps_ok; then
+    echo "Error: dependencies failed to install after 4 attempts" >&2
+    exit 1
+fi
 
 # Install the CLI scripts.
 mkdir -p "$PREFIX/bin" "$LIB_DIR"
