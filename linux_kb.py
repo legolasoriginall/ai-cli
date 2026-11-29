@@ -213,3 +213,51 @@ def all_categories() -> str:
 
 def command_count() -> int:
     return len(COMMANDS)
+
+
+def build_help_index(path: str) -> str:
+    """Fetch `--help` for every catalogued command and cache it locally.
+
+    This makes tool documentation available offline and avoids repeated
+    `man` invocations during agent runs.
+    """
+    import subprocess
+    from pathlib import Path
+
+    index = {}
+    for name, category, purpose, flags, example, tags in COMMANDS:
+        try:
+            out = subprocess.run(
+                f"{name} --help 2>&1 | head -25",
+                shell=True,
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            text = (out.stdout or out.stderr).strip()
+        except Exception:  # noqa: BLE001
+            text = ""
+        index[name] = {
+            "category": category,
+            "purpose": purpose,
+            "flags": flags,
+            "example": example,
+            "help": text or f"(no --help available; use `man {name}`)",
+        }
+    target = Path(path).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    import json
+    target.write_text(json.dumps(index, indent=2, ensure_ascii=False), encoding="utf-8")
+    return str(target)
+
+
+def load_help_index(path: str) -> dict:
+    import json
+    from pathlib import Path
+    target = Path(path).expanduser()
+    if not target.exists():
+        return {}
+    try:
+        return json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}

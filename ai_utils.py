@@ -17,13 +17,30 @@ def build_full_prompt(prompt: str, history: str = "") -> str:
 def extract_bash_command(text: str) -> str:
     """Extract a single bash command from model output.
 
-    Prefers a fenced ```bash block; falls back to the last non-empty line.
+    Order: fenced block -> line starting with '$ ' -> shortest plausible
+    command line -> last non-empty line.
     """
     match = re.search(r"```(?:bash)?[ \t]*\r?\n(.*?)```", text, re.S)
     if match:
         return match.group(1).strip()
+
     lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
-    return lines[-1].strip() if lines else text.strip()
+    if not lines:
+        return text.strip()
+
+    # Prefer a line explicitly marked as a command.
+    for line in lines:
+        if line.startswith("$ "):
+            return line[2:].strip()
+
+    # Prefer a short line that looks like an actual command.
+    for line in lines:
+        first = line.split()[0] if line.split() else ""
+        if re.fullmatch(r"[a-zA-Z0-9_./-]+", first) and len(line) < 300:
+            if not line.lower().startswith(("certainly", "here", "the ", "this ", "note", "explanation")):
+                return line
+
+    return lines[-1].strip()
 
 
 def command_only_prompt(task: str) -> str:

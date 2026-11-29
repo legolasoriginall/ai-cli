@@ -46,6 +46,24 @@ cp ai_engine.py ai_utils.py /usr/local/lib/ai/
 chmod +x /usr/local/bin/ai
 ```
 
+##}c栈 قابلیتهای پیشرفته
+
+```bash
+# اندازهگیریreal عملکرد (ذخیره محلی، بدون آپلود)
+ai bench 64
+
+# integration با shell (aliasها + تکمیلself تاریخچه)
+ai shell bash > ~/.ai-cli.sh && echo 'source ~/.ai-cli.sh' >> ~/.bashrc
+
+# ایندکس offline کمک ۱۱۰ دستور (بدون نیاز به man لحظهای)
+ai kb build
+ai kb show
+
+# مشاهده دستور بدون اجرا / پیشنمایش ایمن
+ai --command-only "نمایش کرنل"
+ai --execute --dry-run "نمایش کرنل"
+```
+
 ## استفاده
 
 ```bash

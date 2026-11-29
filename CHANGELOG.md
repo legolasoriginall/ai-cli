@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here.
 
+## [2.7.0]
+- Added `ai bench [tokens]` — measures real tok/s, stores results locally (no uploads)
+- Added `ai shell [bash|zsh|fish] [path]` — generates shell integration with aliases
+- Added `ai kb build|show [path]` — offline help index for all 110 catalogued commands
+- Added `ai --command-only` — prints the generated command without executing it
+- Added `ai --execute --dry-run` — previews the command before running it
+- Server: protected `_send()` against BrokenPipeError, unified command extraction
+- Improved `extract_bash_command` with `$ `-prefix and plausible-command heuristics
+- Added 39 unit tests (up from 38)
+
 ## [2.6.0]
 - FIXED: server now honors conversation history (chat no longer loses context)
 - FIXED: prompt composition no longer duplicates User/Assistant role markers

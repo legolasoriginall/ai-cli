@@ -101,6 +101,28 @@ def load_pipeline(model_id: str):
         raise SystemExit(1)
 
 
+def generate_with_inputs(
+    lm,
+    inputs,
+    max_new_tokens: int,
+    temperature: float,
+    top_p: float,
+) -> str:
+    """Generate from pre-tokenized inputs (used by the server's token cache)."""
+    outputs = lm.generate(
+        inputs["input_ids"],
+        attention_mask=inputs.get("attention_mask"),
+        max_new_tokens=max_new_tokens,
+        do_sample=True,
+        temperature=temperature,
+        top_p=top_p,
+        pad_token_id=getattr(lm.config, "pad_token_id", None),
+    )
+    seq = outputs[0]
+    input_len = inputs["input_ids"].shape[-1]
+    return lm.tokenizer.decode(seq[input_len:], skip_special_tokens=True) if hasattr(lm, "tokenizer") else str(seq)
+
+
 def batch_generate(
     model_id: str,
     full_prompt: str,

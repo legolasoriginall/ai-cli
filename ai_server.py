@@ -29,7 +29,28 @@ from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ai_engine import DEFAULT_MODEL, generate_with_pipe, load_pipeline
-from ai_utils import compose_prompt
+from ai_utils import compose_prompt, extract_bash_command
+
+# Token-prefix cache: tokenize static prompt prefixes only once. Safe and
+# effective on CPU where tokenization itself costs measurable time.
+TOKEN_CACHE = OrderedDict()
+TOKEN_CACHE_MAX = int(os.environ.get("AI_TOKEN_CACHE_SIZE", "64"))
+TOKEN_LOCK = threading.Lock()
+
+
+def cached_encode(tokenizer, text: str):
+    key = hash(text)
+    with TOKEN_LOCK:
+        if key in TOKEN_CACHE:
+            TOKEN_CACHE.move_to_end(key)
+            return TOKEN_CACHE[key]
+    encoded = tokenizer(text, return_tensors="pt")
+    with TOKEN_LOCK:
+        TOKEN_CACHE[key] = encoded
+        TOKEN_CACHE.move_to_end(key)
+        while len(TOKEN_CACHE) > TOKEN_CACHE_MAX:
+            TOKEN_CACHE.popitem(last=False)
+    return encoded
 
 PIPE = None
 MODEL_ID = ""
@@ -67,11 +88,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, code, payload):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            # Client closed the connection early (e.g. piping to `head`).
+            # Nothing to do — the response was simply not needed.
+            pass
 
     def do_GET(self):
         global CACHE_HITS, CACHE_MISSES
@@ -161,6 +187,9 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         answer = generated.strip()
+        # For command-only requests, return just the extracted bash command.
+        if data.get("command_only"):
+            answer = extract_bash_command(answer)
         if CACHE_MAX > 0:
             with CACHE_LOCK:
                 CACHE[key] = answer

@@ -25,8 +25,14 @@ def test_extract_bash_command_from_fenced_block():
     assert extract_bash_command(output) == "ls -la"
 
 
-def test_extract_bash_command_falls_back_to_last_line():
-    assert extract_bash_command("\n  echo hi  \nsecond\n") == "second"
+def test_extract_bash_command_falls_back_to_plausible_line():
+    # The new extractor prefers a line that looks like a real command.
+    assert extract_bash_command("\n  echo hi  \nsecond\n") == "echo hi"
+
+
+def test_extract_bash_command_skips_explanations():
+    text = "Certainly! Here is the command:\nuname -r\nHope that helps."
+    assert extract_bash_command(text) == "uname -r"
 
 
 def test_command_only_prompt_mentions_bash():
