@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## [4.7.0]
+- Safe autonomous execution: audit log (audit.py) + `ai history`
+- `--dry-run` for `ai auto` — preview plan without executing
+- `--confirm=none|destructive|all` confirmation policy
+- Rollback snapshot (git stash) + `ai rollback`
+- Nothing hidden: every shell/MCP action logged
+
 ## [4.6.0]
 - Connected MCP tools into Autopilot: `TOOL <server> <name> <json-args>` (infinite tools)
 - Fully automatic mode now uses MCP tools + shell together
