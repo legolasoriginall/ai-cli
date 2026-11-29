@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## [3.6.0]
+- Added `ai swarm` — parallel sub-agents (planner → N workers → merged result)
+- Added automatic local-model fallback when OpenCode free-tier limit is hit
+- Added `rate_limit.py` for free-limit awareness (retryAfterMs parsing)
+- Fixed CPU dtype mismatch (forced float32 on CPU)
+- Added 9 tests for swarm/rate-limit (58 tests total)
+
 ## [3.5.0]
 - Added `ai prompt` reusable template system (`list|save|show|delete|run`) with `{{var}}` placeholders
 - Added `-f/--file` to attach file contents directly to a prompt

@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="3.5.0"
+VERSION="3.6.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -73,6 +73,7 @@ INPUT_FILE=""
 PROMPT_ACTION="list"
 PROMPT_NAME=""
 PROMPT_ARGS=()
+SWARM_TASKS="4"
 
 usage() {
     cat <<'EOF'
@@ -98,6 +99,7 @@ Usage:
   ai --resume [name]          # Resume a saved chat session
   ai --command-only "task"    # Print command without running it
   ai --execute --dry-run ...  # Preview generated command safely
+  ai swarm "complex task" [N] # Parallel sub-agents (plan → execute → merge)
   ai prompt list|save|show|delete|run  # Reusable prompt templates
   ai init                    # Interactive setup wizard
   echo "your prompt" | ai
@@ -293,6 +295,11 @@ while [[ $# -gt 0 ]]; do
         models)
             MODE="models"; shift
             ;;
+        swarm)
+            MODE="swarm"; shift
+            PROMPT="${1:-}"; shift || true
+            SWARM_TASKS="${1:-4}"; shift || true
+            ;;
         --provider)
             if [[ -z "${2:-}" ]]; then
                 echo "Error: --provider requires a value" >&2
@@ -470,6 +477,34 @@ fi
 
 if [[ "$MODE" == "stop" ]]; then
     "$PYTHON" -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; print('Stopped' if ai_client.shutdown() else 'Server not running')"
+    exit 0
+fi
+
+if [[ "$MODE" == "swarm" ]]; then
+    "$PYTHON" - "$LIB_DIR" "$PROMPT" "$SWARM_TASKS" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from swarm import run_swarm
+from opencode_provider import generate as oc_generate
+result = run_swarm(
+    sys.argv[2],
+    lambda p: oc_generate(p, model="opencode/hy4-flash-free"),
+    max_tasks=int(sys.argv[3]),
+    workers=int(sys.argv[3]),
+)
+if result.get("error") and "limit" in result["error"].lower():
+    from rate_limit import reset_in_seconds
+    hrs = reset_in_seconds() // 3600
+    print(f"[swarm] Free models hit limit (~{hrs}h left). Using local model.", file=sys.stderr)
+    from ai_engine import batch_generate
+    result = run_swarm(
+        sys.argv[2],
+        lambda p: batch_generate("Qwen/Qwen2.5-0.5B-Instruct", p, 80, 0.8, 0.95),
+        max_tasks=int(sys.argv[3]),
+        workers=2,
+    )
+print(result.get("error") or result.get("summary", ""))
+PY
     exit 0
 fi
 

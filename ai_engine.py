@@ -92,10 +92,10 @@ def generate_with_pipe(
 
 
 def load_pipeline(model_id: str):
-    """Load a text-generation pipeline once."""
+    """Load a text-generation pipeline once (CPU-safe dtype)."""
     print(f"Loading model '{model_id}' ...", file=sys.stderr)
     try:
-        return pipeline("text-generation", model=model_id, device=-1)
+        return pipeline("text-generation", model=model_id, device=-1, torch_dtype="float32")
     except Exception as exc:  # noqa: BLE001
         print(f"Error: could not load model '{model_id}': {exc}", file=sys.stderr)
         raise SystemExit(1)
