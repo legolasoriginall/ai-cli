@@ -2,6 +2,9 @@
 
 All notable changes to this project are documented here.
 
+## [4.8.0]
+- Added `ai config` CLI: show|get|set|path|reset|init (manage ~/.ai-cli.json)
+
 ## [4.7.0]
 - Safe autonomous execution: audit log (audit.py) + `ai history`
 - `--dry-run` for `ai auto` — preview plan without executing

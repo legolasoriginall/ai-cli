@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="4.7.0"
+VERSION="4.8.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -109,6 +109,7 @@ Usage:
   ai swarm "complex task" [N] # Parallel sub-agents (plan → execute → merge)
   ai prompt list|save|show|delete|run  # Reusable prompt templates
   ai init                    # Interactive setup wizard
+  ai config show|get|set|path # View & manage persistent config
   echo "your prompt" | ai
 
 Options:
@@ -339,6 +340,13 @@ while [[ $# -gt 0 ]]; do
             ;;
         init)
             MODE="init"; shift
+            ;;
+        config)
+            MODE="config"; shift
+            CONFIG_ACTION="${1:-show}"; shift || true
+            CONFIG_KEY="${1:-}"; shift || true
+            CONFIG_VALUE="${1:-}"; shift || true
+            set --
             ;;
         --output)
             [[ -n "${2:-}" ]] || { echo "Error: --output requires a value" >&2; exit 2; }
@@ -679,6 +687,17 @@ if [[ -n "$INPUT_FILE" ]]; then
         echo "Error: file not found: $INPUT_FILE" >&2
         exit 2
     fi
+fi
+
+if [[ "$MODE" == "config" ]]; then
+    if [[ -n "$CONFIG_VALUE" ]]; then
+        "$PYTHON" "$HELPER" config "$CONFIG_ACTION" "$CONFIG_KEY" "$CONFIG_VALUE"
+    elif [[ -n "$CONFIG_KEY" ]]; then
+        "$PYTHON" "$HELPER" config "$CONFIG_ACTION" "$CONFIG_KEY"
+    else
+        "$PYTHON" "$HELPER" config "$CONFIG_ACTION"
+    fi
+    exit 0
 fi
 
 if [[ "$MODE" == "init" ]]; then

@@ -140,6 +140,46 @@ def main() -> int:
         )
         return 0
 
+    if command == "config":
+        import ai_config
+        action = sys.argv[2] if len(sys.argv) > 2 else "show"
+        key = sys.argv[3] if len(sys.argv) > 3 else ""
+        value = sys.argv[4] if len(sys.argv) > 4 else None
+        cfg = ai_config.load_config()
+        if action in ("show", "list"):
+            print(json.dumps(cfg, indent=2, ensure_ascii=False))
+        elif action == "get":
+            print(cfg.get(key, ""))
+        elif action == "set":
+            if value is None:
+                print("Usage: ai config set <key> <value>", file=sys.stderr)
+                return 1
+            # Coerce numbers/booleans.
+            if value.lower() in ("true", "false"):
+                cfg[key] = value.lower() == "true"
+            else:
+                try:
+                    cfg[key] = int(value)
+                except ValueError:
+                    try:
+                        cfg[key] = float(value)
+                    except ValueError:
+                        cfg[key] = value
+            print("Saved:", ai_config.save_config(cfg))
+        elif action == "path":
+            print(ai_config.DEFAULT_PATH)
+        elif action == "reset":
+            print("Reset:", ai_config.init_config())
+        elif action == "init":
+            print("Created:", ai_config.init_config())
+        else:
+            print("Usage: ai config [show|get|set|path|reset|init]", file=sys.stderr)
+            return 1
+        return 0
+
+    if command == "config" + "_unused":
+        return 0
+
     print(f"Unknown command: {command}", file=sys.stderr)
     return 2
 
