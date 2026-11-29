@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## [4.0.0]
+- Added `./run` — smart single entry point: no need to know which file to execute
+- `./run` with no args opens an interactive menu; `./run "task"` talks to AI directly
+- `./run --setup` runs full install + interactive configuration
+- Updated README with one-line start instructions
+
 ## [3.9.0]
 - Fixed all pyflakes issues: unused imports, redefinitions, unused globals
 - Fixed critical async model loading: `PIPE` was never assigned in `--no-warmup` mode (server broken)

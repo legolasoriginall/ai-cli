@@ -47,7 +47,22 @@ ai "سلام"     # حالا خودکار از مدل رایگان استفاد�
 - نصب تکدستوره، CI تست و پکیجینگ استاندارد
 - کپی از ابزار [llmfit](https://github.com/AlexsJones/llmfit) برای تشخیص سختافزار
 
-## نصب سریع
+## 🚀 شروع سریع — فقط یه دستور!
+
+```bash
+# نصب + تنظیم خودکار + منو
+curl -fsSL https://raw.githubusercontent.com/legolasoriginall/ai-cli/main/install.sh | bash
+
+# یا بعد از کلون:
+./run              # منو باز میشه — choice کن
+./run "سلام"       # مستقیم با AI حرف بزن
+./run --menu       # منو
+./run --help       #全部的 دستورات
+```
+
+**دیگه لازم نیست بدونی کدوم فایل رو اجرا کنی — `./run` هر چی لازم باشهself-تشخیص میده!**
+
+## نصب سریع (دستی)
 ```bash
 git clone https://github.com/legolasoriginall/ai-cli.git
 cd ai-cli
