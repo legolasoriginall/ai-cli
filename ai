@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="2.9.0"
+VERSION="3.0.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -50,10 +50,11 @@ COMMAND_ONLY=0
 SESSION_ACTION="list"
 SESSION_NAME="default"
 RESUME_NAME="default"
+PROVIDER="${AI_PROVIDER:-local}"
 
 usage() {
     cat <<'EOF'
-ai - AI CLI powered by Hugging Face models (v2.9.0)
+ai - AI CLI powered by Hugging Face models (v3.0.0)
 
 Usage:
   ai "your prompt"
@@ -68,6 +69,8 @@ Usage:
   ai bench [tokens]           # Measure real tokens/second (stored locally)
   ai shell [bash|zsh|fish]    # Generate shell integration file
   ai kb build                 # Build offline help index for 110 commands
+  ai models                   # List 11 free OpenCode models
+  ai -m opencode/hy4-flash-free --provider opencode "prompt"  # Free AI, no key
   ai doctor                   # System health diagnostics
   ai session list|show|delete # Manage saved chat sessions
   ai --resume [name]          # Resume a saved chat session
@@ -83,6 +86,7 @@ Options:
   --temperature <t>      Sampling temperature (default: 0.8)
   --top-p <p>            Top-p sampling (default: 0.95)
   --stream               Stream tokens as they are generated
+  --provider <name>      Provider: local (HuggingFace) or opencode (free cloud)
   --execute              Execute the generated bash command via bash
   --command-only         Print the generated command without running it
   --dry-run              With --execute: preview command, do not run it
@@ -125,6 +129,13 @@ extract_command() {
 # Usage: call_engine <prompt> <max_tokens> [history] [system] [command-only]
 call_engine() {
     local prompt="$1" max_tokens="$2" history="${3:-}" system="${4:-}" command_only="${5:-0}"
+
+    if [[ "$PROVIDER" == "opencode" ]]; then
+        local model="${MODEL:-opencode/hy4-flash-free}"
+        [[ "$model" != opencode/* ]] && model="opencode/hy4-flash-free"
+        "$PYTHON" "$HELPER" generate "$prompt" "$max_tokens" "$history" "$system" "$command_only" "$TEMPERATURE" "$TOP_P" "$model"
+        return
+    fi
 
     if server_is_running; then
         "$PYTHON" "$HELPER" generate "$prompt" "$max_tokens" "$history" "$system" "$command_only" "$TEMPERATURE" "$TOP_P"
@@ -249,6 +260,16 @@ while [[ $# -gt 0 ]]; do
             KB_ACTION="${1:-build}"
             KB_PATH="${2:-$HOME/.local/share/ai-cli/help_index.json}"
             set --
+            ;;
+        models)
+            MODE="models"; shift
+            ;;
+        --provider)
+            if [[ -z "${2:-}" ]]; then
+                echo "Error: --provider requires a value" >&2
+                exit 2
+            fi
+            PROVIDER="$2"; shift 2
             ;;
         doctor)
             MODE="doctor"; shift
@@ -398,6 +419,36 @@ if [[ "$MODE" == "stop" ]]; then
     exit 0
 fi
 
+if [[ "$MODE" == "models" ]]; then
+    "$PYTHON" - "$LIB_DIR" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from opencode_provider import is_available, list_models
+print("OpenCode free models (cost: $0):")
+print("-" * 40)
+for m in list_models():
+    print(f"  {m}")
+print("-" * 40)
+print("CLI available:", "yes" if is_available() else "no")
+print("\nUse: ai -m <model> --provider opencode \"prompt\"")
+PY
+    exit 0
+fi
+
+if [[ "$MODE" == "models" ]]; then
+    "$PYTHON" - "$LIB_DIR" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from opencode_provider import is_available, find_opencode, FREE_MODELS
+print("OpenCode free models (cost: $0):")
+print(f"  CLI: {find_opencode() or 'not found'}")
+for m in FREE_MODELS:
+    print(f"  {m}")
+print(f"\nTotal: {len(FREE_MODELS)} free models")
+PY
+    exit 0
+fi
+
 if [[ "$MODE" == "doctor" ]]; then
     "$PYTHON" - "$LIB_DIR" <<'PY'
 import sys
@@ -542,6 +593,11 @@ if [[ "$EXECUTE" == "1" ]]; then
             bash -c "$response"
         fi
     fi
+    exit 0
+fi
+
+if [[ "$PROVIDER" == "opencode" ]]; then
+    call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM"
     exit 0
 fi
 

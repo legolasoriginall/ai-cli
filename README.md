@@ -6,6 +6,18 @@
 
 یک ابزار هوش مصنوعی رایگان و محلی برای محیط CLI لینوکس (Bash) — مبتنی بر مدلهای Hugging Face.
 
+## هوش مصنوعی رایگان OpenCode (جدید!)
+```bash
+# لیست ۱۱ مدل کاملاً رایگان (بدون API key)
+ai models
+
+# استفاده از مدل رایگان
+ai --provider opencode "سلام، لینوکس رو توضیح بده"
+ai -m opencode/big-pickle --provider opencode "Craft a bash command"
+ai -m opencode/deepseek-v4.1-flash-free --provider opencode "..."
+```
+> مدلهای رایگان از طریق CLI نصبشدهی OpenCode (`opencode2`) کار میکنن — هزینه صفر، نیاز به کلید نیست.
+
 ## مدل پیشفرض
 `Qwen/Qwen2.5-0.5B-Instruct` — پشتیبانی از فارسی، انگلیسی و مفاهیم فنی لینوکس.
 

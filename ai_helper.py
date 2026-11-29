@@ -40,9 +40,8 @@ def main() -> int:
     if command == "running":
         return 0 if is_running() else 1
 
+    # Route OpenCode free models through the opencode CLI (no torch needed).
     if command == "generate":
-        # Prefer JSON payload, otherwise build it from positional args:
-        # generate <prompt> <max_tokens> <history> <system> <command_only> <temperature> <top_p>
         if len(sys.argv) > 2 and sys.argv[2].strip().startswith("{"):
             payload = json.loads(sys.argv[2])
         else:
@@ -55,7 +54,22 @@ def main() -> int:
                 "command_only": args[4] == "1",
                 "temperature": float(args[5] or 0.8),
                 "top_p": float(args[6] or 0.95),
+                "model": args[7] if len(args) > 7 else "",
             }
+        model = payload.get("model", "")
+        if model.startswith("opencode/"):
+            from opencode_provider import generate as oc_generate
+            text = oc_generate(
+                payload.get("prompt", ""),
+                model=model,
+                system=payload.get("system", ""),
+                history=payload.get("history", ""),
+            )
+            if payload.get("command_only"):
+                from ai_utils import extract_bash_command
+                text = extract_bash_command(text)
+            print(text)
+            return 0
         print(generate(payload))
         return 0
 

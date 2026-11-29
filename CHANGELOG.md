@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here.
 
+## [3.0.0]
+- Added OpenCode free-model provider (`opencode_provider.py`) — 11 free models, no API key
+- New `ai models` command lists all free models
+- New `--provider opencode` flag switches to free cloud models
+- `ai -m <opencode-model> --provider opencode "prompt"` works end-to-end
+- `ai_helper.py` routes OpenCode models through the local `opencode` CLI
+- Works via OpenCode headless CLI (`opencode run --format json`), cost $0
+
 ## [2.9.0]
 - Added `ai_helper.py`: unified Python helper (0.27s vs 14s cold start) — no torch/transformers import for bookkeeping
 - Bash launcher now uses one helper instead of 3-5 inline Python processes per chat turn
