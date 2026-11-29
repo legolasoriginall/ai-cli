@@ -180,6 +180,34 @@ def main() -> int:
     if command == "config" + "_unused":
         return 0
 
+    if command == "explain":
+        # ai explain "command" -> concise explanation using KB + model
+        from linux_kb import retrieve_relevant
+        topic = sys.argv[2] if len(sys.argv) > 2 else ""
+        if not topic:
+            print("Usage: ai explain <command>", file=sys.stderr)
+            return 1
+        matches = retrieve_relevant(topic, top_n=3)
+        kb_text = "\n".join(
+            f"- {m[0]} ({m[1]}): {m[2]}; flags: {m[3]}; e.g. {m[4]}" for m in matches
+        ) or "no KB match"
+        prompt = (
+            f"Explain the Linux command '{topic}' concisely: what it does, key flags, "
+            f"one example. Use this reference if relevant:\n{kb_text}"
+        )
+        try:
+            import os
+            if os.environ.get("AI_PROVIDER", "local") == "opencode":
+                from opencode_provider import generate as oc_generate
+                print(oc_generate(prompt))
+            else:
+                from ai_engine import batch_generate
+                print(batch_generate("Qwen/Qwen2.5-0.5B-Instruct", prompt, 120, 0.7, 0.95))
+            return 0
+        except Exception as exc:  # noqa: BLE001
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+
     print(f"Unknown command: {command}", file=sys.stderr)
     return 2
 

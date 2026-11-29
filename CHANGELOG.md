@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented here.
 
+## [4.9.0]
+- Added `ai explain <command>` using 110-command KB + model
+- Fixed deprecated torch_dtype -> dtype for transformers v5
+
 ## [4.8.0]
 - Added `ai config` CLI: show|get|set|path|reset|init (manage ~/.ai-cli.json)
 
