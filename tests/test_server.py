@@ -3,8 +3,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import ai_client  # noqa: E402
-from ai_engine import generate_with_pipe  # noqa: E402
+import ai_client
+from ai_engine import generate_with_pipe
 
 
 class FakePipeline:

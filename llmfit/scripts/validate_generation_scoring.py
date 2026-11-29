@@ -8,7 +8,6 @@ code to demonstrate that newer model generations are scored appropriately.
 
 import json
 import re
-import sys
 from collections import defaultdict
 
 
@@ -210,9 +209,7 @@ def quality_score_old(model: dict) -> float:
         family_bump = 3.0
     elif "llama" in name_lower:
         family_bump = 2.0
-    elif "mistral" in name_lower or "mixtral" in name_lower:
-        family_bump = 1.0
-    elif "gemma" in name_lower:
+    elif "mistral" in name_lower or "mixtral" in name_lower or "gemma" in name_lower:
         family_bump = 1.0
     else:
         family_bump = 0.0
@@ -245,9 +242,7 @@ def quality_score_new(model: dict) -> float:
         family_bump = 3.0
     elif "llama" in name_lower:
         family_bump = 2.0
-    elif "mistral" in name_lower or "mixtral" in name_lower:
-        family_bump = 1.0
-    elif "gemma" in name_lower:
+    elif "mistral" in name_lower or "mixtral" in name_lower or "gemma" in name_lower:
         family_bump = 1.0
     else:
         family_bump = 0.0
@@ -335,7 +330,7 @@ def main():
         if old_older - old_newer > new_older - new_newer:
             print(f"    ✓ Gap narrowed by {(old_older - old_newer) - (new_older - new_newer):.1f} points")
         if new_newer > new_older:
-            print(f"    ✓ RANKING FIXED: newer model now scores higher")
+            print("    ✓ RANKING FIXED: newer model now scores higher")
 
     # Show top models by new score in each family
     print("\n" + "=" * 70)

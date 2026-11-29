@@ -24,7 +24,7 @@ def retry_with_backoff(fn, attempts: int = 3, base_delay: float = 1.0, retry_on=
     for attempt in range(1, attempts + 1):
         try:
             return fn()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             if retry_on is not None and not isinstance(exc, retry_on):
                 raise
             if attempt >= attempts:

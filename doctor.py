@@ -10,7 +10,6 @@ from pathlib import Path
 
 from ai_client import is_running, server_url
 
-
 REQUIRED_MODULES = [
     "torch", "transformers", "huggingface_hub", "numpy",
     "regex", "tokenizers", "safetensors",

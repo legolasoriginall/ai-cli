@@ -116,8 +116,8 @@ def run_autopilot(
             on_step(step)
 
         # Truncate long output to keep the context small.
-        from linux_expert import summarize_output
         from ai_utils import truncate_history
+        from linux_expert import summarize_output
         short_output = summarize_output(output)
         context += (
             f"\n[Step {i}] $ {command}\n"

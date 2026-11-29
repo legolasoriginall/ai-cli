@@ -29,8 +29,8 @@ import json
 import os
 import sys
 import time
-import urllib.request
 import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 
 BASE_URL = "https://localmaxxing.com/api"
@@ -131,7 +131,7 @@ def main():
         filter_names = {s.strip().lower() for s in args.presets.split(",")}
         presets = [p for p in presets if p["label"].lower() in filter_names]
         if not presets:
-            print(f"No matching presets found. Available:")
+            print("No matching presets found. Available:")
             for p in HARDWARE_PRESETS:
                 print(f"  {p['label']}")
             sys.exit(1)

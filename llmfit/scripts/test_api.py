@@ -21,10 +21,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 
-def _http_json(url: str, timeout: float = 10.0) -> Tuple[int, Dict[str, Any]]:
+def _http_json(url: str, timeout: float = 10.0) -> tuple[int, dict[str, Any]]:
     req = urllib.request.Request(url, method="GET")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -46,7 +46,7 @@ def _assert(condition: bool, message: str) -> None:
         raise AssertionError(message)
 
 
-def _expect_keys(obj: Dict[str, Any], keys: List[str], path: str) -> None:
+def _expect_keys(obj: dict[str, Any], keys: list[str], path: str) -> None:
     for key in keys:
         _assert(key in obj, f"missing key '{key}' in {path}")
 
@@ -160,7 +160,7 @@ def test_sort_score_desc(base_url: str) -> None:
     code, data = _http_json(f"{base_url}/api/v1/models?limit=25&sort=score")
     _assert(code == 200, f"sort=score query expected 200, got {code}")
 
-    scores: List[float] = []
+    scores: list[float] = []
     for row in data.get("models", []):
         fit_level = row.get("fit_level")
         if fit_level == "too_tight":
@@ -247,7 +247,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    proc: Optional[subprocess.Popen] = None
+    proc: subprocess.Popen | None = None
 
     try:
         if args.spawn:

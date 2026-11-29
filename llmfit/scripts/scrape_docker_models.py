@@ -13,8 +13,8 @@ Usage:
 import json
 import os
 import sys
-import urllib.request
 import urllib.error
+import urllib.request
 
 DOCKER_HUB_API = "https://hub.docker.com/v2/repositories/ai/"
 PAGE_SIZE = 100

@@ -1,6 +1,7 @@
 
-import ai_server
 import pytest
+
+import ai_server
 
 
 class FakePipe:

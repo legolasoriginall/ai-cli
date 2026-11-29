@@ -7,7 +7,6 @@ import os
 import shutil
 import subprocess
 
-
 LINUX_EXPERT_SYSTEM_PROMPT = """You are a world-class Linux systems engineer and shell expert.
 
 You have complete, precise knowledge of:

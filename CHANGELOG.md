@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here.
 
+## [4.4.0]
+- Code quality: ruff auto-fixed 43 issues (import sorting, style, safety)
+- All 75 tests still pass, pyflakes + ruff clean
+- Verified real end-to-end after linting
+
 ## [4.3.0]
 - Fixed `ai test` finding test suite (was `/usr/local/lib/ai/../tests`)
 - Added `ai test` self-test mode

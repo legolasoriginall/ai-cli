@@ -3,7 +3,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from ai_utils import (  # noqa: E402
+from ai_utils import (
     build_full_prompt,
     command_only_prompt,
     extract_bash_command,

@@ -10,7 +10,12 @@ import argparse
 import json
 import sys
 
-from transformers import AutoTokenizer, AutoModelForCausalLM, TextIteratorStreamer, pipeline
+from transformers import (
+    AutoModelForCausalLM,
+    AutoTokenizer,
+    TextIteratorStreamer,
+    pipeline,
+)
 
 from ai_utils import (
     compose_prompt,

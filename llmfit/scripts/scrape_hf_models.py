@@ -21,8 +21,8 @@ import re
 import sys
 import threading
 import time
-import urllib.request
 import urllib.error
+import urllib.request
 from datetime import date, datetime, timedelta, timezone
 
 HF_API = "https://huggingface.co/api/models"
@@ -2698,7 +2698,7 @@ def discover_trending_models(limit: int = 30, min_downloads: int = 10000) -> lis
 
                 time.sleep(0.2)
 
-            suffix = f", hit download floor" if hit_floor else ""
+            suffix = ", hit download floor" if hit_floor else ""
             if pipeline_accepted > 0 or page_num > 0:
                 print(f"    {pipeline}: +{pipeline_accepted}"
                       f" (pages: {page_num}{suffix})")
@@ -2713,7 +2713,7 @@ def discover_trending_models(limit: int = 30, min_downloads: int = 10000) -> lis
             break
 
     # Print filter statistics
-    print(f"\n  Discovery filter stats:")
+    print("\n  Discovery filter stats:")
     print(f"    Total listings seen:     {stats['total_seen']:>6}")
     print(f"    Skipped (curated dupe):  {stats['skip_curated']:>6}")
     print(f"    Skipped (seen/duplicate):{stats['skip_duplicate']:>6}")

@@ -3,8 +3,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import linux_kb  # noqa: E402
-import linux_expert  # noqa: E402
+import linux_expert
+import linux_kb
 
 
 def test_catalog_size():

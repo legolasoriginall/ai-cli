@@ -11,24 +11,24 @@ import urllib.error
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import scrape_hf_models as shm  # noqa: E402
-from scrape_hf_models import (  # noqa: E402
+import scrape_hf_models as shm
+from scrape_hf_models import (
     ARCH_METADATA_DROP_LIMIT,
-    REVALIDATION_COOLDOWN_DAYS,
-    correct_packed_param_count,
-    is_prequantized_repo,
-    name_declared_params,
     RATE_LIMIT_MAX_RETRIES,
     RATE_LIMIT_STATS,
+    REVALIDATION_COOLDOWN_DAYS,
+    correct_packed_param_count,
     detect_moe,
     estimate_params_from_arch,
     extract_arch_metadata,
     infer_context_length,
+    is_prequantized_repo,
+    name_declared_params,
     preserve_existing_metadata,
+    rate_limit_summary,
     revalidation_lost_parameters,
     revalidation_priority,
     select_retained_for_revalidation,
-    rate_limit_summary,
 )
 
 

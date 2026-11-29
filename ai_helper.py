@@ -85,7 +85,7 @@ def main() -> int:
         try:
             print(generate(payload))
             return 0
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             if not payload.get("failover", True):
                 raise
             from opencode_provider import DEFAULT_MODEL as OC_DEFAULT

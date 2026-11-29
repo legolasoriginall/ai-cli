@@ -20,7 +20,7 @@ def extract_bash_command(text: str) -> str:
     Order: fenced block -> line starting with '$ ' -> shortest plausible
     command line -> last non-empty line.
     """
-    match = re.search(r"```(?:bash)?[ \t]*\r?\n(.*?)```", text, re.S)
+    match = re.search(r"```(?:bash)?[ \t]*\r?\n(.*?)```", text, re.DOTALL)
     if match:
         return match.group(1).strip()
 

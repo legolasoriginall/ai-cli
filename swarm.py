@@ -10,8 +10,8 @@ Runs on a phone because subtasks use fast cloud models by default.
 import concurrent.futures
 import json
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 PLANNER_SYSTEM = (
     "You are a task planner. Split the user's goal into at most N independent "
@@ -36,8 +36,7 @@ def parse_plan(text: str, max_tasks: int = 4) -> list:
     text = text.strip()
     if text.startswith("```"):
         text = text.split("```", 2)[1]
-        if text.startswith("json"):
-            text = text[4:]
+        text = text.removeprefix("json")
     try:
         data = json.loads(text)
     except ValueError:

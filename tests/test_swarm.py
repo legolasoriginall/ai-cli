@@ -1,6 +1,6 @@
 
-import swarm
 import rate_limit
+import swarm
 
 
 def test_parse_json_array():

@@ -3,7 +3,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from linux_expert import (  # noqa: E402
+from linux_expert import (
     LINUX_EXPERT_SYSTEM_PROMPT,
     build_linux_context,
     get_tool_help,
