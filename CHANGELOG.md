@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here.
 
+## [3.5.0]
+- Added `ai prompt` reusable template system (`list|save|show|delete|run`) with `{{var}}` placeholders
+- Added `-f/--file` to attach file contents directly to a prompt
+- Added `--output` to write responses directly to a file
+- 49 tests pass
+
 ## [3.4.0]
 - Added `ai init` — interactive setup wizard (inspired by `alphacode --wizard`)
 - Added `--output <file>` to write AI responses directly to a file

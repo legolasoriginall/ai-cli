@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="3.4.0"
+VERSION="3.5.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -69,6 +69,10 @@ RESUME_NAME="default"
 OC_SESSION=""
 FAILOVER=1
 OUTPUT_FILE="/dev/stdout"
+INPUT_FILE=""
+PROMPT_ACTION="list"
+PROMPT_NAME=""
+PROMPT_ARGS=()
 
 usage() {
     cat <<'EOF'
@@ -94,11 +98,15 @@ Usage:
   ai --resume [name]          # Resume a saved chat session
   ai --command-only "task"    # Print command without running it
   ai --execute --dry-run ...  # Preview generated command safely
+  ai prompt list|save|show|delete|run  # Reusable prompt templates
+  ai init                    # Interactive setup wizard
   echo "your prompt" | ai
 
 Options:
   -m, --model <model>    Hugging Face model id (default: Qwen/Qwen2.5-0.5B-Instruct)
   -p, --prompt <text>    Prompt text (reads from stdin if empty)
+  -f, --file <path>      Attach a file's contents to the prompt
+  --output <file>        Write the response to a file
   -s, --system <text>    System instruction prepended to the prompt
   --max-tokens <n>       Max new tokens to generate (default: 150)
   --temperature <t>      Sampling temperature (default: 0.8)
@@ -306,6 +314,17 @@ while [[ $# -gt 0 ]]; do
             [[ -n "${2:-}" ]] || { echo "Error: --output requires a value" >&2; exit 2; }
             OUTPUT_FILE="$2"; shift 2
             ;;
+        -f|--file)
+            [[ -n "${2:-}" ]] || { echo "Error: --file requires a value" >&2; exit 2; }
+            INPUT_FILE="$2"; shift 2
+            ;;
+        prompt)
+            MODE="prompt"; shift
+            PROMPT_ACTION="${1:-list}"; shift || true
+            PROMPT_NAME="${1:-}"; shift || true
+            PROMPT_ARGS=("$@")
+            set --
+            ;;
         doctor)
             MODE="doctor"; shift
             ;;
@@ -452,6 +471,56 @@ fi
 if [[ "$MODE" == "stop" ]]; then
     "$PYTHON" -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; print('Stopped' if ai_client.shutdown() else 'Server not running')"
     exit 0
+fi
+
+if [[ "$MODE" == "prompt" ]]; then
+    "$PYTHON" - "$LIB_DIR" "$PROMPT_ACTION" "$PROMPT_NAME" "${PROMPT_ARGS[@]}" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from prompts import delete_prompt, list_prompts, load_prompt, render, save_prompt
+action, name = sys.argv[2], sys.argv[3]
+args = sys.argv[4:]
+if action in ("list", "ls"):
+    items = list_prompts()
+    if not items:
+        print("No saved prompts.")
+    for item in items:
+        print(f"  {item['name']}: {item['template'][:80]}")
+elif action == "save":
+    if not name:
+        print("Usage: ai prompt save <name> <template>")
+    else:
+        print("Saved:", save_prompt(name, " ".join(args)))
+elif action == "show":
+    text = load_prompt(name)
+    print(text if text is not None else f"Prompt '{name}' not found")
+elif action in ("delete", "rm"):
+    print("Deleted:" if delete_prompt(name) else "Not found:", name)
+elif action == "run":
+    text = load_prompt(name)
+    if text is None:
+        print(f"Prompt '{name}' not found")
+        sys.exit(1)
+    variables = {}
+    for arg in args:
+        if "=" in arg:
+            k, v = arg.split("=", 1)
+            variables[k] = v
+    print(render(text, variables))
+else:
+    print("Usage: ai prompt [list|save|show|delete|run] [name] [args...]")
+PY
+    exit 0
+fi
+
+# Append attached file content to the prompt.
+if [[ -n "$INPUT_FILE" ]]; then
+    if [[ -f "$INPUT_FILE" ]]; then
+        PROMPT="${PROMPT:-}"$'\n\n'"[Attached file: $INPUT_FILE]"$'\n'"$(cat "$INPUT_FILE")"
+    else
+        echo "Error: file not found: $INPUT_FILE" >&2
+        exit 2
+    fi
 fi
 
 if [[ "$MODE" == "init" ]]; then
