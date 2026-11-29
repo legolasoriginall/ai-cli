@@ -30,11 +30,14 @@ fi
 
 VENV_PY="$VENV_DIR/bin/python"
 
-# Upgrade pip and install all dependencies inside the venv (isolated from system).
+# Install all dependencies inside the venv (isolated from system).
+# NOTE: do NOT run `pip install --upgrade pip setuptools wheel` here — on Debian
+# those packages are often apt-managed without a RECORD file and pip would
+# fail with "uninstall-no-record-file". The venv pip from ensurepip is enough.
 echo "Installing dependencies in venv ..."
-"$VENV_PY" -m pip install --quiet --upgrade pip setuptools wheel
-# --ignore-installed avoids "no RECORD file" errors from Debian-packaged packages.
-"$VENV_PY" -m pip install --quiet --ignore-installed -r "$SOURCE_DIR/requirements.txt"
+# --ignore-installed avoids "no RECORD file" errors from Debian-packaged packages
+# if the venv happens to see system site packages.
+"$VENV_PY" -m pip install --quiet --ignore-installed --no-cache-dir -r "$SOURCE_DIR/requirements.txt"
 
 # Install the CLI scripts.
 mkdir -p "$PREFIX/bin" "$LIB_DIR"
