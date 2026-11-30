@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here.
 
+## [5.14.0]
+- `recover-ci-summary`: GitHub step summary + JSON artifact + stderr + duration + commit + original guarantee/limits
+- failure `::error` notification + exit 1; success `::notice`
+- pinned GitHub Actions to immutable SHAs; `concurrency` cancellation; artifact always upload
+
 ## [5.13.0]
 - scheduled CI `recover-full`: `ai recover-test --full` on cron 03:17 UTC
 - `workflow_dispatch`, isolated sandbox, Pillow, no external inpainting model required

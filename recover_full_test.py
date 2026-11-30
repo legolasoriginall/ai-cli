@@ -358,7 +358,7 @@ def recover_full_test(tmp_dir: str | None = None) -> dict:
     failed = [c for c in checks if not c["ok"]]
     return {
         "ok": not failed,
-        "version": "5.13.0",
+        "version": "5.14.0",
         "checks_total": len(checks),
         "checks_passed": len(checks) - len(failed),
         "checks_failed": len(failed),

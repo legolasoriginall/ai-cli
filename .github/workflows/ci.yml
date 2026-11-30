@@ -8,12 +8,16 @@ on:
     - cron: '17 3 * * *'
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.11'
       - name: Syntax checks
@@ -30,17 +34,48 @@ jobs:
           python3 -m pip install -q -e . pytest
           python3 -m pytest -q tests
 
-
   recover-full:
     needs: check
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.11'
       - name: Install optional image support
         run: python3 -m pip install -q pillow
       - name: Full isolated recovery self-test
-        run: bash ai recover-test --full "$RUNNER_TEMP"
+        id: recover
+        shell: bash
+        run: |
+          set -uo pipefail
+          RECOVER_REPORT="$RUNNER_TEMP/recover-report.json"
+          RECOVER_STDERR="$RUNNER_TEMP/recover-stderr.txt"
+          RECOVER_ARTIFACT="$RUNNER_TEMP/recover-ci-artifact"
+          mkdir -p "$RECOVER_ARTIFACT"
+          START_SECONDS=$SECONDS
+          bash ai recover-test --full "$RUNNER_TEMP" > "$RECOVER_REPORT" 2> "$RECOVER_STDERR"
+          RECOVER_STATUS=$?
+          DURATION=$((SECONDS - START_SECONDS))
+          python3 recover_ci_summary.py \
+            "$RECOVER_REPORT" "$RECOVER_STDERR" "${GITHUB_STEP_SUMMARY}" \
+            "$RECOVER_STATUS" "$DURATION" "${GITHUB_SHA}" "$RECOVER_ARTIFACT" \
+            "$RECOVER_ARTIFACT/recover-ci-summary.json"
+          SUMMARY_STATUS=$?
+          cat "$RECOVER_STDERR" >&2 || true
+          cp "$RECOVER_REPORT" "$RECOVER_ARTIFACT/recover-report.json" 2>/dev/null || true
+          cp "$RECOVER_STDERR" "$RECOVER_ARTIFACT/recover-stderr.txt" 2>/dev/null || true
+          if [[ -f "$GITHUB_STEP_SUMMARY" ]]; then cp "$GITHUB_STEP_SUMMARY" "$RECOVER_ARTIFACT/recover-ci-summary.md"; fi
+          if [[ "$RECOVER_STATUS" != "0" || "$SUMMARY_STATUS" != "0" ]]; then
+            echo "::error title=recover-full::recover status=$RECOVER_STATUS summary status=$SUMMARY_STATUS; see recover-ci-artifact"
+            exit 1
+          fi
+      - name: Upload recovery artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recover-full-${{ github.run_id }}
+          path: ${{ runner.temp }}/recover-ci-artifact/
+          if-no-files-found: warn
+          retention-days: 14
