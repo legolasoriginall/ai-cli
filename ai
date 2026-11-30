@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="5.3.0"
+VERSION="5.4.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -785,12 +785,21 @@ PY
 fi
 
 if [[ "$MODE" == "doctor" ]]; then
-    "$PYTHON" - "$LIB_DIR" <<'PY'
+    if [[ "${1:-}" == "--json" || "${JSON:-0}" == "1" ]]; then
+        "$PYTHON" - "$LIB_DIR" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from doctor import run_doctor
+print(json.dumps(run_doctor(), indent=2, ensure_ascii=False))
+PY
+    else
+        "$PYTHON" - "$LIB_DIR" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 from doctor import run_doctor, format_report
 print(format_report(run_doctor()))
 PY
+    fi
     exit 0
 fi
 

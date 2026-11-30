@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented here.
 
+## [5.4.0]
+- Added `ai doctor --json` machine-readable health report
+- Verified real packaging: `pip install .` builds ai-cli wheel successfully
+
 ## [5.3.0]
 - Added smart model router (`ai any`): local -> opencode -> blockrun fallback chain
 - Added `ai usage` local stats (no uploads)
