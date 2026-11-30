@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here.
 
+## [5.9.0]
+- ALL 7 recovery enhancements:
+  1. ai reconstruct (best-effort + optional AI inpainting, honest)
+  2. ai protect-watch (pure-Python continuous protection)
+  3. Space-efficient hard-linked versioning (ai protect-hard, rsnapshot-style)
+  4. Checkpoint/resume for ai auto
+  5. ai encrypt-backup / decrypt-backup (openssl AES-256-CBC, password not stored)
+  6. ai recover-test end-to-end self-test
+  7. Recovery tooling exposed consistently
+
 ## [5.8.0]
 - Auto-Protect: ai auto snapshots working dir before executing
 - `ai verify-all` / `ai recover-all`

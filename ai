@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="5.8.0"
+VERSION="5.9.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -410,6 +410,24 @@ while [[ $# -gt 0 ]]; do
         recover-all)
             MODE="recover-all"; shift; RECOVER_ALL_PATH="${1:-.}"; set --
             ;;
+        reconstruct)
+            MODE="reconstruct"; shift; RECON_SRC="${1:-}"; RECON_DST="${2:-}"; RECON_AI="${3:-}"; set --
+            ;;
+        protect-hard)
+            MODE="protect-hard"; shift; PROTECT_HARD="${1:-}"; set --
+            ;;
+        protect-watch)
+            MODE="protect-watch"; shift; WATCH_PATH="${1:-.}"; set --
+            ;;
+        encrypt-backup)
+            MODE="encrypt-backup"; shift; ENC_SRC="${1:-}"; ENC_PW="${2:-}"; ENC_DST="${3:-}"; set --
+            ;;
+        decrypt-backup)
+            MODE="decrypt-backup"; shift; DEC_SRC="${1:-}"; DEC_PW="${2:-}"; DEC_DST="${3:-}"; set --
+            ;;
+        recover-test)
+            MODE="recover-test"; shift; RECOVER_TEST_DIR="${1:-.}"; set --
+            ;;
         perms)
             MODE="perms"; shift
             PERMS_ACTION="${1:-list}"; PERMS_PATH="${2:-}"; PERMS_KIND="${3:-read}"; set --
@@ -756,6 +774,36 @@ if [[ -n "$INPUT_FILE" ]]; then
         echo "Error: file not found: $INPUT_FILE" >&2
         exit 2
     fi
+fi
+
+if [[ "$MODE" == "reconstruct" ]]; then
+    [[ -z "$RECON_SRC" ]] && { echo "Usage: ai reconstruct <src> [dst] [ai]" >&2; exit 2; }
+    if [[ -n "$RECON_DST" ]]; then "$PYTHON" "$HELPER" reconstruct "$RECON_SRC" "$RECON_DST" "$RECON_AI"; else "$PYTHON" "$HELPER" reconstruct "$RECON_SRC"; fi; exit 0
+fi
+if [[ "$MODE" == "protect-hard" ]]; then
+    "$PYTHON" "$HELPER" protect-hard "$PROTECT_HARD"; exit 0
+fi
+if [[ "$MODE" == "protect-watch" ]]; then
+    "$PYTHON" - "$LIB_DIR" "$WATCH_PATH" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import recover_advanced as ra
+print(f"Watching {sys.argv[2]} (Ctrl+C to stop)...")
+try:
+    ra.watch(sys.argv[2], interval=1.0, once=False, callback=lambda changed: bool(changed) or None)
+except KeyboardInterrupt:
+    print("Stopped.")
+PY
+    exit 0
+fi
+if [[ "$MODE" == "encrypt-backup" ]]; then
+    "$PYTHON" "$HELPER" encrypt "$ENC_SRC" "$ENC_PW" "$ENC_DST"; exit 0
+fi
+if [[ "$MODE" == "decrypt-backup" ]]; then
+    "$PYTHON" "$HELPER" decrypt "$DEC_SRC" "$DEC_PW" "$DEC_DST"; exit 0
+fi
+if [[ "$MODE" == "recover-test" ]]; then
+    "$PYTHON" "$HELPER" recover-test "$RECOVER_TEST_DIR"; exit 0
 fi
 
 if [[ "$MODE" == "verify-all" ]]; then

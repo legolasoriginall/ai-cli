@@ -334,6 +334,32 @@ def main() -> int:
             print(f"Error: {exc}", file=sys.stderr); return 1
         return 0
 
+    if command in ("reconstruct", "watch", "protect-hard", "checkpoint", "checkpoint-load", "checkpoint-clear", "encrypt", "decrypt", "recover-test"):
+        import json as _json
+        import recover_advanced as ra
+        try:
+            if command == "reconstruct":
+                ai_inpaint = len(sys.argv) > 4 and sys.argv[4] == "ai"
+                print(_json.dumps(ra.reconstruct(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None, ai_inpaint=ai_inpaint), indent=2, ensure_ascii=False))
+            elif command == "protect-hard":
+                print(_json.dumps(ra.protect_hardlinked(sys.argv[2]), indent=2, ensure_ascii=False))
+            elif command == "checkpoint":
+                ra.checkpoint(_json.loads(sys.argv[2] if len(sys.argv) > 2 else "{}"))
+                print("checkpoint saved")
+            elif command == "checkpoint-load":
+                print(_json.dumps(ra.load_checkpoint() or {}, indent=2, ensure_ascii=False))
+            elif command == "checkpoint-clear":
+                ra.clear_checkpoint(); print("checkpoint cleared")
+            elif command == "encrypt":
+                print(_json.dumps(ra.encrypt_backup(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None), indent=2))
+            elif command == "decrypt":
+                print(_json.dumps(ra.decrypt_backup(sys.argv[2], sys.argv[3], sys.argv[4]), indent=2))
+            elif command == "recover-test":
+                print(_json.dumps(ra.recover_self_test(sys.argv[2] if len(sys.argv) > 2 else "."), indent=2))
+        except Exception as exc:  # noqa: BLE001
+            print(f"Error: {exc}", file=sys.stderr); return 1
+        return 0
+
     print(f"Unknown command: {command}", file=sys.stderr)
     return 2
 
