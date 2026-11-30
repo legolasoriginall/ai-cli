@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented here.
 
+## [5.10.0]
+- ai recover-server: MCP recovery server (stdio JSON-RPC) exposing protect/backup/recover/verify/salvage/verify_all/recover_all/recover_test
+- ai protect-smart: incremental backup (only re-protect changed files by hash)
+
 ## [5.9.0]
 - ALL 7 recovery enhancements:
   1. ai reconstruct (best-effort + optional AI inpainting, honest)

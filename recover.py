@@ -241,3 +241,30 @@ def recover_all(root: str) -> dict:
         except OSError as exc:
             restored.append(f"FAILED {original}: {exc}")
     return {"ok": True, "restored_count": len(restored), "restored": restored}
+
+
+def protect_smart(root: str) -> dict:
+    """Incremental backup: only re-protect files whose hash changed vs last backup."""
+    base = Path(root).expanduser()
+    if base.is_file():
+        files = [base]
+    else:
+        files = [p for p in base.rglob("*") if p.is_file()]
+    changed, skipped = [], 0
+    for f in files:
+        key = backup_dir_for(f)
+        current_hash = sha256_of(f)
+        latest_meta = None
+        if key.exists():
+            versions = sorted([d for d in key.iterdir() if d.is_dir()], key=lambda p: p.name, reverse=True)
+            if versions and (versions[0] / "meta.json").exists():
+                try:
+                    latest_meta = json.loads((versions[0] / "meta.json").read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    latest_meta = None
+        if latest_meta and latest_meta.get("sha256") == current_hash:
+            skipped += 1
+            continue
+        changed.append(str(f))
+    backed_up = [protect(str(f)) for f in (base if base.is_file() else base.rglob("*")) if f.is_file() and str(f) in changed]
+    return {"ok": True, "backed_up": len(backed_up), "skipped_unchanged": skipped, "changed": changed}

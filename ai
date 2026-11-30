@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="5.9.0"
+VERSION="5.10.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -416,6 +416,12 @@ while [[ $# -gt 0 ]]; do
         protect-hard)
             MODE="protect-hard"; shift; PROTECT_HARD="${1:-}"; set --
             ;;
+        recover-server)
+            MODE="recover-server"; shift; set --
+            ;;
+        protect-smart)
+            MODE="protect-smart"; shift; PROTECT_SMART="${1:-.}"; set --
+            ;;
         protect-watch)
             MODE="protect-watch"; shift; WATCH_PATH="${1:-.}"; set --
             ;;
@@ -780,6 +786,14 @@ if [[ "$MODE" == "reconstruct" ]]; then
     [[ -z "$RECON_SRC" ]] && { echo "Usage: ai reconstruct <src> [dst] [ai]" >&2; exit 2; }
     if [[ -n "$RECON_DST" ]]; then "$PYTHON" "$HELPER" reconstruct "$RECON_SRC" "$RECON_DST" "$RECON_AI"; else "$PYTHON" "$HELPER" reconstruct "$RECON_SRC"; fi; exit 0
 fi
+if [[ "$MODE" == "recover-server" ]]; then
+    exec "$PYTHON" "$LIB_DIR/recover_mcp_server.py"
+fi
+
+if [[ "$MODE" == "protect-smart" ]]; then
+    "$PYTHON" "$HELPER" protect-smart "$PROTECT_SMART"; exit 0
+fi
+
 if [[ "$MODE" == "protect-hard" ]]; then
     "$PYTHON" "$HELPER" protect-hard "$PROTECT_HARD"; exit 0
 fi
