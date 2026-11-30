@@ -394,6 +394,13 @@ def main() -> int:
             print(f"Error: {exc}", file=sys.stderr); return 1
         return 0
 
+    if command == "recover-audit-verify":
+        import json as _json
+        import recover as rec
+        path = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else None
+        print(_json.dumps(rec.recover_audit_verify(path), indent=2, ensure_ascii=False))
+        return 0 if rec.recover_audit_verify(path)["ok"] else 1
+
     print(f"Unknown command: {command}", file=sys.stderr)
     return 2
 

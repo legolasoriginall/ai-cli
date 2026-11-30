@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="5.14.0"
+VERSION="5.15.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -431,6 +431,9 @@ while [[ $# -gt 0 ]]; do
             ;;
         recover-report)
             MODE="recover-report"; shift; RECOVER_REPORT_PATH="${1:-}"; RECOVER_REPORT_LIMIT="${2:-}"; set --
+            ;;
+        recover-audit-verify)
+            MODE="recover-audit-verify"; shift; RECOVER_AUDIT_PATH="${1:-}"; set --
             ;;
         verify-all)
             MODE="verify-all"; shift; VERIFY_ALL_PATH="${1:-.}"; set --
@@ -903,6 +906,11 @@ if [[ "$MODE" == "backups-diff" ]]; then
     [[ -z "$BACKUPS_DIFF_PATH" ]] && { echo "Usage: ai backups-diff <path> [left] [right]" >&2; exit 2; }
     "$PYTHON" "$HELPER" backups-diff "$BACKUPS_DIFF_PATH" "${BACKUPS_LEFT:-}" "$BACKUPS_RIGHT"; exit 0
 fi
+if [[ "$MODE" == "recover-audit-verify" ]]; then
+    if [[ -n "${RECOVER_AUDIT_PATH:-}" ]]; then "$PYTHON" "$HELPER" recover-audit-verify "$RECOVER_AUDIT_PATH"; else "$PYTHON" "$HELPER" recover-audit-verify; fi
+    exit $?
+fi
+
 if [[ "$MODE" == "recover-report" ]]; then
     "$PYTHON" "$HELPER" recover-report "${RECOVER_REPORT_PATH:-}" "${RECOVER_REPORT_LIMIT:-}"; exit 0
 fi

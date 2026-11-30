@@ -45,10 +45,14 @@ def test_default_model_is_free():
     assert oc.DEFAULT_MODEL in oc.FREE_MODELS
 
 
-def test_is_available():
-    # In this environment opencode2 is installed.
+def test_is_available(monkeypatch):
+    monkeypatch.setattr(oc, "find_opencode", lambda: "/usr/local/bin/opencode2")
     assert oc.is_available() is True
-    assert oc.find_opencode() is not None
+
+
+def test_is_available_false_when_opencode_missing(monkeypatch):
+    monkeypatch.setattr(oc, "find_opencode", lambda: None)
+    assert oc.is_available() is False
 
 
 def test_list_models_returns_list():

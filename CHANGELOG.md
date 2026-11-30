@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## [5.15.0]
+- advanced append-only hash-chained restoration audit
+- `ai recover-audit-verify`, `recover_report.audit_chain`, MCP `recover_audit_verify`
+- invalid JSON/prev_hash/event_hash/tampering reported; no hiding
+- full self-test verifies chain
+- CI no longer assumes `opencode2`; environment-independent test
+
 ## [5.14.0]
 - `recover-ci-summary`: GitHub step summary + JSON artifact + stderr + duration + commit + original guarantee/limits
 - failure `::error` notification + exit 1; success `::notice`

@@ -29,7 +29,7 @@ except ImportError:
     ra = None
 
 SERVER_NAME = "ai-cli-recover"
-SERVER_VERSION = "5.14.0"
+SERVER_VERSION = "5.15.0"
 SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 
@@ -50,8 +50,10 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
     {"name": "recover_test", "description": "End-to-end self-test; full=true tests cancellation/resume, rollback, retention, encryption, hardlinks, directory restore, corrupted image, optional inpainting, MCP",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "full": {"type": "boolean"}}}},
-    {"name": "recover_report", "description": "Restoration history + hash before/after + rollback-ready audit",
+    {"name": "recover_report", "description": "Restoration history + hash before/after + rollback-ready audit + hash-chain verification",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "limit": {"type": "integer"}}}},
+    {"name": "recover_audit_verify", "description": "Verify append-only hash-chained restoration audit",
+     "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}}},
     {"name": "reconstruct", "description": "Best-effort damaged reconstruction; optional AI inpainting for damaged images; never claims original",
      "inputSchema": {"type": "object", "properties": {"src": {"type": "string"}, "dst": {"type": "string"}, "ai_inpaint": {"type": "boolean"}}, "required": ["src"]}},
     {"name": "protect_smart", "description": "Incremental backup of changed files by hash",
@@ -83,6 +85,8 @@ def call_tool(name: str, args: dict) -> dict:
         return ra.recover_self_test(path)
     if name == "recover_report":
         return rec.recover_report(args.get("path"), limit=args.get("limit"))
+    if name == "recover_audit_verify":
+        return rec.recover_audit_verify(args.get("path"))
     if name == "reconstruct" and ra is not None:
         return ra.reconstruct(args["src"], args.get("dst"), ai_inpaint=bool(args.get("ai_inpaint", False)))
     if name == "protect_smart":

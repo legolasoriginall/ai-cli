@@ -227,10 +227,25 @@ RECOVERY_AUDIT_FILE = Path(
 )
 
 
+def _audit_canonical(event: dict) -> bytes:
+    return json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
 def _append_recovery_audit(event: dict) -> None:
-    """Append restoration history; never hide failures."""
+    """Append restoration history; never hide failures. Hash-chain every event."""
     try:
         RECOVERY_AUDIT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        previous = "0" * 64
+        if RECOVERY_AUDIT_FILE.exists():
+            lines = [line for line in RECOVERY_AUDIT_FILE.read_text(encoding="utf-8").splitlines() if line.strip()]
+            if lines:
+                try:
+                    last = json.loads(lines[-1])
+                    previous = str(last.get("event_hash", previous))
+                except ValueError:
+                    previous = "INVALID_PREVIOUS_EVENT"
+        event["prev_hash"] = previous
+        event["event_hash"] = hashlib.sha256(_audit_canonical(event)).hexdigest()
         with RECOVERY_AUDIT_FILE.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(event, ensure_ascii=False) + "\n")
     except OSError:
@@ -602,6 +617,50 @@ def backups_diff(path: str, left=None, right="current") -> dict:
     return result
 
 
+def recover_audit_verify(path: str | None = None) -> dict:
+    """Verify append-only restoration audit hash chain. No hiding of invalid entries."""
+    events = []
+    invalid_entries = []
+    previous = "0" * 64
+    if RECOVERY_AUDIT_FILE.exists():
+        try:
+            lines = RECOVERY_AUDIT_FILE.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return {"ok": False, "error": "cannot read audit file", "audit_file": str(RECOVERY_AUDIT_FILE)}
+        for line_number, line in enumerate(lines, start=1):
+            if not line.strip():
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                invalid_entries.append({"line": line_number, "error": "invalid JSON"})
+                previous = "INVALID"
+                continue
+            if not isinstance(event, dict):
+                invalid_entries.append({"line": line_number, "error": "not an object"})
+                previous = "INVALID"
+                continue
+            stored_hash = event.get("event_hash")
+            prev_hash = event.get("prev_hash")
+            if prev_hash != previous:
+                invalid_entries.append({"line": line_number, "error": "prev_hash mismatch"})
+            cleaned = {k: v for k, v in event.items() if k != "event_hash"}
+            expected_hash = hashlib.sha256(_audit_canonical(cleaned)).hexdigest()
+            if stored_hash != expected_hash:
+                invalid_entries.append({"line": line_number, "error": "event_hash mismatch"})
+            # Verify global chain first; filter output separately.
+            if not path or event.get("path") == str(Path(path).expanduser()):
+                events.append(event)
+            previous = str(stored_hash or "INVALID")
+    return {
+        "ok": not invalid_entries,
+        "audit_file": str(RECOVERY_AUDIT_FILE),
+        "count": len(events),
+        "invalid_entries": invalid_entries,
+        "previous_hash": previous,
+    }
+
+
 def recover_report(path: str | None = None, limit: int | None = None) -> dict:
     """History of restores + hash before/after + rollback-ready audit. No hiding."""
     events = []
@@ -630,4 +689,5 @@ def recover_report(path: str | None = None, limit: int | None = None) -> dict:
         "restores": events,
         "rollback_ready_count": sum(1 for e in events if e.get("rollback_ready")),
         "original_guaranteed_count": sum(1 for e in events if e.get("original_guaranteed")),
+        "audit_chain": recover_audit_verify(path),
     }

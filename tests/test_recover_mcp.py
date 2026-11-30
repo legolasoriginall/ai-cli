@@ -55,3 +55,8 @@ def test_unknown_method_and_invalid_request():
 def test_tool_execution_error_is_isError_not_crash():
     response = mcp.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "protect", "arguments": {"path": "/nonexistent/file"}}})
     assert response["result"]["isError"] is True
+
+
+def test_mcp_recover_audit_verify():
+    response = mcp.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "recover_audit_verify", "arguments": {}}})
+    assert "content" in response["result"]

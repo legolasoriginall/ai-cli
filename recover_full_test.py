@@ -190,7 +190,9 @@ def recover_full_test(tmp_dir: str | None = None) -> dict:
             assert report["count"] >= 1, "recovery report empty"
             assert report["rollback_ready_count"] >= 1, "rollback-ready audit missing"
             assert any(e.get("hash_before") and e.get("hash_after") for e in report["restores"]), "hash before/after missing"
-            return {"original_guaranteed": True, "rollback_ready": True, "hash_before_after": True, "recover_report": True}
+            assert report["audit_chain"]["ok"] is True, report["audit_chain"]
+            assert rec.recover_audit_verify(str(target))["ok"] is True, "hash-chained restoration audit invalid"
+            return {"original_guaranteed": True, "rollback_ready": True, "hash_before_after": True, "recover_report": True, "hash_chained_audit": True}
 
         _check(checks, "rollback + hash audit", rollback_check)
 
@@ -358,7 +360,7 @@ def recover_full_test(tmp_dir: str | None = None) -> dict:
     failed = [c for c in checks if not c["ok"]]
     return {
         "ok": not failed,
-        "version": "5.14.0",
+        "version": "5.15.0",
         "checks_total": len(checks),
         "checks_passed": len(checks) - len(failed),
         "checks_failed": len(failed),

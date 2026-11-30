@@ -176,3 +176,23 @@ def test_encrypted_backup_roundtrip(tmp_path):
     result2 = ra.decrypt_backup(str(encrypted), "pw", str(decrypted))
     assert result2["ok"] is True
     assert decrypted.read_text() == "secret data"
+
+
+def test_hash_chained_recovery_audit_detects_tampering(tmp_path, monkeypatch):
+    _setup(tmp_path, monkeypatch)
+    f = tmp_path / "audit.txt"
+    f.write_text("original", encoding="utf-8")
+    rec.protect(str(f))
+    f.write_text("damaged", encoding="utf-8")
+    rec.recover(str(f))
+    assert rec.recover_audit_verify(str(f))["ok"] is True
+    assert rec.recover_report(str(f))["audit_chain"]["ok"] is True
+    audit_file = rec.RECOVERY_AUDIT_FILE
+    lines = audit_file.read_text(encoding="utf-8").splitlines()
+    first = __import__("json").loads(lines[0])
+    first["hash_after"] = "0" * 64
+    lines[0] = __import__("json").dumps(first)
+    audit_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    verification = rec.recover_audit_verify(str(f))
+    assert verification["ok"] is False
+    assert any(e["error"] == "event_hash mismatch" for e in verification["invalid_entries"])
