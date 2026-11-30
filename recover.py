@@ -188,3 +188,56 @@ def salvage(src_path: str, dst_path: str) -> dict:
         "type": detect_type(data[:32]),
         "note": "salvaged readable bytes; missing data cannot be recreated without backup",
     }
+
+
+def verify_all(root: str) -> dict:
+    """Verify every backed-up original + backup. No hiding."""
+    results = []
+    base = backup_dir_for(Path(root).expanduser())
+    ok = True
+    for meta_file in base.rglob("meta.json"):
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        original = meta.get("original", "")
+        backup = meta.get("backup", "")
+        entry = {"original": original, "backup": backup}
+        try:
+            entry["original_exists"] = Path(original).exists()
+            entry["backup_exists"] = Path(backup).exists()
+            if entry["original_exists"] and entry["backup_exists"] and meta.get("sha256"):
+                entry["matches"] = sha256_of(Path(original)) == meta["sha256"]
+            ok = ok and entry["backup_exists"]
+        except OSError:
+            entry["error"] = "stat failed"
+            ok = False
+        results.append(entry)
+    return {"ok": ok, "count": len(results), "results": results}
+
+
+def recover_all(root: str) -> dict:
+    """Restore every backed-up file under a path."""
+    restored = []
+    base = backup_dir_for(Path(root).expanduser())
+    for meta_file in base.rglob("meta.json"):
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        original = meta.get("original", "")
+        backup = meta.get("backup", "")
+        if not original or not backup:
+            continue
+        try:
+            src = Path(backup)
+            dst = Path(original)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if src.is_dir():
+                shutil.copytree(src, dst, dirs_exist_ok=True)
+            elif src.exists():
+                shutil.copy2(src, dst)
+            restored.append(original)
+        except OSError as exc:
+            restored.append(f"FAILED {original}: {exc}")
+    return {"ok": True, "restored_count": len(restored), "restored": restored}

@@ -309,7 +309,7 @@ def main() -> int:
             print("Usage: ai perms [list|grant|revoke|system|check] [path] [kind]", file=sys.stderr); return 1
         return 0
 
-    if command in ("protect", "backup", "recover", "verify", "salvage", "backups"):
+    if command in ("protect", "backup", "recover", "verify", "salvage", "backups", "verify-all", "recover-all"):
         import json as _json
         import recover as rec
         try:
@@ -326,6 +326,10 @@ def main() -> int:
                 print(_json.dumps(rec.salvage(sys.argv[2], sys.argv[3]), indent=2, ensure_ascii=False))
             elif command == "backups":
                 print(_json.dumps(rec.list_backups(sys.argv[2]), indent=2, ensure_ascii=False))
+            elif command == "verify-all":
+                print(_json.dumps(rec.verify_all(sys.argv[2]), indent=2, ensure_ascii=False))
+            elif command == "recover-all":
+                print(_json.dumps(rec.recover_all(sys.argv[2]), indent=2, ensure_ascii=False))
         except Exception as exc:  # noqa: BLE001
             print(f"Error: {exc}", file=sys.stderr); return 1
         return 0

@@ -144,6 +144,18 @@ def run_autopilot(
                     context += f"\n[Step {i}] TOOL call failed: {exc}\n[System] Use a real shell command instead.\n"
                     continue
 
+        if response.upper().startswith("PLUGIN "):
+            parts = response.split()
+            pname = parts[1] if len(parts) > 1 else ""
+            try:
+                import plugins as _plug
+                output, code = _plug.run_plugin(pname, parts[2:])
+                result.steps.append(Step(i, command=response, output=output, ok=(code == 0)))
+                context += f"\n[Step {i}] PLUGIN {pname}\n[Output: {output[:500]}]\n"
+                continue
+            except Exception:
+                pass
+
         command = extract_bash_command(response)
         if not command or not valid_command(command):
             result.steps.append(Step(i, command=command, error="invalid command", ok=False))

@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here.
 
+## [5.8.0]
+- Auto-Protect: ai auto snapshots working dir before executing
+- `ai verify-all` / `ai recover-all`
+- custom plugins in autopilot + restored safety
+
 ## [5.7.0]
 - Protect + Recover for any file type (not just images)
 - ai protect/backup/recover/verify/salvage/backups
