@@ -112,6 +112,7 @@ fi
 if [[ "${AI_CLI_SLIM:-1}" == "1" ]]; then
     "$VENV_PY" -m pip uninstall -y -q sympy networkx >/dev/null 2>&1 || true
 fi
+"$VENV_PY" -m pip check
 
 # Install the CLI scripts.
 mkdir -p "$PREFIX/bin" "$LIB_DIR"
