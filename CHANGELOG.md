@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here.
 
+## [5.11.0]
+- Real `ai resume [checkpoint-file] [extra-steps]` for ai auto
+- Atomic checkpoint before every action; PRECHECK / ALLOW / PLUGIN / TOOL / shell / DONE
+- checkpoint restores goal/context/steps/next_step/max_steps/timeout/provider/model
+- success/cancelled checkpoints archived; active checkpoint retained for resume
+- `ai protect --keep N`, `backups-prune`, `backups-gc`, `backups-diff`, `recover-report`
+- scheduled `protect-watch`: polling + hardlinks + retention + optional encryption + `protect-schedule`
+- restoration audit: history, hash before/after, original hash, rollback-ready + rollback version/command
+- honest optional AI inpainting only for damaged images; never claims original guarantee
+- hardened MCP recover-server: notifications, ping, protocol negotiation, invalid params, unknown tools, no crashes
+
 ## [5.10.0]
 - ai recover-server: MCP recovery server (stdio JSON-RPC) exposing protect/backup/recover/verify/salvage/verify_all/recover_all/recover_test
 - ai protect-smart: incremental backup (only re-protect changed files by hash)

@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="5.10.0"
+VERSION="5.11.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -387,10 +387,26 @@ while [[ $# -gt 0 ]]; do
             MODE="grant-system"; shift
             ;;
         protect)
-            MODE="protect"; shift; PROTECT_PATH="${1:-}"; set --
+            MODE="protect"; shift; PROTECT_PATH=""; PROTECT_KEEP=""
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    --keep) [[ -n "${2:-}" ]] || { echo "Error: --keep requires N" >&2; exit 2; }; PROTECT_KEEP="$2"; shift 2 ;;
+                    --keep=*) PROTECT_KEEP="${1#*=}"; shift ;;
+                    *) if [[ -z "$PROTECT_PATH" ]]; then PROTECT_PATH="$1"; else echo "Unexpected argument: $1" >&2; exit 2; fi; shift ;;
+                esac
+            done
+            set --
             ;;
         backup)
-            MODE="protect"; shift; PROTECT_PATH="${1:-}"; set --
+            MODE="protect"; shift; PROTECT_PATH=""; PROTECT_KEEP=""
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    --keep) [[ -n "${2:-}" ]] || { echo "Error: --keep requires N" >&2; exit 2; }; PROTECT_KEEP="$2"; shift 2 ;;
+                    --keep=*) PROTECT_KEEP="${1#*=}"; shift ;;
+                    *) if [[ -z "$PROTECT_PATH" ]]; then PROTECT_PATH="$1"; else echo "Unexpected argument: $1" >&2; exit 2; fi; shift ;;
+                esac
+            done
+            set --
             ;;
         recover)
             MODE="recover"; shift; RECOVER_PATH="${1:-}"; RECOVER_VERSION="${2:-}"; set --
@@ -404,6 +420,18 @@ while [[ $# -gt 0 ]]; do
         backups)
             MODE="backups"; shift; BACKUPS_PATH="${1:-}"; set --
             ;;
+        backups-prune)
+            MODE="backups-prune"; shift; BACKUPS_PRUNE_PATH="${1:-.}"; BACKUPS_KEEP="${2:-10}"; set --
+            ;;
+        backups-gc)
+            MODE="backups-gc"; shift; BACKUPS_GC_ROOT="${1:-}"; BACKUPS_KEEP="${2:-10}"; set --
+            ;;
+        backups-diff)
+            MODE="backups-diff"; shift; BACKUPS_DIFF_PATH="${1:-}"; BACKUPS_LEFT="${2:-}"; BACKUPS_RIGHT="${3:-current}"; set --
+            ;;
+        recover-report)
+            MODE="recover-report"; shift; RECOVER_REPORT_PATH="${1:-}"; RECOVER_REPORT_LIMIT="${2:-}"; set --
+            ;;
         verify-all)
             MODE="verify-all"; shift; VERIFY_ALL_PATH="${1:-.}"; set --
             ;;
@@ -414,7 +442,7 @@ while [[ $# -gt 0 ]]; do
             MODE="reconstruct"; shift; RECON_SRC="${1:-}"; RECON_DST="${2:-}"; RECON_AI="${3:-}"; set --
             ;;
         protect-hard)
-            MODE="protect-hard"; shift; PROTECT_HARD="${1:-}"; set --
+            MODE="protect-hard"; shift; PROTECT_HARD="${1:-}"; PROTECT_HARD_KEEP="${2:-}"; set --
             ;;
         recover-server)
             MODE="recover-server"; shift; set --
@@ -423,7 +451,30 @@ while [[ $# -gt 0 ]]; do
             MODE="protect-smart"; shift; PROTECT_SMART="${1:-.}"; set --
             ;;
         protect-watch)
-            MODE="protect-watch"; shift; WATCH_PATH="${1:-.}"; set --
+            MODE="protect-watch"; shift; WATCH_PATH=""; WATCH_INTERVAL="1"; WATCH_KEEP="10"; WATCH_PASSWORD=""; WATCH_ENCRYPTED_DIR=""; WATCH_PASSWORD_ENV="AI_WATCH_PASSWORD"
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    --interval) WATCH_INTERVAL="${2:-1}"; shift 2 ;;
+                    --interval=*) WATCH_INTERVAL="${1#*=}"; shift ;;
+                    --keep) WATCH_KEEP="${2:-10}"; shift 2 ;;
+                    --keep=*) WATCH_KEEP="${1#*=}"; shift ;;
+                    --encrypt-password) WATCH_PASSWORD="${2:-}"; shift 2 ;;
+                    --encrypt-password=*) WATCH_PASSWORD="${1#*=}"; shift ;;
+                    --encrypted-dir) WATCH_ENCRYPTED_DIR="${2:-}"; shift 2 ;;
+                    --encrypted-dir=*) WATCH_ENCRYPTED_DIR="${1#*=}"; shift ;;
+                    --password-env) WATCH_PASSWORD_ENV="${2:-AI_WATCH_PASSWORD}"; shift 2 ;;
+                    --password-env=*) WATCH_PASSWORD_ENV="${1#*=}"; shift ;;
+                    *) if [[ -z "$WATCH_PATH" ]]; then WATCH_PATH="$1"; else echo "Unexpected argument: $1" >&2; exit 2; fi; shift ;;
+                esac
+            done
+            [[ -z "$WATCH_PATH" ]] && WATCH_PATH="."
+            set --
+            ;;
+        protect-schedule)
+            MODE="protect-schedule"; shift; PROTECT_SCHEDULE_PATH="${1:-.}"; PROTECT_SCHEDULE_CRON="${2:-* * * * *}"; set --
+            ;;
+        resume)
+            MODE="resume_autopilot"; shift; RESUME_CHECKPOINT="${1:-}"; RESUME_STEPS="${2:-12}"; set --
             ;;
         encrypt-backup)
             MODE="encrypt-backup"; shift; ENC_SRC="${1:-}"; ENC_PW="${2:-}"; ENC_DST="${3:-}"; set --
@@ -621,6 +672,7 @@ fi
 
 if [[ "$MODE" == "auto" ]]; then
     "$PYTHON" - "$LIB_DIR" "$PROMPT" "$AUTO_STEPS" "$PROVIDER" "$MODEL" <<'PY'
+import os
 import sys
 sys.path.insert(0, sys.argv[1])
 from autopilot import run_autopilot
@@ -642,7 +694,7 @@ else:
     from ai_engine import batch_generate
     generate = lambda p, system="": batch_generate(model, p, 80, 0.8, 0.95)
 
-result = run_autopilot(goal, generate, max_steps=steps, on_step=on_step)
+result = run_autopilot(goal, generate, max_steps=steps, on_step=on_step, checkpoint_file=os.environ.get('AI_CHECKPOINT_FILE'), provider=provider, model=model)
 print("\n" + result.summary)
 PY
     exit 0
@@ -795,19 +847,26 @@ if [[ "$MODE" == "protect-smart" ]]; then
 fi
 
 if [[ "$MODE" == "protect-hard" ]]; then
-    "$PYTHON" "$HELPER" protect-hard "$PROTECT_HARD"; exit 0
+    if [[ -n "${PROTECT_HARD_KEEP:-}" ]]; then "$PYTHON" "$HELPER" protect-hard "$PROTECT_HARD" "$PROTECT_HARD_KEEP"; else "$PYTHON" "$HELPER" protect-hard "$PROTECT_HARD"; fi
+    exit 0
 fi
 if [[ "$MODE" == "protect-watch" ]]; then
-    "$PYTHON" - "$LIB_DIR" "$WATCH_PATH" <<'PY'
+    "$PYTHON" - "$LIB_DIR" "$WATCH_PATH" "$WATCH_INTERVAL" "$WATCH_KEEP" "$WATCH_PASSWORD" "$WATCH_ENCRYPTED_DIR" "$WATCH_PASSWORD_ENV" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 import recover_advanced as ra
-print(f"Watching {sys.argv[2]} (Ctrl+C to stop)...")
+path, interval, keep, password, encrypted_dir, password_env = sys.argv[2], float(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6], sys.argv[7]
+print(f"Watching {path} (interval={interval}s keep={keep}; hardlink + retention" + (" + encryption" if password or __import__('os').environ.get(password_env) else "") + "; Ctrl+C to stop)...", flush=True)
 try:
-    ra.watch(sys.argv[2], interval=1.0, once=False, callback=lambda changed: bool(changed) or None)
+    ra.watch(path, interval=interval, once=False, keep=keep, encrypt_password=password or None, encrypted_dir=encrypted_dir or None, password_env=password_env)
 except KeyboardInterrupt:
     print("Stopped.")
 PY
+    exit 0
+fi
+if [[ "$MODE" == "protect-schedule" ]]; then
+    # Emits a cron schedule; protect-watch is also a self-scheduling poller.
+    printf '%s %s protect-watch %s\n' "$PROTECT_SCHEDULE_CRON" "$0" "$(printf '%q' "$PROTECT_SCHEDULE_PATH")"
     exit 0
 fi
 if [[ "$MODE" == "encrypt-backup" ]]; then
@@ -820,6 +879,20 @@ if [[ "$MODE" == "recover-test" ]]; then
     "$PYTHON" "$HELPER" recover-test "$RECOVER_TEST_DIR"; exit 0
 fi
 
+if [[ "$MODE" == "backups-prune" ]]; then
+    "$PYTHON" "$HELPER" backups-prune "$BACKUPS_PRUNE_PATH" "$BACKUPS_KEEP"; exit 0
+fi
+if [[ "$MODE" == "backups-gc" ]]; then
+    "$PYTHON" "$HELPER" backups-gc "${BACKUPS_GC_ROOT:-}" "$BACKUPS_KEEP"; exit 0
+fi
+if [[ "$MODE" == "backups-diff" ]]; then
+    [[ -z "$BACKUPS_DIFF_PATH" ]] && { echo "Usage: ai backups-diff <path> [left] [right]" >&2; exit 2; }
+    "$PYTHON" "$HELPER" backups-diff "$BACKUPS_DIFF_PATH" "${BACKUPS_LEFT:-}" "$BACKUPS_RIGHT"; exit 0
+fi
+if [[ "$MODE" == "recover-report" ]]; then
+    "$PYTHON" "$HELPER" recover-report "${RECOVER_REPORT_PATH:-}" "${RECOVER_REPORT_LIMIT:-}"; exit 0
+fi
+
 if [[ "$MODE" == "verify-all" ]]; then
     "$PYTHON" "$HELPER" verify-all "$VERIFY_ALL_PATH"; exit 0
 fi
@@ -828,8 +901,9 @@ if [[ "$MODE" == "recover-all" ]]; then
 fi
 
 if [[ "$MODE" == "protect" ]]; then
-    [[ -z "$PROTECT_PATH" ]] && { echo "Usage: ai protect <path>" >&2; exit 2; }
-    "$PYTHON" "$HELPER" protect "$PROTECT_PATH"; exit 0
+    [[ -z "$PROTECT_PATH" ]] && { echo "Usage: ai protect <path> [--keep N]" >&2; exit 2; }
+    if [[ -n "${PROTECT_KEEP:-}" ]]; then "$PYTHON" "$HELPER" protect "$PROTECT_PATH" "$PROTECT_KEEP"; else "$PYTHON" "$HELPER" protect "$PROTECT_PATH"; fi
+    exit 0
 fi
 if [[ "$MODE" == "recover" ]]; then
     [[ -z "$RECOVER_PATH" ]] && { echo "Usage: ai recover <path> [version]" >&2; exit 2; }
@@ -982,6 +1056,56 @@ elif action in ("delete", "rm"):
     print(f"Deleted: {name}" if delete_session(name) else f"Session '{name}' not found")
 else:
     print("Usage: ai session [list|show|delete] [name]")
+PY
+    exit 0
+fi
+
+if [[ "$MODE" == "resume_autopilot" ]]; then
+    "$PYTHON" - "$LIB_DIR" "${RESUME_CHECKPOINT:-}" "${RESUME_STEPS:-12}" "$PROVIDER" "$MODEL" <<'PY'
+import os
+import sys
+sys.path.insert(0, sys.argv[1])
+from autopilot import run_autopilot
+from recover_advanced import load_checkpoint
+
+checkpoint_file = sys.argv[2] or os.environ.get('AI_CHECKPOINT_FILE') or os.path.expanduser('~/.ai-cli/checkpoint.json')
+extra_steps = int(sys.argv[3] or '12')
+provider = sys.argv[4]
+model = sys.argv[5]
+saved = load_checkpoint(name='autopilot', checkpoint_file=checkpoint_file)
+if not saved:
+    print(f"No autopilot checkpoint found: {checkpoint_file}", file=sys.stderr)
+    sys.exit(2)
+
+def on_step(step):
+    status = "OK" if step.ok else "FAIL"
+    print(f"[{step.number}] {status} $ {step.command or step.error}", flush=True)
+    if step.output:
+        print("  " + step.output[:200].replace("\n", "\n  "), flush=True)
+
+provider = saved.get('provider', provider) or provider
+model = saved.get('model', model) or model
+if provider == "opencode" or model.startswith("opencode/"):
+    from opencode_provider import generate as gen
+    generate = lambda p, system="": gen(p, model=model, system=system)
+else:
+    from ai_engine import batch_generate
+    generate = lambda p, system="": batch_generate(model, p, 80, 0.8, 0.95)
+
+result = run_autopilot(
+    saved.get('goal', ''),
+    generate,
+    max_steps=extra_steps,
+    timeout=int(saved.get('timeout', 120) or 120),
+    on_step=on_step,
+    checkpoint_file=checkpoint_file,
+    resume=True,
+    extra_steps=extra_steps,
+    provider=provider,
+    model=model,
+)
+print("\n" + result.summary)
+sys.exit(0 if result.done else 1)
 PY
     exit 0
 fi

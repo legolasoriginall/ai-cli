@@ -309,14 +309,16 @@ def main() -> int:
             print("Usage: ai perms [list|grant|revoke|system|check] [path] [kind]", file=sys.stderr); return 1
         return 0
 
-    if command in ("protect", "backup", "recover", "verify", "salvage", "backups", "verify-all", "recover-all", "protect-smart"):
+    if command in ("protect", "backup", "recover", "verify", "salvage", "backups", "verify-all", "recover-all", "protect-smart", "backups-prune", "backups-gc", "backups-diff", "recover-report"):
         import json as _json
         import recover as rec
         try:
             if command == "protect":
-                print(_json.dumps(rec.protect(sys.argv[2]), indent=2, ensure_ascii=False))
+                keep = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None
+                print(_json.dumps(rec.protect(sys.argv[2], keep=keep), indent=2, ensure_ascii=False))
             elif command == "backup":
-                print(_json.dumps(rec.protect(sys.argv[2]), indent=2, ensure_ascii=False))
+                keep = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None
+                print(_json.dumps(rec.protect(sys.argv[2], keep=keep), indent=2, ensure_ascii=False))
             elif command == "recover":
                 version = int(sys.argv[3]) if len(sys.argv) > 3 else None
                 print(_json.dumps(rec.recover(sys.argv[2], version), indent=2, ensure_ascii=False))
@@ -332,6 +334,21 @@ def main() -> int:
                 print(_json.dumps(rec.protect_smart(sys.argv[2]), indent=2, ensure_ascii=False))
             elif command == "recover-all":
                 print(_json.dumps(rec.recover_all(sys.argv[2]), indent=2, ensure_ascii=False))
+            elif command == "backups-prune":
+                keep = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else 10
+                print(_json.dumps(rec.backups_prune(sys.argv[2], keep=keep), indent=2, ensure_ascii=False))
+            elif command == "backups-gc":
+                keep = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else 10
+                root = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else None
+                print(_json.dumps(rec.backups_gc(root, keep=keep), indent=2, ensure_ascii=False))
+            elif command == "backups-diff":
+                left = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else None
+                right = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] else "current"
+                print(_json.dumps(rec.backups_diff(sys.argv[2], left=left, right=right), indent=2, ensure_ascii=False))
+            elif command == "recover-report":
+                path = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else None
+                limit = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None
+                print(_json.dumps(rec.recover_report(path, limit=limit), indent=2, ensure_ascii=False))
         except Exception as exc:  # noqa: BLE001
             print(f"Error: {exc}", file=sys.stderr); return 1
         return 0
@@ -344,14 +361,18 @@ def main() -> int:
                 ai_inpaint = len(sys.argv) > 4 and sys.argv[4] == "ai"
                 print(_json.dumps(ra.reconstruct(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None, ai_inpaint=ai_inpaint), indent=2, ensure_ascii=False))
             elif command == "protect-hard":
-                print(_json.dumps(ra.protect_hardlinked(sys.argv[2]), indent=2, ensure_ascii=False))
+                keep = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None
+                print(_json.dumps(ra.protect_hardlinked(sys.argv[2], keep=keep), indent=2, ensure_ascii=False))
             elif command == "checkpoint":
-                ra.checkpoint(_json.loads(sys.argv[2] if len(sys.argv) > 2 else "{}"))
+                checkpoint_file = sys.argv[3] if len(sys.argv) > 3 else None
+                ra.checkpoint(_json.loads(sys.argv[2] if len(sys.argv) > 2 else "{}"), checkpoint_file=checkpoint_file)
                 print("checkpoint saved")
             elif command == "checkpoint-load":
-                print(_json.dumps(ra.load_checkpoint() or {}, indent=2, ensure_ascii=False))
+                checkpoint_file = sys.argv[2] if len(sys.argv) > 2 else None
+                print(_json.dumps(ra.load_checkpoint(checkpoint_file=checkpoint_file) or {}, indent=2, ensure_ascii=False))
             elif command == "checkpoint-clear":
-                ra.clear_checkpoint(); print("checkpoint cleared")
+                checkpoint_file = sys.argv[2] if len(sys.argv) > 2 else None
+                ra.clear_checkpoint(checkpoint_file=checkpoint_file); print("checkpoint cleared")
             elif command == "encrypt":
                 print(_json.dumps(ra.encrypt_backup(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None), indent=2))
             elif command == "decrypt":

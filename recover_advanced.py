@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 from recover import (
+    backups_prune,
     backup_dir_for,
     protect,
     recover,
@@ -36,12 +37,15 @@ def reconstruct(src_path: str, dst_path: str | None = None, ai_inpaint: bool = F
     src = Path(src_path).expanduser()
     dst = Path(dst_path).expanduser() if dst_path else src
 
-    # 1. backup recovery first
+    # 1. backup recovery first — exact original if retained backup matches.
     backups = list_backups(str(src))
     if backups:
         r = recover(str(src))
         if r.get("ok"):
-            return {"ok": True, "method": "backup", "restored": str(dst), **r}
+            if src != dst:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+            return {"ok": True, "method": "backup", **r, "restored": str(dst)}
 
     # salvage readable bytes
     try:
@@ -51,46 +55,65 @@ def reconstruct(src_path: str, dst_path: str | None = None, ai_inpaint: bool = F
 
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_bytes(data)
-    out = {"ok": True, "method": "salvage", "read_bytes": len(data), "note": "missing data cannot be recreated without backup"}
+    out = {
+        "ok": True,
+        "method": "salvage",
+        "read_bytes": len(data),
+        "note": "missing data cannot be recreated without backup",
+        "original_guaranteed": False,
+    }
 
-    # 2. AI inpainting for damaged images (best-effort, honest)
-    if ai_inpaint and _is_image(dst):
+    # 2. Optional AI inpainting ONLY for damaged images. Always honest.
+    if ai_inpaint and _is_damaged_image(dst):
         inpainted = _ai_inpaint(dst)
         if inpainted:
             out["method"] = "ai-inpaint"
-            out["note"] = "AI reconstruction is plausible, NOT guaranteed original"
+        out["note"] = "AI reconstruction is plausible, NOT guaranteed original"
+        out["original_guaranteed"] = False
+        out["warning"] = "AI inpainting cannot prove restoration of original pixels/data; original guarantee is only retained-backup recovery"
     return out
 
 
-def _is_image(path: Path) -> bool:
+def _is_damaged_image(path: Path) -> bool:
+    """True only for image-like files that are damaged/unreadable/truncated."""
     try:
-        from PIL import Image
-        Image.open(path)
-        return True
+        from PIL import Image, ImageFile
+
+        # A damaged image is exactly where optional inpainting may help.
+        ImageFile.LOAD_TRUNCATED_IMAGES = True
+        with Image.open(path) as img:
+            img.verify()
+        with Image.open(path) as img:
+            img.load()
+        # PIL can load some truncated images; retained verify() truncation still says damaged.
+        return verify(str(path)).get("ok") is False
     except Exception:  # noqa: BLE001
-        return False
+        return True
 
 
 def _ai_inpaint(image_path: Path) -> bool:
-    """Best-effort AI inpainting using a Hugging Face inpainting pipeline.
+    """Best-effort optional AI inpainting; gracefully no-ops if unavailable.
 
-    Requires Pillow + an inpainting model. Gracefully no-ops if unavailable.
-    Not guaranteed to restore original pixels.
+    Requires Pillow + a Hugging Face inpainting model. `AI_INPAINT_MODEL` selects model.
+    Not guaranteed to restore original pixels; caller always warns.
     """
     try:
-        from PIL import Image
+        from PIL import Image, ImageFile
         from transformers import pipeline  # type: ignore
 
-        img = Image.open(image_path).convert("RGB")
-        # Simple mask: assume right half may be damaged; full manual mask not inferable.
-        # This is best-effort and documented as not-original.
+        ImageFile.LOAD_TRUNCATED_IMAGES = True
+        with Image.open(image_path) as opened:
+            img = opened.convert("RGB")
+            img.load()
+
+        # No reliable knowledge of which pixels are missing. Full-image mask is honest best-effort.
+        mask = Image.new("L", img.size, 255)
         inpaint = pipeline(
             "image-inpainting",
             model=os.environ.get("AI_INPAINT_MODEL", "runwayml/stable-diffusion-inpainting"),
         )
-        out = inpaint(prompt="reconstruct damaged image", image=img)
-        # save result
-        result_image = out[0].get("image") or out[0]
+        out = inpaint(prompt="reconstruct damaged image", image=img, mask_image=mask)
+        result_image = out[0].get("image") or out[0] if out and isinstance(out[0], dict) else out[0]
         if hasattr(result_image, "save"):
             result_image.save(image_path)
             return True
@@ -101,13 +124,36 @@ def _ai_inpaint(image_path: Path) -> bool:
 
 # ---------- 2. Continuous real-time protection (pure-Python polling) ----------
 
-def watch(path: str, interval: float = 1.0, once: bool = False, callback=None) -> None:
-    """Watch a directory; auto versioned-backup any changed/new file.
+def _prune_encrypted(directory: Path, keep: int) -> None:
+    """Retention for encrypted scheduled backups."""
+    if keep < 1 or not directory.exists():
+        return
+    files = sorted(directory.glob("*.enc"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for old in files[keep:]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
 
-    Pure-Python polling (no inotifywait). Stops when callback returns True.
+
+def watch(
+    path: str,
+    interval: float = 1.0,
+    once: bool = False,
+    callback=None,
+    keep: int = 10,
+    encrypt_password: str | None = None,
+    encrypted_dir: str | os.PathLike | None = None,
+    password_env: str = "AI_WATCH_PASSWORD",
+) -> None:
+    """Watch a directory; auto versioned hardlinked backup any changed/new file.
+
+    Scheduled protection combines hardlinks + retention + optional encryption.
+    Password comes from arg or env `AI_WATCH_PASSWORD`, never stored.
     """
     root = Path(path).expanduser()
     known = {}
+    keep = max(1, int(keep))
 
     def snapshot_once():
         nonlocal known
@@ -123,18 +169,21 @@ def watch(path: str, interval: float = 1.0, once: bool = False, callback=None) -
             except OSError:
                 continue
         changed = [name for name, meta in current.items() if known.get(name) != meta]
-        removed = [name for name in known if name not in current]
         if known:
             for name in changed:
                 try:
-                    protect_hardlinked(name)
+                    meta = protect_hardlinked(name, keep=keep)
+                    password = encrypt_password or os.environ.get(password_env)
+                    if password:
+                        key = backup_dir_for(Path(name))
+                        enc_dir = Path(encrypted_dir).expanduser() if encrypted_dir else key / "_encrypted"
+                        enc_dir.mkdir(parents=True, exist_ok=True)
+                        encrypted_name = f"{meta['version']}-{Path(name).name}.enc"
+                        result = encrypt_backup(meta["backup"], password, str(enc_dir / encrypted_name))
+                        if result.get("ok"):
+                            _prune_encrypted(enc_dir, keep)
                 except Exception:  # noqa: BLE001
                     pass
-            for name in removed:
-                # file removed; backup already preserved
-                pass
-            if changed and callback:
-                callback(changed)
         known = current
         return changed
 
@@ -142,7 +191,7 @@ def watch(path: str, interval: float = 1.0, once: bool = False, callback=None) -
     if once:
         return
     while True:
-        time.sleep(interval)
+        time.sleep(max(0.05, float(interval)))
         changed = snapshot_once()
         if callback and callback(changed) is True:
             break
@@ -150,14 +199,17 @@ def watch(path: str, interval: float = 1.0, once: bool = False, callback=None) -
 
 # ---------- 3. Space-efficient versioning (hard-linked, rsnapshot-style) ----------
 
-def protect_hardlinked(path: str) -> dict:
+def protect_hardlinked(path: str, keep: int | None = None) -> dict:
     """Versioned backup that hard-links unchanged files to save disk space."""
     src = Path(path).expanduser()
     if not src.is_file():
-        return protect(str(src))
+        return protect(str(src), keep=keep)
 
     key = backup_dir_for(src)
-    version = int(time.time() * 1000)
+    key.mkdir(parents=True, exist_ok=True)
+    version = time.time_ns()
+    while (key / str(version)).exists():
+        version += 1
     dest_dir = key / str(version)
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / src.name
@@ -165,20 +217,19 @@ def protect_hardlinked(path: str) -> dict:
     data_hash = sha256_of(src)
     # Find an existing identical backup and hard-link to it instead of copying.
     existing = None
-    if key.exists():
-        for vdir in key.iterdir():
-            if vdir.name == str(version):
+    for vdir in key.iterdir():
+        if vdir == dest_dir or not vdir.is_dir():
+            continue
+        meta_f = vdir / "meta.json"
+        candidate = vdir / src.name
+        if meta_f.exists() and candidate.exists():
+            try:
+                meta = json.loads(meta_f.read_text(encoding="utf-8"))
+                if meta.get("sha256") == data_hash:
+                    existing = candidate
+                    break
+            except (OSError, ValueError):
                 continue
-            meta_f = vdir / "meta.json"
-            candidate = vdir / src.name
-            if meta_f.exists() and candidate.exists():
-                try:
-                    meta = json.loads(meta_f.read_text(encoding="utf-8"))
-                    if meta.get("sha256") == data_hash:
-                        existing = candidate
-                        break
-                except (OSError, ValueError):
-                    continue
 
     if existing is not None:
         os.link(existing, dest)
@@ -196,6 +247,8 @@ def protect_hardlinked(path: str) -> dict:
         "method": method,
     }
     (dest_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    if keep is not None:
+        backups_prune(str(src), keep=max(1, int(keep)))
     return meta
 
 
@@ -222,29 +275,58 @@ CHECKPOINT_FILE = Path(
 )
 
 
-def checkpoint(state: dict, name: str = "autopilot") -> None:
-    CHECKPOINT_FILE.parent.mkdir(parents=True, exist_ok=True)
+def checkpoint(state: dict, name: str = "autopilot", checkpoint_file: str | os.PathLike | None = None) -> dict:
+    """Write a checkpoint atomically. Returns the serialized checkpoint."""
+    path = Path(checkpoint_file).expanduser() if checkpoint_file else CHECKPOINT_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
     data = {"name": name, "timestamp": int(time.time()), "state": state}
-    CHECKPOINT_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp = path.with_name(path.name + f".tmp.{os.getpid()}.{time.time_ns()}")
+    try:
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+    return data
 
 
-def load_checkpoint(name: str = "autopilot") -> dict | None:
-    if not CHECKPOINT_FILE.exists():
+def load_checkpoint(name: str = "autopilot", checkpoint_file: str | os.PathLike | None = None) -> dict | None:
+    path = Path(checkpoint_file).expanduser() if checkpoint_file else CHECKPOINT_FILE
+    if not path.exists():
         return None
     try:
-        data = json.loads(CHECKPOINT_FILE.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
         if data.get("name") != name:
             return None
-        return data.get("state")
+        state = data.get("state")
+        return state if isinstance(state, dict) else None
     except (OSError, ValueError):
         return None
 
 
-def clear_checkpoint() -> None:
+def clear_checkpoint(checkpoint_file: str | os.PathLike | None = None) -> None:
+    path = Path(checkpoint_file).expanduser() if checkpoint_file else CHECKPOINT_FILE
     try:
-        CHECKPOINT_FILE.unlink()
+        path.unlink()
     except OSError:
         pass
+
+
+def archive_checkpoint(status: str = "done", checkpoint_file: str | os.PathLike | None = None) -> str | None:
+    """Archive active checkpoint instead of silently deleting history."""
+    path = Path(checkpoint_file).expanduser() if checkpoint_file else CHECKPOINT_FILE
+    if not path.exists():
+        return None
+    stamp = time.time_ns()
+    safe_status = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in status) or "archived"
+    target = path.with_name(f"{path.stem}.{safe_status}.{stamp}{path.suffix or '.json'}")
+    try:
+        os.replace(path, target)
+        return str(target)
+    except OSError:
+        return None
 
 
 # ---------- 5. Encrypted backups (openssl, honest key handling) ----------
