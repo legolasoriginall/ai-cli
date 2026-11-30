@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented here.
 
+## [5.13.0]
+- scheduled CI `recover-full`: `ai recover-test --full` on cron 03:17 UTC
+- `workflow_dispatch`, isolated sandbox, Pillow, no external inpainting model required
+
 ## [5.12.0]
 - `ai recover-test --full [dir]`: isolated end-to-end self-test
 - cancellation + resume, rollback, retention, encrypted backup, hardlinks, directory restore, corrupted image, optional inpainting, MCP

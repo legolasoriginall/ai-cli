@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
 
 jobs:
   check:
@@ -26,3 +29,18 @@ jobs:
         run: |
           python3 -m pip install -q pytest
           python3 -m pytest -q tests
+
+
+  recover-full:
+    needs: check
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install optional image support
+        run: python3 -m pip install -q pillow
+      - name: Full isolated recovery self-test
+        run: bash ai recover-test --full "$RUNNER_TEMP"
