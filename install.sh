@@ -3,7 +3,41 @@
 # Uses an isolated virtualenv to avoid PEP 668 and system package conflicts.
 set -euo pipefail
 
-SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Support local `bash install.sh`, `./install.sh`, and `curl ... | bash`.
+# When stdin is the script, BASH_SOURCE may be unset/empty; never expand it unsafely.
+SCRIPT_PATH="${BASH_SOURCE[0]:-}"
+SCRIPT_DIR=""
+if [[ -n "$SCRIPT_PATH" && -f "$SCRIPT_PATH" ]]; then
+    SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
+fi
+
+TEMP_SOURCE=""
+cleanup_source() {
+    if [[ -n "$TEMP_SOURCE" && -d "$TEMP_SOURCE" ]]; then
+        rm -rf "$TEMP_SOURCE"
+    fi
+}
+trap cleanup_source EXIT
+
+if [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/ai" && -f "$SCRIPT_DIR/ai_engine.py" && -f "$SCRIPT_DIR/install.sh" ]]; then
+    SOURCE_DIR="$SCRIPT_DIR"
+else
+    # `curl -fsSL .../install.sh | bash` has no local source tree.
+    # Download the real repository archive; never pretend CWD contains ai-cli.
+    command -v curl >/dev/null 2>&1 || { echo "Error: curl is required for piped installation." >&2; exit 1; }
+    command -v tar >/dev/null 2>&1 || { echo "Error: tar is required for piped installation." >&2; exit 1; }
+    REPO_URL="${AI_CLI_REPO_URL:-https://github.com/legolasoriginall/ai-cli}"
+    REPO_REF="${AI_CLI_REPO_REF:-main}"
+    REPO_URL="${REPO_URL%/}"
+    ARCHIVE_URL="${AI_CLI_REPO_ARCHIVE_URL:-$REPO_URL/archive/refs/heads/$REPO_REF.tar.gz}"
+    TEMP_SOURCE="$(mktemp -d "${TMPDIR:-/tmp}/ai-cli-install.XXXXXX")"
+    SOURCE_DIR="$TEMP_SOURCE/src"
+    mkdir -p "$SOURCE_DIR"
+    echo "Downloading ai-cli source: $ARCHIVE_URL"
+    curl -fsSL "$ARCHIVE_URL" -o "$TEMP_SOURCE/archive.tar.gz"
+    tar -xzf "$TEMP_SOURCE/archive.tar.gz" -C "$SOURCE_DIR" --strip-components=1
+fi
+
 PREFIX="${PREFIX:-/usr/local}"
 
 if [[ "$(id -u)" -ne 0 && "$PREFIX" == "/usr/local" ]]; then
@@ -75,10 +109,10 @@ fi
 
 # Install the CLI scripts.
 mkdir -p "$PREFIX/bin" "$LIB_DIR"
-for f in ai ai_engine.py ai_utils.py linux_expert.py linux_kb.py ai_server.py ai_client.py; do
-    if [[ -f "$SOURCE_DIR/$f" ]]; then
-        install -m 0644 "$SOURCE_DIR/$f" "$LIB_DIR/$f"
-    fi
+# Install every Python module; current ai-helper/recovery/provider modules are required.
+for py in "$SOURCE_DIR"/*.py; do
+    [[ -f "$py" ]] || continue
+    install -m 0644 "$py" "$LIB_DIR/$(basename "$py")"
 done
 install -m 0755 "$SOURCE_DIR/ai" "$PREFIX/bin/ai"
 

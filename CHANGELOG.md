@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here.
 
+## [5.16.0]
+- fixed `curl .../install.sh | bash`: safe `BASH_SOURCE`, remote repo archive, no `set -u` crash
+- support `AI_CLI_REPO_URL`, `AI_CLI_REPO_REF`, `AI_CLI_REPO_ARCHIVE_URL`, `AI_ENV_FILE`
+- install every Python module; custom `PREFIX` env detection
+
 ## [5.15.0]
 - advanced append-only hash-chained restoration audit
 - `ai recover-audit-verify`, `recover_report.audit_chain`, MCP `recover_audit_verify`

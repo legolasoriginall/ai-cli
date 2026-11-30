@@ -2,10 +2,18 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="5.15.0"
+VERSION="5.16.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
-if [[ -f /usr/local/lib/ai/env.sh ]]; then
+AI_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+AI_ENV_FILE="${AI_ENV_FILE:-}"
+if [[ -n "$AI_ENV_FILE" && -f "$AI_ENV_FILE" ]]; then
+    # shellcheck disable=SC1091
+    source "$AI_ENV_FILE"
+elif [[ -f "$AI_SELF_DIR/../lib/ai/env.sh" ]]; then
+    # shellcheck disable=SC1091
+    source "$AI_SELF_DIR/../lib/ai/env.sh"
+elif [[ -f /usr/local/lib/ai/env.sh ]]; then
     # shellcheck disable=SC1091
     source /usr/local/lib/ai/env.sh
 elif [[ -f "$HOME/.local/lib/ai/env.sh" ]]; then
@@ -24,6 +32,10 @@ if [[ -z "$ENGINE" ]]; then
         ENGINE=/usr/local/lib/ai/ai_engine.py
     elif [[ -f "$HOME/.local/lib/ai/ai_engine.py" ]]; then
         ENGINE="$HOME/.local/lib/ai/ai_engine.py"
+    elif [[ -f "$AI_SELF_DIR/../lib/ai/ai_engine.py" ]]; then
+        ENGINE="$AI_SELF_DIR/../lib/ai/ai_engine.py"
+    elif [[ -f "$AI_SELF_DIR/ai_engine.py" ]]; then
+        ENGINE="$AI_SELF_DIR/ai_engine.py"
     elif [[ -f "$(dirname "$0")/ai_engine.py" ]]; then
         ENGINE="$(dirname "$0")/ai_engine.py"
     else
