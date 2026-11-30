@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## [5.7.0]
+- Protect + Recover for any file type (not just images)
+- ai protect/backup/recover/verify/salvage/backups
+- Snapshots before change + restore to original + integrity check
+- Pure-Python magic-byte detection, truncation checks, hash match
+- Honest: truly-lost data cannot be restored without backup; salvage readable bytes
+
 ## [5.6.0]
 - Explicit permission system for system folders (~/.ai-cli/permissions.json)
 - `ai grant`, `ai revoke`, `ai grant-system`, `ai perms`

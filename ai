@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="5.6.0"
+VERSION="5.7.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -386,6 +386,24 @@ while [[ $# -gt 0 ]]; do
         grant-system)
             MODE="grant-system"; shift
             ;;
+        protect)
+            MODE="protect"; shift; PROTECT_PATH="${1:-}"; set --
+            ;;
+        backup)
+            MODE="protect"; shift; PROTECT_PATH="${1:-}"; set --
+            ;;
+        recover)
+            MODE="recover"; shift; RECOVER_PATH="${1:-}"; RECOVER_VERSION="${2:-}"; set --
+            ;;
+        verify)
+            MODE="verify"; shift; VERIFY_PATH="${1:-}"; set --
+            ;;
+        salvage)
+            MODE="salvage"; shift; SALVAGE_SRC="${1:-}"; SALVAGE_DST="${2:-}"; set --
+            ;;
+        backups)
+            MODE="backups"; shift; BACKUPS_PATH="${1:-}"; set --
+            ;;
         perms)
             MODE="perms"; shift
             PERMS_ACTION="${1:-list}"; PERMS_PATH="${2:-}"; PERMS_KIND="${3:-read}"; set --
@@ -732,6 +750,27 @@ if [[ -n "$INPUT_FILE" ]]; then
         echo "Error: file not found: $INPUT_FILE" >&2
         exit 2
     fi
+fi
+
+if [[ "$MODE" == "protect" ]]; then
+    [[ -z "$PROTECT_PATH" ]] && { echo "Usage: ai protect <path>" >&2; exit 2; }
+    "$PYTHON" "$HELPER" protect "$PROTECT_PATH"; exit 0
+fi
+if [[ "$MODE" == "recover" ]]; then
+    [[ -z "$RECOVER_PATH" ]] && { echo "Usage: ai recover <path> [version]" >&2; exit 2; }
+    if [[ -n "$RECOVER_VERSION" ]]; then "$PYTHON" "$HELPER" recover "$RECOVER_PATH" "$RECOVER_VERSION"; else "$PYTHON" "$HELPER" recover "$RECOVER_PATH"; fi
+    exit 0
+fi
+if [[ "$MODE" == "verify" ]]; then
+    [[ -z "$VERIFY_PATH" ]] && { echo "Usage: ai verify <path>" >&2; exit 2; }
+    "$PYTHON" "$HELPER" verify "$VERIFY_PATH"; exit 0
+fi
+if [[ "$MODE" == "salvage" ]]; then
+    [[ -z "$SALVAGE_SRC" || -z "$SALVAGE_DST" ]] && { echo "Usage: ai salvage <src> <dst>" >&2; exit 2; }
+    "$PYTHON" "$HELPER" salvage "$SALVAGE_SRC" "$SALVAGE_DST"; exit 0
+fi
+if [[ "$MODE" == "backups" ]]; then
+    "$PYTHON" "$HELPER" backups "$BACKUPS_PATH"; exit 0
 fi
 
 if [[ "$MODE" == "grant" ]]; then

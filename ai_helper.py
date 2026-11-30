@@ -309,6 +309,27 @@ def main() -> int:
             print("Usage: ai perms [list|grant|revoke|system|check] [path] [kind]", file=sys.stderr); return 1
         return 0
 
+    if command in ("protect", "backup", "recover", "verify", "salvage", "backups"):
+        import json as _json
+        import recover as rec
+        try:
+            if command == "protect":
+                print(_json.dumps(rec.protect(sys.argv[2]), indent=2, ensure_ascii=False))
+            elif command == "backup":
+                print(_json.dumps(rec.protect(sys.argv[2]), indent=2, ensure_ascii=False))
+            elif command == "recover":
+                version = int(sys.argv[3]) if len(sys.argv) > 3 else None
+                print(_json.dumps(rec.recover(sys.argv[2], version), indent=2, ensure_ascii=False))
+            elif command == "verify":
+                print(_json.dumps(rec.verify(sys.argv[2]), indent=2, ensure_ascii=False))
+            elif command == "salvage":
+                print(_json.dumps(rec.salvage(sys.argv[2], sys.argv[3]), indent=2, ensure_ascii=False))
+            elif command == "backups":
+                print(_json.dumps(rec.list_backups(sys.argv[2]), indent=2, ensure_ascii=False))
+        except Exception as exc:  # noqa: BLE001
+            print(f"Error: {exc}", file=sys.stderr); return 1
+        return 0
+
     print(f"Unknown command: {command}", file=sys.stderr)
     return 2
 
