@@ -9,6 +9,8 @@ Usage:
 
 Commands:
     running              -> exit 0 if server is up, 1 otherwise
+    guard <cmd> [yes] [mode] -> permission + dangerous-command gate
+    audit-shell <cmd> <code> [mode] -> record an executed command (stdin = output)
     generate args...     -> generate via server (JSON payload or positional args)
     extract              -> read stdin, print extracted bash command
     summarize            -> read stdin, print trimmed output
@@ -37,6 +39,58 @@ def main() -> int:
         return 2
 
     command = sys.argv[1]
+
+    # Shared safety gate for `ai agent` and `ai linux`: the same permission
+    # policy, dangerous-command confirmation and audit trail as autopilot.
+    if command == "guard":
+        import audit
+        import permissions
+        from autopilot import confirm_dangerous, dangerous_reason
+
+        cmd = sys.argv[2] if len(sys.argv) > 2 else ""
+        assume_yes = len(sys.argv) > 3 and sys.argv[3] == "1"
+        source = sys.argv[4] if len(sys.argv) > 4 else "agent"
+        if not cmd.strip():
+            print("blocked: empty command", file=sys.stderr)
+            return 3
+
+        policy = permissions.check_command(cmd)
+        violations = "; ".join(
+            f"{item['path']} ({item['kind']})" for item in policy["violations"]
+        )
+        if violations:
+            reason = f"path access not granted: {violations}"
+            audit.record("blocked", cmd, ok=False, meta={"reason": reason, "source": source})
+            print(f"blocked: {reason}", file=sys.stderr)
+            return 3
+
+        danger = dangerous_reason(cmd)
+        if danger and not confirm_dangerous(cmd, danger, assume_yes=assume_yes):
+            reason = f"dangerous command not confirmed: {danger}"
+            audit.record("blocked", cmd, ok=False, meta={"reason": reason, "source": source})
+            print(f"blocked: {reason}", file=sys.stderr)
+            return 3
+
+        audit.record("allow", cmd, meta={"dangerous": danger, "source": source})
+        return 0
+
+    if command == "audit-shell":
+        import audit
+
+        cmd = sys.argv[2] if len(sys.argv) > 2 else ""
+        try:
+            code = int(sys.argv[3]) if len(sys.argv) > 3 else 0
+        except ValueError:
+            code = 1
+        source = sys.argv[4] if len(sys.argv) > 4 else "agent"
+        output = sys.stdin.read()
+        audit.record(
+            "shell",
+            cmd,
+            ok=(code == 0),
+            meta={"exit": code, "output": output[:500], "source": source},
+        )
+        return 0
 
     if command == "running":
         return 0 if is_running() else 1

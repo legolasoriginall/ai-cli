@@ -15,11 +15,14 @@ Checkpointing:
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+import audit
+import permissions
 from ai_utils import extract_bash_command
 
 AUTO_SYSTEM = """You are an autonomous Linux agent. Complete the user's goal with NO user interaction.
@@ -41,7 +44,7 @@ def valid_command(command: str) -> bool:
     if not first:
         return False
     # A real command starts with an executable name (no spaces/punctuation).
-    if not __import__("re").fullmatch(r"[a-zA-Z0-9_./-]+", first):
+    if not re.fullmatch(r"[a-zA-Z0-9_./-]+", first):
         return False
     lowered = command.lower()
     if lowered.startswith(("show me", "for your", "here is", "the output", "i need", "please", "you should")):
@@ -49,6 +52,101 @@ def valid_command(command: str) -> bool:
     if "?" in command and not command.startswith(("grep", "echo", "printf")):
         return False
     return True
+
+
+_CRITICAL_ROOTS = (
+    "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot",
+    "/dev", "/proc", "/sys", "/var", "/opt",
+)
+def _is_critical_path(token: str) -> bool:
+    value = token.strip("\"'")
+    if value in ("/", "/*", "~", "~/", "$HOME", "${HOME}", ".", "..", "./*", "*", "/."):
+        return True
+    value = os.path.expanduser(os.path.expandvars(value))
+    if any(value == root or value.startswith(root + "/") for root in _CRITICAL_ROOTS):
+        return True
+    if value in ("/home", "/home/") or re.fullmatch(r"/home/[^/]+/?", value):
+        return True
+    return value in ("/root", "/root/")
+
+
+def dangerous_reason(command: str) -> str | None:
+    """Return why a shell command needs explicit confirmation, or None."""
+    text = command.strip()
+    if re.search(r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:", text):
+        return "fork bomb"
+    if re.search(r"\b(?:curl|wget)\b[^|;]*\|\s*(?:sudo\s+)?(?:ba|z|k|da)?sh\b", text):
+        return "downloads and pipes content into a shell"
+    if re.search(r">\s*/dev/(?:sd|nvme|hd|vd|mmcblk|disk)", text):
+        return "writes directly to a block device"
+    if re.search(r"(?:^|[;&|]\s*)sudo\b", text):
+        return "runs with elevated privileges (sudo)"
+    for segment in permissions.split_segments(text):
+        base, args = permissions.segment_spec(segment)
+        positional = [arg for arg in args if not arg.startswith("-")]
+        if base == "rm":
+            recursive = any(
+                arg in ("--recursive", "-R") or (arg.startswith("-") and "r" in arg)
+                for arg in args
+            )
+            if recursive and any(_is_critical_path(arg) for arg in positional):
+                return "recursive delete of a critical path"
+        if base.startswith("mkfs"):
+            return "formats a filesystem"
+        if base in ("fdisk", "parted", "sfdisk", "wipefs", "mkswap"):
+            return "changes disk partitions"
+        if base == "dd" and any(
+            arg.startswith("of=/dev/") and arg[3:] not in ("/dev/null", "/dev/zero")
+            for arg in args
+        ):
+            return "writes raw data to a device"
+        if base in ("shutdown", "reboot", "halt", "poweroff"):
+            return "powers off or reboots the machine"
+        if base == "systemctl" and any(
+            arg in ("poweroff", "reboot", "halt", "rescue", "emergency") for arg in args
+        ):
+            return "powers off or reboots the machine"
+        if base == "init" and positional and positional[0] in ("0", "6"):
+            return "powers off or reboots the machine"
+        if base in ("userdel", "groupdel"):
+            return "deletes a user or group"
+        if base in ("chmod", "chown", "chgrp") and any(
+            arg in ("-R", "--recursive") for arg in args
+        ) and any(_is_critical_path(arg) for arg in positional):
+            return "recursively changes permissions on a system path"
+        if base in ("iptables", "nft") and any(arg in ("-F", "flush") for arg in args):
+            return "flushes the firewall"
+        if base == "ufw" and "disable" in args:
+            return "disables the firewall"
+        if base == "kill" and "-9" in args and "-1" in args:
+            return "kills every process"
+        if base == "mv" and positional and _is_critical_path(positional[0]):
+            return "moves a critical path"
+        if base == "find" and "-delete" in args and any(_is_critical_path(arg) for arg in positional):
+            return "mass-deletes files"
+        if base == "truncate" and positional and _is_critical_path(positional[0]):
+            return "truncates a critical file"
+    return None
+
+
+def confirm_dangerous(command: str, reason: str, assume_yes: bool = False, confirmer=None) -> bool:
+    """Ask before executing a destructive command. No TTY means deny."""
+    if assume_yes:
+        return True
+    if confirmer is not None:
+        return bool(confirmer(command, reason))
+    prompt = f"\nDANGEROUS COMMAND ({reason}):\n  $ {command}\nExecute anyway? [y/N] "
+    try:
+        if sys.stdin.isatty():
+            answer = input(prompt)
+        else:
+            with open("/dev/tty", "r+", encoding="utf-8") as tty:
+                tty.write(prompt)
+                tty.flush()
+                answer = tty.readline()
+    except (OSError, EOFError, ValueError):
+        return False
+    return answer.strip().lower() in ("y", "yes")
 
 
 @dataclass
@@ -66,6 +164,7 @@ class AutoResult:
     steps: list = field(default_factory=list)
     done: bool = False
     summary: str = ""
+    dry_run: bool = False
 
 
 def build_context(goal: str) -> str:
@@ -188,12 +287,27 @@ def run_autopilot(
     extra_steps: int | None = None,
     provider: str = "local",
     model: str = "",
+    dry_run: bool = False,
+    assume_yes: bool = False,
+    confirmer=None,
 ) -> AutoResult:
     """Autonomously execute a goal using `generate(prompt, system=...)`.
 
     `max_steps` is the total step limit. When `resume=True`, `extra_steps`
     (default `max_steps`) adds capacity from `next_step`.
+
+    Safety: shell commands are checked against `permissions.check_command`
+    when the permissions file exists, dangerous commands require confirmation
+    (unless `assume_yes`), every action is written to the audit log, and
+    `dry_run=True` previews the first action without executing anything.
     """
+    session = os.environ.get("AI_AUDIT_SESSION", "autopilot")
+    audit.record(
+        "plan",
+        goal,
+        session=session,
+        meta={"max_steps": max_steps, "dry_run": dry_run, "resume": resume},
+    )
     checkpoint_path = _checkpoint_path(checkpoint_file)
     saved: dict = {}
     start_step = 1
@@ -218,6 +332,7 @@ def run_autopilot(
         context = build_context(goal)
         result = AutoResult(goal=goal)
 
+    result.dry_run = dry_run
     if max_steps < start_step:
         max_steps = start_step
 
@@ -245,6 +360,7 @@ def run_autopilot(
             try:
                 response = generate(context, system=AUTO_SYSTEM)
             except Exception as exc:  # noqa: BLE001
+                audit.record("plan", "model call failed", ok=False, session=session, meta={"step": i, "error": str(exc)})
                 result.steps.append(Step(i, error=str(exc), ok=False))
                 save("PRECHECK", i, context, action="generate", output=str(exc))
                 break
@@ -254,6 +370,7 @@ def run_autopilot(
             if "TASK_COMPLETE" in upper:
                 save("PRECHECK", i, context, action="TASK_COMPLETE")
                 result.done = True
+                audit.record("complete", result.goal, session=session, meta={"steps": i})
                 context += f"\n[Step {i}] TASK_COMPLETE\n"
                 save("DONE", i + 1, context, done=True, action="TASK_COMPLETE")
                 break
@@ -265,6 +382,15 @@ def run_autopilot(
                     server, tool = parts[1], parts[2]
                     args_raw = parts[3] if len(parts) > 3 else "{}"
                     save("PRECHECK", i, context, action=f"TOOL {server} {tool}", output=args_raw)
+                    if dry_run:
+                        note = f"[dry-run] would call MCP tool {server}.{tool}; not executed"
+                        step = Step(i, command=f"TOOL {server} {tool} {args_raw}", output=note)
+                        result.steps.append(step)
+                        if on_step:
+                            on_step(step)
+                        audit.record("plan", note, session=session, meta={"step": i, "dry_run": True})
+                        save("DRYRUN", i + 1, context, action=f"TOOL {server} {tool}", output=note)
+                        break
                     try:
                         import json as _json
                         import mcp_client
@@ -279,6 +405,7 @@ def run_autopilot(
                         tool_result = client.call_tool(tool, mcp_args)
                         output = "\n".join(item.get("text", "") for item in tool_result.get("content", [])).strip()
                         output = output or _json.dumps(tool_result, ensure_ascii=False)
+                        audit.record("mcp", f"{server}.{tool}", session=session, meta={"step": i, "args": args_raw})
                         step = Step(i, command=f"TOOL {server} {tool} {args_raw}", output=output, ok=True)
                         result.steps.append(step)
                         if on_step:
@@ -287,6 +414,7 @@ def run_autopilot(
                         save("TOOL", i + 1, context, action=f"TOOL {server} {tool}", output=output)
                         continue
                     except Exception as exc:  # noqa: BLE001
+                        audit.record("mcp", f"{server}.{tool}", ok=False, session=session, meta={"step": i, "error": str(exc)})
                         step = Step(i, command=response, error=str(exc), ok=False)
                         result.steps.append(step)
                         if on_step:
@@ -300,12 +428,22 @@ def run_autopilot(
                 parts = response.split()
                 pname = parts[1] if len(parts) > 1 else ""
                 save("PRECHECK", i, context, action=f"PLUGIN {pname}", output=" ".join(parts[2:]))
+                if dry_run:
+                    note = f"[dry-run] would run plugin {pname}; not executed"
+                    step = Step(i, command=f"PLUGIN {pname} {' '.join(parts[2:])}".strip(), output=note)
+                    result.steps.append(step)
+                    if on_step:
+                        on_step(step)
+                    audit.record("plan", note, session=session, meta={"step": i, "dry_run": True})
+                    save("DRYRUN", i + 1, context, action=f"PLUGIN {pname}", output=note)
+                    break
                 try:
                     import plugins as _plug
 
                     # ALLOW: plugin name/args passed precheck/validation and may proceed.
                     save("ALLOW", i, context, action=f"PLUGIN {pname}", output=" ".join(parts[2:]))
                     output, code = _plug.run_plugin(pname, parts[2:])
+                    audit.record("plugin", pname, ok=(code == 0), session=session, meta={"step": i, "output": output[:500]})
                     step = Step(i, command=response, output=output, ok=(code == 0))
                     result.steps.append(step)
                     if on_step:
@@ -314,6 +452,7 @@ def run_autopilot(
                     save("PLUGIN", i + 1, context, action=f"PLUGIN {pname}", output=output)
                     continue
                 except Exception as exc:  # noqa: BLE001
+                    audit.record("plugin", pname, ok=False, session=session, meta={"step": i, "error": str(exc)})
                     step = Step(i, command=response, error=str(exc), ok=False)
                     result.steps.append(step)
                     if on_step:
@@ -324,15 +463,77 @@ def run_autopilot(
 
             command = extract_bash_command(response)
             if not command or not valid_command(command):
+                audit.record("plan", command or response, ok=False, session=session, meta={"step": i, "reason": "invalid command"})
                 result.steps.append(Step(i, command=command, error="invalid command", ok=False))
                 context += "\n[System] That was not a valid shell command. Output ONLY a real command in a ```bash block, TOOL, PLUGIN, or TASK_COMPLETE.\n"
                 save("PRECHECK", i, context, action=command or response, output="invalid command")
                 continue
 
-            # PRECHECK + ALLOW before every shell action.
+            # PRECHECK, then permissions, dangerous-command confirmation,
+            # dry-run, and only then execution.
             save("PRECHECK", i, context, action=command)
+            policy = permissions.check_command(command)
+            violations = "; ".join(
+                f"{item['path']} ({item['kind']})" for item in policy["violations"]
+            )
+            danger = dangerous_reason(command)
+
+            if dry_run:
+                if violations:
+                    note = f"would be blocked by permissions: {violations}"
+                elif danger:
+                    note = f"would require confirmation ({danger})"
+                else:
+                    note = "would execute"
+                step = Step(i, command=command, output=f"[dry-run] {note}; not executed", ok=not violations)
+                result.steps.append(step)
+                if on_step:
+                    on_step(step)
+                audit.record("plan", command, session=session, meta={"step": i, "dry_run": True, "note": note})
+                save("DRYRUN", i + 1, context, action=command, output=note)
+                break
+
+            if violations:
+                reason = f"path access not granted: {violations}"
+                audit.record("blocked", command, ok=False, session=session, meta={"step": i, "reason": reason})
+                step = Step(i, command=command, output=f"blocked: {reason}", error=reason, ok=False)
+                result.steps.append(step)
+                if on_step:
+                    on_step(step)
+                context += (
+                    f"\n[Step {i}] $ {command}\n[System] Blocked by permissions: {reason}. "
+                    "Ask the user to run `ai grant <path> write` first.\n"
+                )
+                save("BLOCKED", i + 1, context, action=command, output=reason)
+                continue
+
+            if danger and not confirm_dangerous(
+                command, danger, assume_yes=assume_yes, confirmer=confirmer
+            ):
+                reason = f"dangerous command not confirmed: {danger}"
+                audit.record("blocked", command, ok=False, session=session, meta={"step": i, "reason": reason})
+                step = Step(i, command=command, output=f"blocked: {reason}", error=reason, ok=False)
+                result.steps.append(step)
+                if on_step:
+                    on_step(step)
+                context += (
+                    f"\n[Step {i}] $ {command}\n[System] The user did not confirm this dangerous "
+                    f"command ({danger}). Choose a safer approach.\n"
+                )
+                save("BLOCKED", i + 1, context, action=command, output=reason)
+                continue
+
+            # ALLOW: precheck, permissions and confirmation all passed.
             save("ALLOW", i, context, action=command)
+            audit.record("allow", command, session=session, meta={"step": i, "dangerous": danger})
             output, code = run_command(command, timeout)
+            audit.record(
+                "shell",
+                command,
+                ok=(code == 0),
+                session=session,
+                meta={"step": i, "exit": code, "output": output[:500]},
+            )
             step = Step(i, command=command, output=output, ok=(code == 0))
             result.steps.append(step)
             if on_step:
@@ -355,7 +556,9 @@ def run_autopilot(
         raise
 
     result.summary = format_result(result)
-    if result.done:
+    if result.dry_run:
+        _archive_checkpoint(checkpoint_path, status="dry-run")
+    elif result.done:
         _archive_checkpoint(checkpoint_path, status="done")
     # On non-completion, the last PRECHECK/ALLOW/action checkpoint remains active
     # for `ai resume`. Do not overwrite next_step with an incorrect value.
@@ -369,7 +572,10 @@ def format_result(result: AutoResult) -> str:
         lines.append(f"\n[{step.number}] {status} $ {step.command or step.error}")
         if step.output:
             lines.append(step.output[:500])
-    lines.append("\n" + ("COMPLETE ✓" if result.done else "MAX STEPS REACHED"))
+    if result.dry_run:
+        lines.append("\nDRY RUN — no commands were executed")
+    else:
+        lines.append("\n" + ("COMPLETE ✓" if result.done else "MAX STEPS REACHED"))
     return "\n".join(lines)
 
 

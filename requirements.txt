@@ -1,3 +1,4 @@
+# Requires Python 3.11+ (torch 2.15.0 has no wheels for Python 3.10 or older).
 # CPU-only build is enforced by install.sh via:
 #   pip install --index-url https://download.pytorch.org/whl/cpu torch
 # Do NOT install torch directly from the default PyPI index on a phone:

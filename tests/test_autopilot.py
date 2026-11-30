@@ -88,3 +88,81 @@ def test_autopilot_respects_max_steps():
     result = ap.run_autopilot("loop", fake_generate, max_steps=3)
     assert len(result.steps) == 3
     assert result.done is False
+
+
+def test_autopilot_blocks_ungranted_paths(tmp_path, monkeypatch):
+    """A path outside the user's grants must not be executed or deleted."""
+    import json
+
+    import audit
+    import permissions
+
+    perms = tmp_path / "permissions.json"
+    perms.write_text(
+        json.dumps({"read": [], "write": [str(tmp_path / "allowed")], "system": False}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(permissions, "PERMS_FILE", perms)
+    audit_log = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(audit, "AUDIT_FILE", audit_log)
+
+    target = tmp_path / "not-allowed" / "x"
+
+    def gen(prompt, system=""):
+        return f"```bash\nrm -rf {target}\n```"
+
+    result = ap.run_autopilot(
+        "blocked", gen, max_steps=1, checkpoint_file=tmp_path / "cp.json"
+    )
+    assert result.steps and result.steps[0].ok is False
+    assert "not granted" in result.steps[0].output
+    assert not target.exists()
+
+    actions = [json.loads(line)["action"] for line in audit_log.read_text().splitlines()]
+    assert "blocked" in actions
+
+
+def test_autopilot_requires_confirmation_for_dangerous(tmp_path, monkeypatch):
+    import audit
+    import permissions
+
+    monkeypatch.setattr(permissions, "PERMS_FILE", tmp_path / "missing-perms.json")
+    audit_log = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(audit, "AUDIT_FILE", audit_log)
+    asked = []
+
+    def gen(prompt, system=""):
+        return "```bash\nrm -rf /\n```"
+
+    result = ap.run_autopilot(
+        "danger",
+        gen,
+        max_steps=1,
+        confirmer=lambda command, reason: asked.append(reason) or False,
+        checkpoint_file=tmp_path / "cp.json",
+    )
+    assert asked, "dangerous command must ask for confirmation"
+    assert result.steps[0].ok is False
+    assert "not confirmed" in result.steps[0].output
+    assert "blocked" in audit_log.read_text()
+
+
+def test_autopilot_audits_executed_command(tmp_path, monkeypatch):
+    import json
+
+    import audit
+    import permissions
+
+    monkeypatch.setattr(permissions, "PERMS_FILE", tmp_path / "missing-perms.json")
+    audit_log = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(audit, "AUDIT_FILE", audit_log)
+
+    def gen(prompt, system=""):
+        return "```bash\necho AUDIT_OK\n```"
+
+    result = ap.run_autopilot(
+        "audit", gen, max_steps=1, checkpoint_file=tmp_path / "cp.json"
+    )
+    assert result.steps[0].ok is True and "AUDIT_OK" in result.steps[0].output
+    actions = [json.loads(line)["action"] for line in audit_log.read_text().splitlines()]
+    assert "allow" in actions and "shell" in actions
