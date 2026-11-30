@@ -268,6 +268,26 @@ def main() -> int:
         print(json.dumps(router.usage_stats(), indent=2, ensure_ascii=False))
         return 0
 
+    if command == "plugins":
+        import plugins as plug
+        action = sys.argv[2] if len(sys.argv) > 2 else "list"
+        name = sys.argv[3] if len(sys.argv) > 3 else ""
+        pargs = sys.argv[4:] if len(sys.argv) > 4 else []
+        if action in ("list", "ls"):
+            items = plug.list_plugins()
+            if not items:
+                print("No plugins. Add executables to ~/.ai-cli/tools/")
+            for item in items:
+                print(f"  {item['name']} {item['args']}: {item['desc']}")
+        elif action == "run":
+            out, code = plug.run_plugin(name, pargs)
+            print(out)
+            return code
+        else:
+            print("Usage: ai plugins [list|run] [name] [args...]", file=sys.stderr)
+            return 1
+        return 0
+
     print(f"Unknown command: {command}", file=sys.stderr)
     return 2
 

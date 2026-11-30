@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here.
 
+## [5.5.0]
+- Added custom tool plugins (~/.ai-cli/tools/): ai plugins list|run
+- Autopilot can call `PLUGIN <name> [args]`
+- Correct arg capture + no model load for plugin commands
+
 ## [5.4.0]
 - Added `ai doctor --json` machine-readable health report
 - Verified real packaging: `pip install .` builds ai-cli wheel successfully
