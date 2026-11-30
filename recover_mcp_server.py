@@ -29,7 +29,7 @@ except ImportError:
     ra = None
 
 SERVER_NAME = "ai-cli-recover"
-SERVER_VERSION = "5.11.0"
+SERVER_VERSION = "5.12.0"
 SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 
@@ -48,8 +48,8 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
     {"name": "recover_all", "description": "Restore every backed-up file once; audit each restore",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
-    {"name": "recover_test", "description": "End-to-end self-test protect->corrupt->recover->verify",
-     "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}}},
+    {"name": "recover_test", "description": "End-to-end self-test; full=true tests cancellation/resume, rollback, retention, encryption, hardlinks, directory restore, corrupted image, optional inpainting, MCP",
+     "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "full": {"type": "boolean"}}}},
     {"name": "recover_report", "description": "Restoration history + hash before/after + rollback-ready audit",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "limit": {"type": "integer"}}}},
     {"name": "reconstruct", "description": "Best-effort damaged reconstruction; optional AI inpainting for damaged images; never claims original",
@@ -77,6 +77,9 @@ def call_tool(name: str, args: dict) -> dict:
     if name == "recover_all":
         return rec.recover_all(path)
     if name == "recover_test" and ra is not None:
+        if args.get("full", False):
+            import recover_full_test
+            return recover_full_test.recover_full_test(path)
         return ra.recover_self_test(path)
     if name == "recover_report":
         return rec.recover_report(args.get("path"), limit=args.get("limit"))

@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## [5.12.0]
+- `ai recover-test --full [dir]`: isolated end-to-end self-test
+- cancellation + resume, rollback, retention, encrypted backup, hardlinks, directory restore, corrupted image, optional inpainting, MCP
+- optional `inpainter` injection; external HF inpainting not claimed/live-tested
+- honest `original_guaranteed=false`, known limits, sandbox cleanup, no hidden failures
+- MCP `recover_test(full=true)`
+
 ## [5.11.0]
 - Real `ai resume [checkpoint-file] [extra-steps]` for ai auto
 - Atomic checkpoint before every action; PRECHECK / ALLOW / PLUGIN / TOOL / shell / DONE

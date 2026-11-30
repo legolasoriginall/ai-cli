@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="5.11.0"
+VERSION="5.12.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -483,7 +483,15 @@ while [[ $# -gt 0 ]]; do
             MODE="decrypt-backup"; shift; DEC_SRC="${1:-}"; DEC_PW="${2:-}"; DEC_DST="${3:-}"; set --
             ;;
         recover-test)
-            MODE="recover-test"; shift; RECOVER_TEST_DIR="${1:-.}"; set --
+            MODE="recover-test"; shift; RECOVER_TEST_FULL=0; RECOVER_TEST_DIR=""
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    --full) RECOVER_TEST_FULL=1; shift ;;
+                    *) if [[ -z "$RECOVER_TEST_DIR" ]]; then RECOVER_TEST_DIR="$1"; else echo "Unexpected argument: $1" >&2; exit 2; fi; shift ;;
+                esac
+            done
+            [[ -z "$RECOVER_TEST_DIR" ]] && RECOVER_TEST_DIR="."
+            set --
             ;;
         perms)
             MODE="perms"; shift
@@ -876,7 +884,13 @@ if [[ "$MODE" == "decrypt-backup" ]]; then
     "$PYTHON" "$HELPER" decrypt "$DEC_SRC" "$DEC_PW" "$DEC_DST"; exit 0
 fi
 if [[ "$MODE" == "recover-test" ]]; then
-    "$PYTHON" "$HELPER" recover-test "$RECOVER_TEST_DIR"; exit 0
+    RECOVER_TEST_STATUS=0
+    if [[ "${RECOVER_TEST_FULL:-0}" == "1" ]]; then
+        "$PYTHON" "$HELPER" recover-test --full "$RECOVER_TEST_DIR" || RECOVER_TEST_STATUS=$?
+    else
+        "$PYTHON" "$HELPER" recover-test "$RECOVER_TEST_DIR" || RECOVER_TEST_STATUS=$?
+    fi
+    exit "$RECOVER_TEST_STATUS"
 fi
 
 if [[ "$MODE" == "backups-prune" ]]; then

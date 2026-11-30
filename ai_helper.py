@@ -378,7 +378,18 @@ def main() -> int:
             elif command == "decrypt":
                 print(_json.dumps(ra.decrypt_backup(sys.argv[2], sys.argv[3], sys.argv[4]), indent=2))
             elif command == "recover-test":
-                print(_json.dumps(ra.recover_self_test(sys.argv[2] if len(sys.argv) > 2 else "."), indent=2))
+                args = sys.argv[2:]
+                full = "--full" in args
+                args = [a for a in args if a != "--full"]
+                target = args[0] if args else "."
+                if full:
+                    import recover_full_test
+                    result = recover_full_test.recover_full_test(target)
+                    print(_json.dumps(result, indent=2, ensure_ascii=False))
+                    return 0 if result.get("ok") else 1
+                result = ra.recover_self_test(target)
+                print(_json.dumps(result, indent=2))
+                return 0 if result.get("ok", True) else 1
         except Exception as exc:  # noqa: BLE001
             print(f"Error: {exc}", file=sys.stderr); return 1
         return 0

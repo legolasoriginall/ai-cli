@@ -25,7 +25,13 @@ ENCRYPTION_SALT = b"ai-cli-recover"
 
 # ---------- 1. Best-effort reconstruction + optional AI inpainting ----------
 
-def reconstruct(src_path: str, dst_path: str | None = None, ai_inpaint: bool = False) -> dict:
+def reconstruct(
+    src_path: str,
+    dst_path: str | None = None,
+    ai_inpaint: bool = False,
+    inpainter=None,
+    inpaint_model: str | None = None,
+) -> dict:
     """Best-effort reconstruction of a damaged file.
 
     Order:
@@ -33,6 +39,7 @@ def reconstruct(src_path: str, dst_path: str | None = None, ai_inpaint: bool = F
       2. Salvage readable bytes.
       3. Optionally AI-inpaint a damaged image (requires Pillow + inpainting model).
     Honest: truly missing data cannot be recovered without redundancy.
+    `inpainter` is an optional callable(image, mask)->image for testing/custom models.
     """
     src = Path(src_path).expanduser()
     dst = Path(dst_path).expanduser() if dst_path else src
@@ -65,9 +72,10 @@ def reconstruct(src_path: str, dst_path: str | None = None, ai_inpaint: bool = F
 
     # 2. Optional AI inpainting ONLY for damaged images. Always honest.
     if ai_inpaint and _is_damaged_image(dst):
-        inpainted = _ai_inpaint(dst)
+        inpainted = _ai_inpaint(dst, inpainter=inpainter, model=inpaint_model)
         if inpainted:
             out["method"] = "ai-inpaint"
+            out["inpainting_mode"] = "injected" if inpainter is not None else "huggingface"
         out["note"] = "AI reconstruction is plausible, NOT guaranteed original"
         out["original_guaranteed"] = False
         out["warning"] = "AI inpainting cannot prove restoration of original pixels/data; original guarantee is only retained-backup recovery"
@@ -91,15 +99,14 @@ def _is_damaged_image(path: Path) -> bool:
         return True
 
 
-def _ai_inpaint(image_path: Path) -> bool:
+def _ai_inpaint(image_path: Path, inpainter=None, model: str | None = None) -> bool:
     """Best-effort optional AI inpainting; gracefully no-ops if unavailable.
 
-    Requires Pillow + a Hugging Face inpainting model. `AI_INPAINT_MODEL` selects model.
-    Not guaranteed to restore original pixels; caller always warns.
+    Requires Pillow + a Hugging Face inpainting model, unless `inpainter` is injected.
+    `AI_INPAINT_MODEL` or `model` selects model. Not guaranteed to restore original pixels.
     """
     try:
         from PIL import Image, ImageFile
-        from transformers import pipeline  # type: ignore
 
         ImageFile.LOAD_TRUNCATED_IMAGES = True
         with Image.open(image_path) as opened:
@@ -108,12 +115,27 @@ def _ai_inpaint(image_path: Path) -> bool:
 
         # No reliable knowledge of which pixels are missing. Full-image mask is honest best-effort.
         mask = Image.new("L", img.size, 255)
-        inpaint = pipeline(
-            "image-inpainting",
-            model=os.environ.get("AI_INPAINT_MODEL", "runwayml/stable-diffusion-inpainting"),
-        )
-        out = inpaint(prompt="reconstruct damaged image", image=img, mask_image=mask)
-        result_image = out[0].get("image") or out[0] if out and isinstance(out[0], dict) else out[0]
+        if inpainter is not None:
+            # Callable(image, mask) -> PIL image / dict(image=...); for testing or custom local models.
+            out = inpainter(img, mask)
+            if isinstance(out, dict):
+                result_image = out.get("image") or out
+            elif isinstance(out, (list, tuple)) and out:
+                first = out[0]
+                result_image = first.get("image") if isinstance(first, dict) and first.get("image") else first
+            else:
+                result_image = out
+        else:
+            from transformers import pipeline  # type: ignore
+
+            inpaint = pipeline(
+                "image-inpainting",
+                model=model or os.environ.get("AI_INPAINT_MODEL", "runwayml/stable-diffusion-inpainting"),
+            )
+            generated = inpaint(prompt="reconstruct damaged image", image=img, mask_image=mask)
+            first = generated[0] if isinstance(generated, (list, tuple)) and generated else generated
+            result_image = first.get("image") if isinstance(first, dict) and first.get("image") else first
+
         if hasattr(result_image, "save"):
             result_image.save(image_path)
             return True
