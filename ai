@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="5.5.0"
+VERSION="5.6.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -375,6 +375,21 @@ while [[ $# -gt 0 ]]; do
             PLUGIN_ARGS=("$@")
             set --
             ;;
+        grant)
+            MODE="grant"; shift
+            GRANT_PATH="${1:-}"; GRANT_KIND="${2:-read}"; set --
+            ;;
+        revoke)
+            MODE="revoke"; shift
+            REVOKE_PATH="${1:-}"; set --
+            ;;
+        grant-system)
+            MODE="grant-system"; shift
+            ;;
+        perms)
+            MODE="perms"; shift
+            PERMS_ACTION="${1:-list}"; PERMS_PATH="${2:-}"; PERMS_KIND="${3:-read}"; set --
+            ;;
         usage)
             MODE="usage"; shift
             ;;
@@ -717,6 +732,21 @@ if [[ -n "$INPUT_FILE" ]]; then
         echo "Error: file not found: $INPUT_FILE" >&2
         exit 2
     fi
+fi
+
+if [[ "$MODE" == "grant" ]]; then
+    [[ -z "$GRANT_PATH" ]] && { echo "Usage: ai grant <path> [read|write|all]" >&2; exit 2; }
+    "$PYTHON" "$HELPER" perms grant "$GRANT_PATH" "$GRANT_KIND"; exit 0
+fi
+if [[ "$MODE" == "revoke" ]]; then
+    [[ -z "$REVOKE_PATH" ]] && { echo "Usage: ai revoke <path>" >&2; exit 2; }
+    "$PYTHON" "$HELPER" perms revoke "$REVOKE_PATH"; exit 0
+fi
+if [[ "$MODE" == "grant-system" ]]; then
+    "$PYTHON" "$HELPER" perms system; exit 0
+fi
+if [[ "$MODE" == "perms" ]]; then
+    "$PYTHON" "$HELPER" perms "$PERMS_ACTION" "$PERMS_PATH" "$PERMS_KIND"; exit 0
 fi
 
 if [[ "$MODE" == "plugins" ]]; then

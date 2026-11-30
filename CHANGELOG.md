@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here.
 
+## [5.6.0]
+- Explicit permission system for system folders (~/.ai-cli/permissions.json)
+- `ai grant`, `ai revoke`, `ai grant-system`, `ai perms`
+- Read/write grants + OS-level access check + audit (nothing hidden)
+
 ## [5.5.0]
 - Added custom tool plugins (~/.ai-cli/tools/): ai plugins list|run
 - Autopilot can call `PLUGIN <name> [args]`

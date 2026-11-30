@@ -288,6 +288,27 @@ def main() -> int:
             return 1
         return 0
 
+    if command == "perms":
+        import json
+        import permissions as perms
+        action = sys.argv[2] if len(sys.argv) > 2 else "list"
+        path = sys.argv[3] if len(sys.argv) > 3 else ""
+        kind = sys.argv[4] if len(sys.argv) > 4 else "read"
+        if action in ("list", "ls"):
+            print(json.dumps(perms.list_permissions(), indent=2))
+        elif action == "grant":
+            perms.grant(path, kind); print(json.dumps(perms.list_permissions(), indent=2))
+        elif action == "revoke":
+            perms.revoke(path); print(json.dumps(perms.list_permissions(), indent=2))
+        elif action == "system":
+            perms.grant_system(); print(json.dumps(perms.list_permissions(), indent=2))
+        elif action == "check":
+            print("granted" if perms.is_granted(path, kind) else "not granted")
+            print("os_access:" + str(perms.os_access(path)))
+        else:
+            print("Usage: ai perms [list|grant|revoke|system|check] [path] [kind]", file=sys.stderr); return 1
+        return 0
+
     print(f"Unknown command: {command}", file=sys.stderr)
     return 2
 
