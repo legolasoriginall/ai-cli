@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="5.1.0"
+VERSION="5.2.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 if [[ -f /usr/local/lib/ai/env.sh ]]; then
@@ -360,6 +360,11 @@ while [[ $# -gt 0 ]]; do
             MODE="explain"; shift
             EXPLAIN_TARGET="${1:-}"; shift || true; set --
             ;;
+        memory)
+            MODE="memory"; shift
+            MEMORY_ACTION="${1:-list}"; shift || true
+            MEMORY_TEXT="${1:-}"; shift || true; set --
+            ;;
         --output)
             [[ -n "${2:-}" ]] || { echo "Error: --output requires a value" >&2; exit 2; }
             OUTPUT_FILE="$2"; shift 2
@@ -699,6 +704,15 @@ if [[ -n "$INPUT_FILE" ]]; then
         echo "Error: file not found: $INPUT_FILE" >&2
         exit 2
     fi
+fi
+
+if [[ "$MODE" == "memory" ]]; then
+    if [[ -n "$MEMORY_TEXT" ]]; then
+        "$PYTHON" "$HELPER" memory "$MEMORY_ACTION" "$MEMORY_TEXT"
+    else
+        "$PYTHON" "$HELPER" memory "$MEMORY_ACTION"
+    fi
+    exit 0
 fi
 
 if [[ "$MODE" == "explain" ]]; then

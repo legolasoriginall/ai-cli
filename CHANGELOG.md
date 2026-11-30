@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here.
 
+## [5.2.0]
+- Added persistent memory (memory.py) across sessions
+- `ai memory add|list|search|clear`
+- Relevant memories auto-injected into agent context
+
 ## [5.1.0]
 - BlockRun: all free chat models listed (8), live catalog from /api/v1/models
 - `ai models` now shows both OpenCode + BlockRun free models (19 total)

@@ -227,6 +227,32 @@ def main() -> int:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
 
+    if command == "memory":
+        import memory as mem
+        action = sys.argv[2] if len(sys.argv) > 2 else "list"
+        text = sys.argv[3] if len(sys.argv) > 3 else ""
+        if action in ("add", "remember"):
+            if not text:
+                print("Usage: ai memory add <text>", file=sys.stderr)
+                return 1
+            entry = mem.add(text)
+            print(f"Remembered [{entry['id']}]: {entry['text']}")
+        elif action in ("list", "ls"):
+            items = mem.list_memories()
+            if not items:
+                print("No memories yet.")
+            for it in items:
+                print(f"[{it['id']}] {it['text']}")
+        elif action == "search":
+            for it in mem.search(text or "", top_n=10):
+                print(f"[{it['id']}] {it['text']}")
+        elif action == "clear":
+            print("Cleared" if mem.clear() else "Nothing to clear")
+        else:
+            print("Usage: ai memory [add|list|search|clear] [text]", file=sys.stderr)
+            return 1
+        return 0
+
     print(f"Unknown command: {command}", file=sys.stderr)
     return 2
 

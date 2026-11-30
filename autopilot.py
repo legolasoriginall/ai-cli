@@ -65,6 +65,13 @@ def build_context(goal: str) -> str:
     from linux_expert import build_linux_context, detect_package_manager
     parts = [build_linux_context(goal, with_kb=True)]
     parts.append(f"Package manager: {detect_package_manager()}")
+    try:
+        import memory as mem
+        memory_block = mem.format_context(goal)
+        if memory_block:
+            parts.append("\n" + memory_block)
+    except ImportError:
+        pass
     parts.append("\nBegin. Output the first command in a ```bash block.")
     return "\n".join(parts)
 
