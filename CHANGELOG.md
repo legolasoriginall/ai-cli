@@ -2,6 +2,9 @@
 
 All notable changes to this project are documented here.
 
+## [5.17.0]
+- installer line audit: `HOME` under `set -u`, `pip check`, curl retry, shell-quoted generated env, PATH notice
+
 ## [5.16.0]
 - fixed `curl .../install.sh | bash`: safe `BASH_SOURCE`, remote repo archive, no `set -u` crash
 - support `AI_CLI_REPO_URL`, `AI_CLI_REPO_REF`, `AI_CLI_REPO_ARCHIVE_URL`, `AI_ENV_FILE`

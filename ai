@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux (bash) powered by Hugging Face models
 set -euo pipefail
 
-VERSION="5.16.0"
+VERSION="5.17.0"
 
 # Allow an isolated virtualenv interpreter to be supplied by install.sh.
 AI_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
