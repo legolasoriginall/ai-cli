@@ -27,7 +27,7 @@ jobs:
           python3 -m pyflakes *.py tests/*.py
       - name: Unit tests
         run: |
-          python3 -m pip install -q pytest
+          python3 -m pip install -q -e . pytest
           python3 -m pytest -q tests
 
 
