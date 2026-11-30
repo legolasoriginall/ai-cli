@@ -22,6 +22,7 @@ start). All chat/agent bookkeeping therefore costs only ~0.2s per call.
 """
 
 import json
+import os
 import sys
 
 from ai_client import generate, is_running
@@ -215,7 +216,6 @@ def main() -> int:
             f"one example. Use this reference if relevant:\n{kb_text}"
         )
         try:
-            import os
             if os.environ.get("AI_PROVIDER", "local") == "opencode":
                 from opencode_provider import generate as oc_generate
                 print(oc_generate(prompt))
@@ -251,6 +251,21 @@ def main() -> int:
         else:
             print("Usage: ai memory [add|list|search|clear] [text]", file=sys.stderr)
             return 1
+        return 0
+
+    if command == "route":
+        import router
+        result = router.route(sys.argv[2] if len(sys.argv) > 2 else "", system=os.environ.get("AI_SYSTEM", ""))
+        if result.get("answer"):
+            print(result["answer"])
+            print(f"[served by: {result['provider']}] tried={result['tried']}", file=sys.stderr)
+            return 0
+        print("All providers failed:", result.get("errors", {}), file=sys.stderr)
+        return 1
+
+    if command == "usage":
+        import router
+        print(json.dumps(router.usage_stats(), indent=2, ensure_ascii=False))
         return 0
 
     print(f"Unknown command: {command}", file=sys.stderr)

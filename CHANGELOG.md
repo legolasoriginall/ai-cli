@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here.
 
+## [5.3.0]
+- Added smart model router (`ai any`): local -> opencode -> blockrun fallback chain
+- Added `ai usage` local stats (no uploads)
+- Fixed os shadowing in ai_helper
+
 ## [5.2.0]
 - Added persistent memory (memory.py) across sessions
 - `ai memory add|list|search|clear`
