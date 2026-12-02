@@ -1,7 +1,8 @@
 # ai-cli
 
 [![CI](https://github.com/legolasoriginall/ai-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/legolasoriginall/ai-cli/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.10%2B-blue)
+![Version](https://img.shields.io/badge/version-6.0.0-blue)
+![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 دستیار خط فرمان برای لینوکس — مدل محلی (Hugging Face) یا مدل‌های ابری رایگان.
@@ -12,6 +13,14 @@ ai "چطور فایل‌های بزرگ‌تر از ۱ گیگ را پیدا کن
 ai --command-only "لیست پورت‌های باز TCP"
 ai --execute --dry-run "نمایش مصرف دیسک /var"
 ```
+
+## شروع سریع (تک‌دستور)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/legolasoriginall/ai-cli/main/install.sh | bash
+```
+
+یا پس از کلون، منوی تعاملی `./run` همه‌چیز را تشخیص می‌دهد (`./run --help`).
 
 ---
 
@@ -41,6 +50,21 @@ ai doctor        # گزارش سلامت: حافظه، ماژول‌ها، سر�
 > ai -m opencode/big-pickle "..."                # ابری رایگان، نیازمند CLI ‏opencode
 > ```
 
+
+<details>
+<summary>نصب دستی (بدون install.sh)</summary>
+
+```bash
+python3 -m venv ~/.local/lib/ai-cli/venv
+~/.local/lib/ai-cli/venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch
+~/.local/lib/ai-cli/venv/bin/pip install -r requirements.txt
+```
+
+`install.sh` فقط نسخه CPU را می‌گیرد (~۱۸۰MB به‌جای ~۴.۵GB بسته‌های CUDA).
+از `pip install --break-system-packages` استفاده نکنید؛ روی Debian/Ubuntu خطای
+`uninstall-no-record-file` می‌دهد.
+</details>
+
 ---
 
 ## دستورهای اصلی
@@ -58,6 +82,7 @@ ai doctor        # گزارش سلامت: حافظه، ماژول‌ها، سر�
 ---
 
 ### دستور تولیدشده را کجا اجرا کنم؟
+
 
 ```bash
 ai --command-only "..."        # فقط دستور را چاپ کن (بدون اجرا) — امن‌ترین حالت
@@ -233,12 +258,94 @@ ai perms
 
 ---
 
+## نمونه‌های بیشتر
+
+```bash
+# تولید ساده
+ai "سیستم عامل لینوکس رو توضیح بده"
+
+# انتخاب مدل و system prompt
+ai -m Qwen/Qwen2.5-0.5B-Instruct -s "پاسخ به فارسی" -p "TCP چیه؟"
+
+# خروجی JSON (مناسب اسکریپت‌ها)
+ai -p "سلام" --json | jq .generated_text
+
+# چت تعاملی
+ai chat
+
+# عامل متخصص لینوکس (کشف سیستم + اجرای دستورات)
+ai linux "نمایش مصرف دیسک و نسخه کرنل"
+
+# عامل خودکار با حداکثر ۵ تکرار
+ai agent "یه فایل تست بساز" --agent-max-iter 5
+
+# اجرای خودکار کامل، با پیش‌نمایش بدون اجرا
+ai auto "پاکسازی فایل‌های موقت" 12
+ai auto "نصب یک پکیج" --dry-run
+
+# خروجی لحظه‌ای
+ai -p "Write a Python script" --max-tokens 30 --stream
+
+# اجرای دستور تولیدشده
+ai --execute "لیست پروسه‌های پایتون"
+
+# stdin
+echo "سلام" | ai
+```
+
+## ایمنی و کنترل اجرای خودکار
+
+```bash
+# دسترسی مسیرها را صریح بده؛ وقتی فایل permissions ساخته شود، ai auto/agent/linux آن را enforce می‌کنند
+ai grant ~/projects read
+ai grant ~/projects write
+ai perms list
+
+# پیش‌نمایش بدون اجرای هیچ دستوری
+ai auto "پاکسازی فایل‌های موقت" --dry-run
+
+# تأیید خودکار فقط برای دستورهای خطرناک (با احتیاط)
+ai auto "کار موردنظر" --yes
+```
+
+- دستورهای خطرناک (مثل `rm -rf /`، `sudo`، `mkfs`، `dd of=/dev/...`، `curl | bash`) قبل از اجرا تأیید می‌خواهند.
+- هر اقدام در `~/.ai-cli/audit.jsonl` ثبت می‌شود (شامل `allow`، `blocked` و `shell` با کد خروج).
+- اگر فایل `~/.ai-cli/permissions.json` وجود نداشته باشد، محدودیت مسیر اعمال نمی‌شود (رفتار پیش‌فرض قبلی).
+- بررسی مسیرها **ایستا و best-effort** است: `cd`، متغیرهای غیرمنتظره، command substitution، `bash -c`، اسکریپت‌ها و برنامه‌هایی که خودشان فایل می‌نویسند به‌طور کامل ردیابی نمی‌شوند. مرز واقعی همچنان دسترسی سیستم‌عاملی کاربر است.
+
+## گزینه‌ها
+
+| گزینه | توضیح | پیش‌فرض |
+|---|---|---|
+| `-m, --model` | شناسه مدل Hugging Face | `Qwen/Qwen2.5-0.5B-Instruct` |
+| `-p, --prompt` | متن ورودی | از stdin |
+| `-f, --file` | پیوست‌کردن محتوای فایل به prompt | — |
+| `--output` | نوشتن پاسخ در فایل | stdout |
+| `-s, --system` | دستورالعمل سیستم | — |
+| `--max-tokens` | حداکثر توکن‌های جدید | `150` |
+| `--temperature` | دمای نمونه‌گیری | `0.8` |
+| `--top-p` | top-p sampling | `0.95` |
+| `--stream` | خروجی لحظه‌ای (provider محلی) | خاموش |
+| `--provider` | `local` \| `opencode` \| `blockrun` | `local` |
+| `--session` | شناسه session در OpenCode | — |
+| `--no-failover` | غیرفعال‌کردن fallback ابری | خاموش |
+| `--execute` | اجرای دستور Bash تولیدشده | خاموش |
+| `--command-only` | فقط چاپ دستور | خاموش |
+| `--dry-run` | پیش‌نمایش با `--execute` یا `ai auto` | خاموش |
+| `--yes, -y` | تأیید دستورهای خطرناک در `ai auto` | خاموش |
+| `--json` | خروجی JSON (provider محلی) | خاموش |
+| `--agent-max-iter` | حداکثر تکرار Agent | `10` |
+| `-v, --version` | نمایش نسخه | — |
+
+---
+
 ## توسعه
 
 ```bash
-make check     # bash -n + py_compile
-make test      # pytest
+make check                      # bash -n + py_compile
+make test                       # pytest
 python3 -m pyflakes *.py tests/*.py
+bash ai --version               # smoke test without installing
 ```
 
 ## ساختار
@@ -260,7 +367,11 @@ skills/             مهارت‌های همراه: SKILL.md + scripts/
 autopilot.py        حالت `ai auto` با checkpoint
 recover*.py         نسخه‌برداری و بازیابی
 tests/              تست‌های واحد + تست‌های واقعی لانچر
+permissions.py      مجوز مسیرهای خواندن/نوشتن
+audit.py            لاگ JSONL اقدام‌ها
+tests/              تست‌های واحد + تست‌های واقعی لانچر
 llmfit/             کپی ابزار llmfit برای تشخیص سخت‌افزار
+.github/            GitHub Actions CI (lint → test → smoke → package)
 ```
 
 ## مجوز

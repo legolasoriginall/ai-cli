@@ -28,6 +28,12 @@ export HF_HUB_DISABLE_PROGRESS_BARS="${HF_HUB_DISABLE_PROGRESS_BARS:-1}"
 export TRANSFORMERS_VERBOSITY="${TRANSFORMERS_VERBOSITY:-error}"
 export TOKENIZERS_PARALLELISM="${TOKENIZERS_PARALLELISM:-false}"
 
+# Comprehensive Linux expert system prompt (used by `ai linux` mode).
+LINUX_SYSTEM_PROMPT='Expert Linux sysadmin. Reply with ONE bash command in a ```bash block, or TASK_COMPLETE when done. Use standard POSIX tools from the provided command reference. Use previous [Output] to decide next step. Be concise.'
+# Token budget for each `ai linux` step. 12 tokens truncated commands; keep it
+# in the same range as `ai agent` (300) so the model can emit a full command.
+LINUX_MAX_TOKENS="${AI_LINUX_MAX_TOKENS:-300}"
+
 # Locate the engine (system install, user install, or repo checkout).
 ENGINE="${AI_ENGINE:-}"
 if [[ -z "$ENGINE" || ! -f "$ENGINE" ]]; then
@@ -128,11 +134,14 @@ EXTRA_PROMPT_WORDS=()
 STDIN_DATA=""
 STDIN_IS_TTY=1
 [[ -t 0 ]] || STDIN_IS_TTY=0
+# `ai agent --yes` skips the per-command confirmation prompt.
+AUTO_YES=0
 
 # ---------------------------------------------------------------------------
 # Help
 # ---------------------------------------------------------------------------
 usage() {
+    echo "ai - AI CLI powered by Hugging Face models (v$VERSION)"
     cat <<'EOF'
 ai — AI assistant for the Linux command line (local models by default)
 
@@ -142,7 +151,7 @@ USAGE
   ai chat                           Interactive chat (history is saved)
   ai agent "task"                   ReAct-style agent (runs bash, reads output)
   ai linux "task"                   Linux expert agent (probes the host first)
-  ai auto "task" [steps]            Fully automatic: plan -> run -> verify
+  ai auto "task" [steps] [--yes]    Fully automatic: plan -> run -> verify
   ai swarm "task" [n]               Parallel sub-agents merged into one answer
   echo "text" | ai                  Read the prompt from stdin
   ai -f notes.md -p "summarise"     Attach a file to the prompt
@@ -157,6 +166,8 @@ MODEL & PROVIDER
   --json                            Machine-readable JSON output
   --session <id>                    Cloud session id (opencode continuity)
   --no-failover                     Do not fall back to a free cloud model
+  --yes, -y                         Approve dangerous commands (auto/agent/linux)
+  --agent-max-iter <n>              Max agent iterations (default 10)
 
 COMMANDS (the model may propose; you decide)
   --command-only                    Print the bash command, do not run it
@@ -257,6 +268,47 @@ start_server_if_needed() {
 extract_command() { "$PYTHON" "$HELPER" extract; }
 summarize_output() { "$PYTHON" "$HELPER" summarize; }
 
+run_agent() {
+    local task="$1"
+    local max_iter="${2:-10}"
+    local context="$task"
+    local response cmd output guard_out
+    local code
+    local iter=0
+    while [[ "$iter" -lt "$max_iter" ]]; do
+        iter="$((iter + 1))"
+        response="$(call_engine "$context" 300 "" "$SYSTEM")"
+        if printf '%s' "$response" | grep -qi "TASK_COMPLETE"; then
+            echo "Task complete."
+            break
+        fi
+        cmd="$(printf '%s' "$response" | extract_command)"
+        if [[ -z "${cmd//[[:space:]]/}" ]]; then
+            break
+        fi
+        echo "Agent [$iter]: Running: $cmd"
+        # Same permission/dangerous-command gate as `ai auto`.
+        if ! guard_out="$("$PYTHON" "$HELPER" guard "$cmd" "${AUTO_YES:-0}" agent 2>&1)"; then
+            echo "$guard_out"
+            context="$context
+
+[Response: $response]
+[Command: $cmd]
+[Output: $guard_out]"
+            continue
+        fi
+        code=0
+        output="$(bash -c "$cmd" 2>&1)" || code=$?
+        printf '%s' "$output" | "$PYTHON" "$HELPER" audit-shell "$cmd" "$code" agent >/dev/null 2>&1 || true
+        echo "$output"
+        context="$context
+
+[Response: $response]
+[Command: $cmd]
+[Output: $output]"
+    done
+}
+
 # call_engine <prompt> <max_tokens> [history] [system] [command_only]
 call_engine() {
     local prompt="$1" max_tokens="$2" history="${3:-}" sys="${4:-}" command_only="${5:-0}"
@@ -355,10 +407,30 @@ while [[ $# -gt 0 ]]; do
         chat)              MODE="chat"; shift ;;
         agent)             MODE="agent"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift ;;
         linux)             MODE="linux"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift ;;
-        auto)              MODE="auto"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift
-                           [[ -n "${1:-}" && "${1:-}" =~ ^[0-9]+$ ]] && AUTO_STEPS="$1" && shift ;;
+        auto)
+            MODE="auto"; shift
+            PROMPT=""; AUTO_STEPS=""
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    --dry-run) DRY_RUN=1; shift ;;
+                    --yes|-y) AUTO_YES=1; shift ;;
+                    *)
+                        if [[ -z "$PROMPT" ]]; then
+                            PROMPT="$1"
+                        elif [[ -z "$AUTO_STEPS" && "$1" =~ ^[0-9]+$ ]]; then
+                            AUTO_STEPS="$1"
+                        else
+                            PROMPT="$PROMPT $1"
+                        fi
+                        shift
+                        ;;
+                esac
+            done
+            AUTO_STEPS="${AUTO_STEPS:-12}"
+            set --
+            ;;
         swarm)             MODE="swarm"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift
-                           [[ -n "${1:-}" && "${1:-}" =~ ^[0-9]+$ ]] && SWARM_TASKS="$1" && shift ;;
+                           if [[ -n "${1:-}" && "${1:-}" =~ ^[0-9]+$ ]]; then SWARM_TASKS="$1"; shift; fi ;;
         serve)             MODE="serve"; shift ;;
         stop)              MODE="stop"; shift ;;
         cache)             MODE="cache"; shift; [[ -n "${1:-}" ]] && CACHE_ACTION="$1" && shift ;;
@@ -406,7 +478,17 @@ while [[ $# -gt 0 ]]; do
         protect-hard)      MODE="recover"; RECOVER_ACTION="protect-hard"; shift; RECOVER_ARGS=("$@"); set -- ;;
         encrypt-backup)    MODE="recover"; RECOVER_ACTION="encrypt"; shift; RECOVER_ARGS=("$@"); set -- ;;
         decrypt-backup)    MODE="recover"; RECOVER_ACTION="decrypt"; shift; RECOVER_ARGS=("$@"); set -- ;;
-        recover-test)      MODE="recover"; RECOVER_ACTION="recover-test"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        recover-test)      MODE="recover"; RECOVER_ACTION="recover-test"; shift
+                           RECOVER_TEST_FULL=0; RECOVER_TEST_DIR=""
+                           while [[ $# -gt 0 ]]; do
+                               case "$1" in
+                                   --full) RECOVER_TEST_FULL=1; shift ;;
+                                   *) if [[ -z "$RECOVER_TEST_DIR" ]]; then RECOVER_TEST_DIR="$1"; else echo "Unexpected argument: $1" >&2; exit 2; fi; shift ;;
+                               esac
+                           done
+                           [[ -z "$RECOVER_TEST_DIR" ]] && RECOVER_TEST_DIR="."
+                           set -- ;;
+
         protect-watch)     MODE="watch"; shift; WATCH_ARGS=("$@"); set -- ;;
         protect-schedule)  MODE="schedule"; shift; RECOVER_ARGS=("$@"); set -- ;;
         recover-server)    MODE="recover-server"; shift ;;
@@ -414,6 +496,7 @@ while [[ $# -gt 0 ]]; do
         --provider)        need_value "$1" "${2:-}"; PROVIDER="$2"; shift 2 ;;
         --session)         need_value "$1" "${2:-}"; OC_SESSION="$2"; shift 2 ;;
         --no-failover)     FAILOVER=0; shift ;;
+        --yes|-y)          AUTO_YES=1; shift ;;
         -m|--model)        need_value "$1" "${2:-}"; MODEL="$2"; shift 2 ;;
         -p|--prompt)       need_value "$1" "${2:-}"; PROMPT="$2"; shift 2 ;;
         -s|--system)       need_value "$1" "${2:-}"; SYSTEM="$2"; shift 2 ;;
@@ -556,8 +639,10 @@ run_agent() {
 }
 
 run_linux_agent() {
-    local task="$1" max_iter="$2"
-    local context response cmd output help_text last_cmd="" iter=0
+    local task="$1"
+    local max_iter="${2:-15}"
+    local context response cmd output help_text raw guard_out last_cmd="" iter=0
+    local code
     [[ -z "$task" ]] && die 'usage: ai linux "task"'
     context="$("$PYTHON" - "$LIB_DIR" "$task" <<'PY'
 import sys
@@ -570,7 +655,7 @@ PY
     echo "-------------------------------------------"
     while [[ "$iter" -lt "$max_iter" ]]; do
         iter=$((iter + 1))
-        response="$(call_engine "$context" 400 "" "$LINUX_SYSTEM_PROMPT")"
+        response="$(call_engine "$context" "$LINUX_MAX_TOKENS" "" "$LINUX_SYSTEM_PROMPT")"
         # A model that answers immediately usually did nothing: only trust
         # TASK_COMPLETE when at least one command has already succeeded.
         if [[ "$response" == *TASK_COMPLETE* ]]; then
@@ -592,17 +677,35 @@ PY
             echo "  (the model repeated the same command; stopping)"
             break
         fi
+        # Same permission/dangerous-command gate as `ai auto`.
+        if ! guard_out="$("$PYTHON" "$HELPER" guard "$cmd" "${AUTO_YES:-0}" linux 2>&1)"; then
+            echo "$guard_out"
+            context="$context
+
+[Response: $response]
+[Command: $cmd]
+[Output: $guard_out]"
+            continue
+        fi
         last_cmd="$cmd"
         if [[ "$DRY_RUN" == "1" ]]; then
             echo "  (dry-run: not executed)"
             output="(not executed: dry-run)"
         else
-            output="$(bash -c "$cmd" 2>&1 | summarize_output)" || true
-            echo "$output"
+            code=0
+            raw="$(bash -c "$cmd" 2>&1)" || code=$?
+            output="$(printf '%s' "$raw" | summarize_output)" || output="$raw"
+            printf '%s' "$output" | "$PYTHON" "$HELPER" audit-shell "$cmd" "$code" linux >/dev/null 2>&1 || true
+            echo "$output" | head -40
         fi
+        # If the model asked for tool docs, fetch and inject them.
         help_text="$("$PYTHON" "$HELPER" help "$response" 2>/dev/null || true)"
-        [[ -n "$help_text" ]] && context="${context}"$'\n\n'"[Tool help]"$'\n'"$help_text"
+        if [[ -n "$help_text" ]]; then
+            echo "--- tool help ---"
+            echo "$help_text" | head -20
+        fi
         context="${context}"$'\n\n'"[Command: $cmd]"$'\n'"[Output: $output]"
+        [[ -n "$help_text" ]] && context="${context}"$'\n\n'"[Tool help]"$'\n'"$help_text"
     done
     echo "-------------------------------------------"
     echo "Linux agent finished after $iter step(s)."
@@ -681,6 +784,36 @@ case "$MODE" in
         [[ -d "$TEST_DIR" ]] || TEST_DIR="$PWD/tests"
         [[ -d "$TEST_DIR" ]] || die "test directory not found"
         "$PYTHON" -m pytest -q "$TEST_DIR"
+        ;;
+    auto)
+        "$PYTHON" - "$LIB_DIR" "$PROMPT" "$AUTO_STEPS" "$PROVIDER" "$MODEL" "$DRY_RUN" "$AUTO_YES" <<'PY'
+import os
+import sys
+sys.path.insert(0, sys.argv[1])
+from autopilot import run_autopilot
+goal = sys.argv[2]
+steps = int(sys.argv[3])
+provider = sys.argv[4]
+model = sys.argv[5]
+dry_run = len(sys.argv) > 6 and sys.argv[6] == "1"
+assume_yes = len(sys.argv) > 7 and sys.argv[7] == "1"
+
+def on_step(step):
+    status = "OK" if step.ok else "FAIL"
+    print(f"[{step.number}] {status} $ {step.command or step.error}", flush=True)
+    if step.output:
+        print("  " + step.output[:200].replace("\n", "\n  "), flush=True)
+
+if provider == "opencode" or model.startswith("opencode/"):
+    from opencode_provider import generate as gen
+    generate = lambda p, system="": gen(p, model=model, system=system)
+else:
+    from ai_engine import batch_generate
+    generate = lambda p, system="": batch_generate(model, p, 80, 0.8, 0.95)
+
+result = run_autopilot(goal, generate, max_steps=steps, on_step=on_step, checkpoint_file=os.environ.get('AI_CHECKPOINT_FILE'), provider=provider, model=model, dry_run=dry_run, assume_yes=assume_yes)
+print("\n" + result.summary)
+PY
         ;;
     doctor)
         "$PYTHON" - "$LIB_DIR" "$JSON_OUT" <<'PY'
@@ -832,43 +965,6 @@ try:
              encrypt_password=password or None, encrypted_dir=encrypted_dir or None)
 except KeyboardInterrupt:
     print("Stopped.")
-PY
-        ;;
-    auto)
-        [[ -z "$PROMPT" ]] && die 'usage: ai auto "task" [steps]'
-        is_cloud || start_server_if_needed || true
-        "$PYTHON" - "$LIB_DIR" "$PROMPT" "$AUTO_STEPS" "$PROVIDER" "$MODEL" <<'PY'
-import os, sys
-sys.path.insert(0, sys.argv[1])
-from autopilot import run_autopilot
-
-goal, steps, provider, model = sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
-
-def on_step(step):
-    status = "OK" if step.ok else "FAIL"
-    print(f"[{step.number}] {status} $ {step.command or step.error}", flush=True)
-    if step.output:
-        print("  " + step.output[:200].replace("\n", "\n  "), flush=True)
-
-if provider == "opencode" or model.startswith("opencode/"):
-    from opencode_provider import generate as gen
-    generate = lambda p, system="": gen(p, model=model, system=system)
-else:
-    from ai_helper import _handle_generate
-    def generate(p, system=""):
-        from ai_client import generate as client_generate, is_ready
-        if is_ready():
-            return client_generate({"prompt": p, "system": system, "max_new_tokens": 400})
-        from ai_engine import batch_generate
-        return batch_generate(model, p, 400, 0.3, 0.95)
-
-result = run_autopilot(
-    goal, generate, max_steps=steps, on_step=on_step,
-    checkpoint_file=os.environ.get("AI_CHECKPOINT_FILE"),
-    provider=provider, model=model,
-)
-print("\n" + result.summary)
-sys.exit(0 if result.done else 1)
 PY
         ;;
     swarm)

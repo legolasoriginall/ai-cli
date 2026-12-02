@@ -51,6 +51,27 @@ def history_messages(history: str) -> list:
     return [m for m in messages if m["content"]]
 
 
+def _trim_trailing_prose(line: str) -> str:
+    """Cut an explanation glued onto the end of a single command line.
+
+    A model may emit "sudo reboot Now that your system is about to be
+    restarted" inside one fence. Only a *sentence-like run* at the end is
+    removed: the capitalised word must be followed by at least three more
+    words, which keeps real arguments such as "grep -r Error /var/log".
+    Quoted strings, operators and variables are never touched.
+    """
+    if any(ch in line for ch in (";", "|", "&", ">", "<", '"', "'", "`", "$", "\\")):
+        return line
+    words = line.split(" ")
+    if len(words) < 6:
+        return line
+    for idx in range(1, len(words) - 3):
+        word = words[idx]
+        if word[:1].isupper() and word[1:].islower() and words[idx + 1][:1].islower():
+            return " ".join(words[:idx])
+    return line
+
+
 def extract_bash_command(text: str) -> str:
     """Extract a single bash command from model output.
 
@@ -63,9 +84,19 @@ def extract_bash_command(text: str) -> str:
     if match:
         block = match.group(1).strip()
         # Drop trailing shell prompt markers that models like to add.
-        return "\n".join(
-            line[2:] if line.startswith("$ ") else line for line in block.splitlines()
-        ).strip()
+        lines = [line[2:] if line.startswith("$ ") else line for line in block.splitlines()]
+        lines = [line for line in lines if line.strip()]
+        if not lines:
+            return ""
+        # Models often put a sentence after the command inside the same fence
+        # ("sudo reboot Now that your system..."). Keep only the command: an
+        # earlier command line wins over trailing prose, and a command line
+        # with an inline explanation is cut back to the command itself.
+        if len(lines) > 1:
+            for line in lines:
+                if not line.lstrip().lower().startswith(_PROSE_PREFIXES):
+                    return line.strip()
+        return _trim_trailing_prose(lines[0]).strip()
 
     lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
     if not lines:

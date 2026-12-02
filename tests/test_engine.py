@@ -35,6 +35,30 @@ def test_extract_bash_command_skips_explanations():
     assert extract_bash_command(text) == "uname -r"
 
 
+def test_extract_bash_command_trims_prose_glued_to_command():
+    # Seen in `ai auto`: the model appended a sentence inside the fence. The
+    # extra words would have changed what actually ran.
+    output = (
+        "```bash\n"
+        "sudo reboot Now that your system is about to be restarted, lets ensure it boots.\n"
+        "```"
+    )
+    assert extract_bash_command(output) == "sudo reboot"
+
+
+def test_extract_bash_command_keeps_uppercase_arguments():
+    # A capitalised argument is not prose; do not truncate real commands.
+    assert extract_bash_command("```bash\ngrep -r Error /var/log\n```") == "grep -r Error /var/log"
+
+
+def test_extract_bash_command_keeps_flags_and_quotes():
+    assert extract_bash_command('```bash\necho "hello World test"\n```') == 'echo "hello World test"'
+    assert (
+        extract_bash_command("```bash\njournalctl -u nginx --since today\n```")
+        == "journalctl -u nginx --since today"
+    )
+
+
 def test_command_only_prompt_mentions_bash():
     assert "bash shell command" in command_only_prompt("list files")
 

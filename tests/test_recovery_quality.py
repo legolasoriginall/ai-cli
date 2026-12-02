@@ -178,6 +178,33 @@ def test_encrypted_backup_roundtrip(tmp_path):
     assert decrypted.read_text() == "secret data"
 
 
+def test_openssl_password_is_not_in_argv(tmp_path, monkeypatch):
+    """The passphrase must travel over an fd, never via -pass pass:..."""
+    source = tmp_path / "secret.txt"
+    source.write_text("data")
+    captured = {}
+
+    class FakeResult:
+        returncode = 0
+        stdout = b""
+        stderr = b""
+
+    def fake_run(args, **kwargs):
+        captured["args"] = list(args)
+        captured["pass_fds"] = kwargs.get("pass_fds", ())
+        return FakeResult()
+
+    monkeypatch.setattr(ra.subprocess, "run", fake_run)
+    result = ra.encrypt_backup(str(source), "super-secret-pw", str(tmp_path / "out.enc"))
+
+    assert result["ok"] is True
+    joined = " ".join(captured["args"])
+    assert "super-secret-pw" not in joined
+    assert "pass:super-secret-pw" not in joined
+    assert any(arg.startswith("fd:") for arg in captured["args"])
+    assert captured["pass_fds"], "openssl must inherit the passphrase fd"
+
+
 def test_hash_chained_recovery_audit_detects_tampering(tmp_path, monkeypatch):
     _setup(tmp_path, monkeypatch)
     f = tmp_path / "audit.txt"

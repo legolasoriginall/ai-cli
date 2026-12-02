@@ -7,7 +7,7 @@ name = "ai-cli"
 version = "6.0.0"
 description = "Free AI CLI for Linux: local Hugging Face models or free cloud models"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { file = "LICENSE" }
 dependencies = [
     "torch>=2.0.0",

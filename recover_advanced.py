@@ -353,6 +353,29 @@ def archive_checkpoint(status: str = "done", checkpoint_file: str | os.PathLike 
 
 # ---------- 5. Encrypted backups (openssl, honest key handling) ----------
 
+def _run_openssl(args: list, password: str, timeout: int = 60):
+    """Run openssl with the passphrase on an inherited pipe fd.
+
+    The password never appears in argv (visible via `ps`) or in the child
+    environment. openssl reads the first line from the passed fd.
+    """
+    read_fd, write_fd = os.pipe()
+    try:
+        try:
+            os.write(write_fd, (password + "\n").encode("utf-8"))
+        finally:
+            os.close(write_fd)
+        return subprocess.run(
+            ["openssl", *args, "-pass", f"fd:{read_fd}"],
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+            pass_fds=(read_fd,),
+        )
+    finally:
+        os.close(read_fd)
+
+
 def encrypt_backup(src_path: str, password: str, dst_path: str | None = None) -> dict:
     """Encrypt a file backup with openssl AES-256-CBC. Password from arg/env, never stored."""
     src = Path(src_path).expanduser()
@@ -360,10 +383,9 @@ def encrypt_backup(src_path: str, password: str, dst_path: str | None = None) ->
     if not src.exists():
         return {"ok": False, "error": "not found"}
     try:
-        result = subprocess.run(
-            ["openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-salt",
-             "-in", str(src), "-out", str(dst), "-pass", f"pass:{password}"],
-            capture_output=True, timeout=60, check=False,
+        result = _run_openssl(
+            ["enc", "-aes-256-cbc", "-pbkdf2", "-salt", "-in", str(src), "-out", str(dst)],
+            password,
         )
         if result.returncode != 0:
             return {"ok": False, "error": result.stderr.decode("utf-8", "ignore")[:200]}
@@ -378,10 +400,9 @@ def decrypt_backup(src_path: str, password: str, dst_path: str) -> dict:
     if not src.exists():
         return {"ok": False, "error": "not found"}
     try:
-        result = subprocess.run(
-            ["openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2",
-             "-in", str(src), "-out", str(dst), "-pass", f"pass:{password}"],
-            capture_output=True, timeout=60, check=False,
+        result = _run_openssl(
+            ["enc", "-d", "-aes-256-cbc", "-pbkdf2", "-in", str(src), "-out", str(dst)],
+            password,
         )
         if result.returncode != 0:
             return {"ok": False, "error": result.stderr.decode("utf-8", "ignore")[:200]}

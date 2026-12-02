@@ -51,35 +51,55 @@ fi
 
 VENV_DIR="${AI_CLI_VENV:-$PREFIX/lib/ai-cli/venv}"
 LIB_DIR="$PREFIX/lib/ai"
+# Allow distros whose default python3 is 3.10 to point at an installed 3.11+.
+PYTHON_BIN="${AI_CLI_PYTHON:-python3}"
 
 echo "Installing ai-cli to '$PREFIX' ..."
 
 # Confirm venv support is available.
-if ! python3 -m venv --help >/dev/null 2>&1; then
-    echo "Error: python3-venv is not installed." >&2
+if ! "$PYTHON_BIN" -m venv --help >/dev/null 2>&1; then
+    echo "Error: $PYTHON_BIN is missing or python3-venv is not installed." >&2
     echo "Install it with: apt install python3-venv" >&2
+    exit 1
+fi
+
+# torch 2.15.0+cpu publishes no wheels for Python 3.10 or older, so fail
+# early with a clear message instead of letting pip resolution fail later.
+if ! "$PYTHON_BIN" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'; then
+    echo "Error: Python 3.11+ is required (found: $("$PYTHON_BIN" -V 2>&1))." >&2
+    echo "torch 2.15.0 does not publish wheels for Python 3.10 or older." >&2
+    echo "Install python3.11+ and re-run, or set AI_CLI_PYTHON to a 3.11+ interpreter." >&2
+    exit 1
+fi
+
+# A reused venv may have been created with an older interpreter; refuse it
+# instead of failing later during the torch install.
+if [[ -x "$VENV_DIR/bin/python" ]] && \
+   ! "$VENV_DIR/bin/python" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'; then
+    echo "Error: existing virtualenv at $VENV_DIR uses $("$VENV_DIR/bin/python" -V 2>&1)." >&2
+    echo "Python 3.11+ is required; remove it (rm -rf \"$VENV_DIR\") and re-run." >&2
     exit 1
 fi
 
 # Create or reuse the virtual environment.
 if [[ ! -x "$VENV_DIR/bin/python" ]]; then
     echo "Creating virtual environment at $VENV_DIR ..."
-    if ! python3 -m venv "$VENV_DIR" 2>/dev/null; then
+    if ! "$PYTHON_BIN" -m venv "$VENV_DIR" 2>/dev/null; then
         # A freshly created venv can be broken: Debian strips ensurepip and
         # pyenv builds without _ssl fail to bootstrap pip.
         retry_py=""
-        for candidate in /usr/bin/python3 /usr/bin/python3.12 /usr/bin/python3.11 /usr/bin/python3.10; do
+        for candidate in /usr/bin/python3 /usr/bin/python3.13 /usr/bin/python3.12 /usr/bin/python3.11; do
             if [[ -x "$candidate" ]] && "$candidate" -m venv --help >/dev/null 2>&1; then
                 retry_py="$candidate"
                 break
             fi
         done
         if [[ -z "$retry_py" ]]; then
-            echo "Error: python3 -m venv failed and no working interpreter was found." >&2
+            echo "Error: $PYTHON_BIN -m venv failed and no working interpreter was found." >&2
             echo "Install python3-venv: apt install python3 python3-venv" >&2
             exit 1
         fi
-        echo "Warning: '$(command -v python3)' cannot create a working venv; retrying with $retry_py" >&2
+        echo "Warning: '$PYTHON_BIN' cannot create a working venv; retrying with $retry_py" >&2
         rm -rf "$VENV_DIR"
         "$retry_py" -m venv "$VENV_DIR"
     fi
@@ -131,39 +151,19 @@ if ! deps_ok; then
     exit 1
 fi
 
-# Optional slimming: sympy/networkx are only needed by torch's symbolic-shape
-# helpers. Older torch+transformers combinations never import them during plain
-# inference, so removing them saves ~60 MB. Newer transformers (>=5) import
-# torch.fx -> torch.distributed.tensor -> symbolic_shapes, which DOES import
-# sympy. Removing blindly therefore breaks `ai serve` with
-# "ModuleNotFoundError: No module named 'sympy'".
-# Strategy: try the slim, then verify the real import path and revert if broken.
-SLIM_NOTE=""
-# Verify the EXACT import path the engine uses. `from transformers import
-# AutoModelForCausalLM` can succeed while `pipeline(...)` still needs sympy,
-# so the check must touch transformers.pipeline too.
-model_import_ok() {
-    "$VENV_PY" - <<'PY' >/dev/null 2>&1
-from transformers import AutoTokenizer, AutoModelForCausalLM, pipeline
-from transformers import TextIteratorStreamer
-PY
-}
-if [[ "${AI_CLI_SLIM:-1}" == "1" ]] && model_import_ok; then
-    "$VENV_PY" -m pip uninstall -y -q sympy networkx >/dev/null 2>&1 || true
-    if model_import_ok; then
-        SLIM_NOTE=" (sympy/networkx removed: not needed by this torch build)"
-    else
-        # Roll back: this torch/transformers pair needs them.
-        pip_install sympy networkx >/dev/null 2>&1 || true
-        if model_import_ok; then
-            SLIM_NOTE=" (slimming skipped: this transformers version imports sympy)"
-        else
-            SLIM_NOTE=" (warning: model imports failed after slimming; run 'ai doctor')"
-        fi
-    fi
-fi
+# torch declares sympy/networkx as required dependencies (torch >=2.5 needs
+# sympy>=1.13.3 and networkx>=2.5.1), so they must stay installed. Older
+# installers removed them in a "slim" mode, which made `transformers` fail with
+# "ModuleNotFoundError: No module named 'sympy'"; repair such venvs instead of
+# aborting on the first `pip check`.
 if ! "$VENV_PY" -m pip check; then
-    echo "Warning: pip reports dependency issues; the CLI may still work." >&2
+    echo "Dependency check failed; reinstalling requirements to repair ..." >&2
+    pip_install -r "$SOURCE_DIR/requirements.txt" || true
+    if ! "$VENV_PY" -m pip check; then
+        echo "Error: installed dependencies are inconsistent (see pip check above)." >&2
+        echo "Remove $VENV_DIR and re-run install.sh." >&2
+        exit 1
+    fi
 fi
 
 # Install the CLI scripts.
@@ -209,7 +209,7 @@ if [[ "$SKILL_COUNT" -gt 0 && -x "$VENV_PY" ]]; then
     fi
 fi
 
-echo "Installed: $PREFIX/bin/ai${SLIM_NOTE}"
+echo "Installed: $PREFIX/bin/ai"
 echo "Skills: $SKILL_COUNT bundled (add your own with: ai skills install <dir>)"
 echo "Virtualenv: $VENV_DIR"
 echo "Try: $PREFIX/bin/ai --help"

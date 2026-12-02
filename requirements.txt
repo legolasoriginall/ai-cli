@@ -1,5 +1,6 @@
 # Reference requirements for ai-cli.
 #
+# Requires Python 3.11+ (torch has no wheels for 3.10 on the CPU index).
 # install.sh does NOT install this file directly: `torch==...+cpu` only exists
 # on PyTorch's CPU wheel index, not on PyPI, and pinning it would either fail
 # or pull the multi-GB CUDA build. The installer instead runs:
