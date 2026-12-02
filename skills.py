@@ -311,19 +311,158 @@ def get(name: str) -> Skill | None:
     return None
 
 
-def matching(query: str, limit: int = 3) -> list[Skill]:
-    """Rank skills by keyword overlap with a task description."""
-    words = {w for w in re.split(r"[^a-z0-9]+", query.lower()) if len(w) > 2}
-    if not words:
+def _terms(text: str) -> set:
+    """Words of a task description or trigger phrase, loosely normalised.
+
+    Only ASCII lowercasing is applied: `str.lower()` on a Persian or Cyrillic
+    string is harmless, and the stemmer below only strips Latin suffixes.
+    """
+    return {w for w in re.split(r"[^0-9a-z\u0600-\u06ff\u0400-\u04ff]+", text.lower()) if len(w) > 2}
+
+
+# Words that carry no diagnostic signal in a sysadmin task description. A
+# question like "why is my network slow" must not match on "why" or "slow"
+# alone, and "the disk is full and the service won't start" must not be decided
+# by "the".
+_STOPWORDS = {
+    "the", "and", "for", "not", "why", "how", "what", "when", "where", "which",
+    "can", "cannot", "does", "did", "was", "were", "are", "you", "your", "our",
+    "with", "from", "this", "that", "there", "here", "have", "has", "had", "but",
+    "all", "any", "some", "get", "got", "make", "made", "use", "using", "need",
+    "want", "please", "help", "fix", "fixed", "trying", "try", "keeps", "keep",
+    "still", "very", "just", "now", "out", "off", "too", "way", "thing", "issue",
+}
+
+
+def _stem(word: str) -> str:
+    """Strip the suffixes that make the same word look different.
+
+    `resolving`/`resolve`, `fails`/`fail`, `services`/`service` all have to
+    collide or the matcher misses its own trigger phrases. Deliberately not a
+    real stemmer — just enough for the vocabulary this file uses.
+    """
+    for suffix in ("ing", "ed", "es", "s"):
+        if len(word) > len(suffix) + 3 and word.endswith(suffix):
+            word = word[: -len(suffix)]
+            break
+    if len(word) > 3 and word[-1] == word[-2] and word[-1] not in "sl":
+        word = word[:-1]  # runn -> run, stopp -> stop
+    return word
+
+
+def _norm_terms(text: str) -> set:
+    return {_stem(w) for w in _terms(text)} - _STOPWORDS
+
+
+def _triggers(skill: Skill) -> list[set]:
+    """One term-set per trigger phrase, so each can be scored as a unit.
+
+    `when_to_use` is a semicolon-separated list of symptoms, and a symptom may
+    name alternatives inline ("nginx/apache/redis returns 502"). Each entry is
+    a separate way the user might describe the problem; scoring them jointly
+    ("how many words of *this* symptom appear") is what lets a paraphrase match
+    without letting a single shared word match anything.
+    """
+    out = []
+    for phrase in re.split(r"[;\n]+", skill.when_to_use or ""):
+        # "nginx/apache/redis returns 502" is three symptoms sharing a tail.
+        # The user will type one of the names, so expand rather than requiring
+        # all of them.
+        heads = [h.strip() for h in phrase.split("/")] if "/" in phrase else [phrase]
+        for head in heads:
+            terms = _norm_terms(head)
+            if terms:
+                out.append(terms)
+    return out
+
+
+# How much of a trigger phrase must be present before the skill counts as a
+# candidate at all. Below this, a shared word is coincidence.
+_MIN_TRIGGER_COVERAGE = 0.5
+
+
+def _score_skill(query_terms: set, skill: Skill) -> float:
+    """Relevance of one skill to a query, in [0, 1].
+
+    Three signals, because they fail in different ways:
+      * trigger coverage - did the user describe a symptom the skill names?
+      * name/description  - is the skill *about* the thing being asked?
+      * name in query     - did the user name the skill outright?
+    """
+    if not query_terms:
+        return 0.0
+
+    best_trigger = 0.0
+    best_specificity = 0
+    for trigger in _triggers(skill):
+        overlap = query_terms & trigger
+        if not overlap:
+            continue
+        coverage = len(overlap) / len(trigger)
+        if coverage < _MIN_TRIGGER_COVERAGE:
+            continue
+        # Ratio alone is not enough: a one-word trigger ("slow", "timeout")
+        # matches perfectly on one word and would outrank a skill whose name
+        # actually names the subject. Require absolute support too, scaled to
+        # how much the trigger claims — 1 word for a 1-word trigger is fine,
+        # but a 4-word trigger needs more than one.
+        needed = max(1, min(3, -(-len(trigger) // 2)))
+        if len(overlap) < needed:
+            continue
+        if coverage > best_trigger:
+            best_trigger = coverage
+            # A trigger whose words the query covers almost completely is more
+            # specific evidence than a longer one that happens to tie. Breaks
+            # "address already in use" toward service-triage over the vaguer
+            # "port closed".
+            best_specificity = len(overlap)
+
+    name_terms = _norm_terms(skill.name.replace("-", " "))
+    desc_terms = _norm_terms(skill.description)
+    name_hit = len(query_terms & name_terms) / (len(name_terms) or 1)
+    # Description overlap is only meaningful when the query is *about* it.
+    # A single shared word in a 40-word description is noise, so the ratio is
+    # weighted by absolute overlap as well.
+    desc_overlap = query_terms & desc_terms
+    desc_hit = 0.0
+    if desc_overlap and len(desc_overlap) >= 2:
+        desc_hit = len(desc_overlap) / (len(query_terms) or 1)
+
+    return min(1.0, 0.50 * best_trigger + 0.40 * name_hit + 0.10 * desc_hit), best_specificity
+
+
+def matching(query: str, limit: int = 3, min_score: float = 0.20) -> list[Skill]:
+    """Rank skills by how well they describe the task.
+
+    Returns nothing rather than a bad guess: a wrong skill loaded into the
+    context is worse than none, because it spends the model's attention on the
+    wrong procedure and the failure looks like a model problem.
+    """
+    query_terms = _norm_terms(query)
+    if not query_terms:
         return []
-    scored: list[tuple[int, Skill]] = []
+    scored: list[tuple[float, int, Skill]] = []
     for skill in discover().values():
-        haystack = f"{skill.name} {skill.description} {skill.when_to_use}".lower()
-        score = sum(1 for w in words if w in haystack)
-        if score:
-            scored.append((score, skill))
-    scored.sort(key=lambda pair: (-pair[0], pair[1].name))
-    return [skill for _, skill in scored[:limit]]
+        score, specificity = _score_skill(query_terms, skill)
+        if score >= min_score:
+            scored.append((score, specificity, skill))
+    # Specificity breaks exact ties deterministically instead of alphabetically.
+    scored.sort(key=lambda item: (-item[0], -item[1], item[2].name))
+    return [skill for _, _, skill in scored[:limit]]
+
+
+def match_report(query: str, limit: int = 3) -> list[tuple[float, Skill]]:
+    """Like `matching`, but keeps the scores for `ai skills match` output."""
+    query_terms = _norm_terms(query)
+    if not query_terms:
+        return []
+    scored = [
+        (*_score_skill(query_terms, skill), skill)
+        for skill in discover().values()
+    ]
+    scored = [item for item in scored if item[0] > 0]
+    scored.sort(key=lambda item: (-item[0], -item[1], item[2].name))
+    return [(score, skill) for score, _, skill in scored[:limit]]
 
 
 def catalogue() -> str:

@@ -249,3 +249,78 @@ def test_pyproject_ships_every_skill():
                 declared.add(match.parent.name if match.suffix == ".md" and match.name == "SKILL.md" else match.parent.parent.name)
     on_disk = {p.name for p in (ROOT / "skills").iterdir() if p.is_dir()}
     assert on_disk - declared == set(), f"not shipped: {sorted(on_disk - declared)}"
+
+
+# ---------------------------------------------------------------------------
+# Skill matching quality
+#
+# The old matcher counted shared words against a flattened haystack, so it could
+# not answer "nginx returns 502" (no shared word) and answered "why is my
+# network slow" with the *model-recommendation* skill, because both contain
+# "slow". These tests pin the behaviours that replaced it.
+# ---------------------------------------------------------------------------
+
+MATCH_CASES = [
+    ("disk is full", "disk-triage"),
+    ("no space left on device", "disk-triage"),
+    ("my service won't start", "service-triage"),
+    ("nginx returns 502", "service-triage"),
+    ("redis returns 503", "service-triage"),
+    ("address already in use", "service-triage"),
+    ("restart loop", "service-triage"),
+    ("dns not resolving", "network-triage"),
+    ("connection refused on port 5432", "network-triage"),
+    ("why is my network slow", "network-triage"),
+    ("high latency to the database", "network-triage"),
+    ("dpkg lock error", "package-repair"),
+    ("dpkg interrupted", "package-repair"),
+    ("how do I fix a broken package", "package-repair"),
+    ("backup before upgrade", "backup-restore"),
+    ("find the error in my logs", "log-dig"),
+    ("which model can I run on this machine", "llmfit-advisor"),
+]
+
+
+@pytest.mark.parametrize("query,expected", MATCH_CASES)
+def test_matching_finds_the_right_skill(query, expected):
+    hits = sk.matching(query, limit=3)
+    assert hits, f"{query!r} matched nothing"
+    assert hits[0].name == expected, (
+        f"{query!r} -> {hits[0].name}, expected {expected}; "
+        f"scores: {[(s, k.name) for s, k in sk.match_report(query)]}"
+    )
+
+
+def test_single_shared_word_does_not_decide_a_match():
+    """'slow' appears in llmfit-advisor's triggers; that must not be enough.
+
+    A one-word trigger is the easiest thing in the world to match by accident,
+    and loading the wrong skill spends the model's attention on the wrong
+    procedure. network-triage wins because its name names the subject.
+    """
+    hits = sk.matching("why is my network slow", limit=2)
+    assert hits[0].name == "network-triage"
+    assert "llmfit-advisor" not in [h.name for h in hits[:1]]
+
+
+def test_matching_returns_nothing_rather_than_a_bad_guess():
+    """No skill fits 'my laptop is slow' well; a wrong answer is worse than none."""
+    hits = sk.matching("paint the kitchen a different colour")
+    assert hits == []
+
+
+def test_matching_handles_multi_symptom_tasks():
+    """Both skills are legitimate; the point is that neither returns empty."""
+    hits = {s.name for s in sk.matching("the disk is full and the service won't start", limit=3)}
+    assert "disk-triage" in hits
+    assert "service-triage" in hits
+
+
+def test_trigger_alternatives_are_expanded():
+    """"nginx/apache/redis returns 502" is three symptoms, not one phrase.
+
+    Requiring every name at once made the trigger unmatchable by a user who
+    types one of them, which is the only thing a user ever does.
+    """
+    for name in ("nginx returns 502", "apache returns 502", "redis returns 502"):
+        assert sk.matching(name, limit=1)[0].name == "service-triage"

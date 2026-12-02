@@ -415,6 +415,23 @@ def cmd_recover_advanced(command: str, argv: list) -> int:
     return 0
 
 
+def _skills_match(rest: list) -> int:
+    """`ai skills match <task>` — rank skills and show why each scored as it did.
+
+    The score is printed because "why did it pick that one" is the question a
+    wrong match provokes, and a bare name list cannot answer it.
+    """
+    import skills as sk
+
+    hits = sk.match_report(" ".join(rest), limit=3)
+    if not hits:
+        print("No matching skills.")
+        return 1
+    for score, skill in hits:
+        print(f"{skill.name}  ({score:.2f})\n    {skill.short}")
+    return 0
+
+
 def _handle_skills(args: list) -> int:
     """ai skills <list|show|run|install|remove|dir|match> [args]"""
     import skills as sk
@@ -448,14 +465,7 @@ def _handle_skills(args: list) -> int:
         return 0
 
     if sub == "match":
-        query = " ".join(rest)
-        hits = sk.matching(query, limit=3)
-        if not hits:
-            print("No matching skills.")
-            return 1
-        for skill in hits:
-            print(f"{skill.name}: {skill.short}")
-        return 0
+        return _skills_match(rest)
 
     if sub == "install":
         if not rest:

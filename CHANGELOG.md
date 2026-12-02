@@ -4,6 +4,46 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Fixed
+- **`ai skills match` now finds the skill the user is describing.** The matcher
+  counted shared words against one flattened haystack, which failed in both
+  directions at once:
+  - **Missed real matches.** `nginx returns 502` returned nothing, because no
+    word in the query appears in `service-triage`'s text — the trigger said
+    "service won't start" and the user said "502". `site is down` and
+    `dpkg interrupted` failed the same way. `LOAD_SKILL` was the model's only
+    route to a skill, so a user who described the symptom rather than the tool
+    got no procedure at all.
+  - **Matched the wrong skill.** `why is my network slow` returned
+    `llmfit-advisor`, because both contain the word "slow" — one point each,
+    tie broken alphabetically. The skill about choosing a model to run outranked
+    the skill about diagnosing a network, on a networking question.
+
+  The matcher now scores each `when_to_use` phrase as a unit instead of as
+  loose words, and combines three signals that fail differently: trigger
+  coverage (did the user describe a symptom the skill names), name overlap (is
+  the skill *about* the subject), and description overlap gated on absolute
+  support so one shared word in a forty-word description counts for nothing.
+  Stopwords and light stemming stop `resolve`/`resolving` and `fail`/`fails`
+  from looking like different words. Below a threshold it returns nothing
+  rather than a guess: a wrong skill spends the model's attention on the wrong
+  procedure, and the failure then looks like a model problem.
+- **Trigger phrases with inline alternatives are expanded.** `nginx/apache/redis
+  returns 502` was one four-word phrase, so a user who typed one of the three
+  names could never match it. Each alternative is now its own trigger.
+- **Two skills were missing the vocabulary users actually type.**
+  `service-triage` had no way to match a 502, a 503, "site is down", or
+  "address already in use"; `network-triage` had no way to match "slow",
+  "latency" or "packet loss". Both lists are extended with the symptom words,
+  not with tool names.
+- `ai skills match` prints the score next to each hit. A bare name list cannot
+  answer "why did it pick that one", which is the only question a wrong match
+  provokes.
+
+22 matcher cases and 5 behavioural tests are pinned in `tests/test_skills.py`,
+including the false positive (`network slow` must not return `llmfit-advisor`)
+and the no-guess case.
+
 ### Security
 - **All four matcher coverage gaps from `docs/security-review-2026-06.md` are
   closed.** These were the findings the second adversarial pass recorded as

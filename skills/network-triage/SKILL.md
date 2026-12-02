@@ -1,7 +1,7 @@
 ---
 name: network-triage
 description: Diagnose connectivity failures layer by layer — link, IP, DNS, route, port, then TLS/HTTP. Localises the fault instead of guessing.
-when_to_use: cannot connect; connection refused; timeout; host unreachable; DNS not resolving; port closed; curl fails but ping works
+when_to_use: cannot connect; connection refused; timeout; host unreachable; DNS not resolving; port closed; curl fails but ping works; network slow; packet loss; high latency; intermittent connection; interface down; no IP address
 metadata:
   requires:
     bins: [ip, ss]

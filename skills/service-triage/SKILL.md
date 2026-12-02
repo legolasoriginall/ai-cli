@@ -1,7 +1,7 @@
 ---
 name: service-triage
 description: Diagnose a systemd service that fails to start, restarts in a loop, or is slow — unit status, journal, cgroup limits, and dependency ordering.
-when_to_use: systemctl failed; service won't start; unit failed; restart loop; start request repeated too quickly; 203/EXEC; exit code 1
+when_to_use: systemctl failed; service won't start; unit failed; restart loop; start request repeated too quickly; 203/EXEC; exit code 1; nginx/apache/redis/postgres returns 502 or 503; site is down; application crashed; port already in use; address already in use; bind failed; port 80 is taken
 metadata:
   requires:
     bins: [systemctl, journalctl]
