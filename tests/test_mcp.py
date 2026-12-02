@@ -24,7 +24,8 @@ def test_add_server_url(tmp_path, monkeypatch):
 def test_list_servers(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp, "MCP_CONFIG", tmp_path / "mcp.json")
     mcp.add_server("a", command="x")
-    mcp.add_server("b", url="http://x")
+    # A resolvable URL: add_server validates the destination to block SSRF.
+    mcp.add_server("b", url="http://127.0.0.1:3000/mcp")
     assert sorted(mcp.list_servers()) == ["a", "b"]
 
 

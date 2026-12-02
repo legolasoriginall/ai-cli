@@ -22,9 +22,12 @@ Usage:
   ai mcp call <server> <tool> '{"arg":"value"}'
 """
 
+import ipaddress
 import json
 import os
+import socket
 import subprocess
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -34,6 +37,72 @@ MCP_CONFIG = Path(
         os.path.expanduser("~/.local/share/ai-cli/mcp.json"),
     )
 )
+
+# Cloud metadata endpoints are the classic SSRF target: they hand out
+# credentials to anything that can reach them.
+_METADATA_HOSTS = {"metadata.google.internal", "metadata.goog", "instance-data"}
+_METADATA_IPS = {"169.254.169.254", "fd00:ec2::254"}
+
+
+class UnsafeURLError(ValueError):
+    """Raised when an MCP URL would reach a disallowed destination."""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects so validation cannot be bypassed by a 30x."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise UnsafeURLError(f"MCP server redirected to {newurl}; redirects are not followed")
+
+
+def validate_url(url: str, allow_private: bool | None = None) -> str:
+    """Reject MCP URLs that could be used for SSRF.
+
+    Allowed by default: http/https to loopback or public addresses.
+    Rejected: other schemes (file://, gopher://, dict://), cloud metadata
+    endpoints, and — unless AI_MCP_ALLOW_PRIVATE=1 — private/link-local ranges,
+    because an MCP server definition is often pasted in from a README.
+
+    This resolves the hostname, so it is a real check rather than a string
+    match. DNS rebinding between this check and the request is still possible;
+    the mitigation for that is running untrusted MCP servers under a network
+    namespace, not this function.
+    """
+    if allow_private is None:
+        allow_private = os.environ.get("AI_MCP_ALLOW_PRIVATE", "") in ("1", "true", "yes")
+
+    parsed = urllib.parse.urlparse(url or "")
+    if parsed.scheme not in ("http", "https"):
+        raise UnsafeURLError(f"unsupported URL scheme: {parsed.scheme or '(none)'}; only http/https")
+    host = parsed.hostname or ""
+    if not host:
+        raise UnsafeURLError("URL has no host")
+    if host.lower() in _METADATA_HOSTS:
+        raise UnsafeURLError("refusing to contact a cloud metadata endpoint")
+
+    addresses = []
+    try:
+        addresses = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+            addresses = list({ipaddress.ip_address(info[4][0]) for info in infos})
+        except (socket.gaierror, ValueError):
+            raise UnsafeURLError(f"cannot resolve host: {host}") from None
+
+    for address in addresses:
+        if str(address) in _METADATA_IPS:
+            raise UnsafeURLError("refusing to contact a cloud metadata endpoint")
+        if address.is_loopback:
+            continue
+        if not allow_private and (
+            address.is_private or address.is_link_local or address.is_reserved
+        ):
+            raise UnsafeURLError(
+                f"refusing to contact private address {address} "
+                "(set AI_MCP_ALLOW_PRIVATE=1 to allow)"
+            )
+    return url
 
 
 def load_config() -> dict:
@@ -54,6 +123,10 @@ def save_config(config: dict) -> str:
 
 def add_server(name: str, command: str = "", args: list | None = None, url: str = "") -> str:
     config = load_config()
+    if url:
+        # Validate before persisting so a bad entry cannot sit in the config
+        # waiting to be used later.
+        validate_url(url)
     config.setdefault("servers", {})[name] = (
         {"url": url} if url else {"command": command, "args": args or []}
     )
@@ -73,14 +146,18 @@ class MCPClient:
 
     def _transport(self, payload: dict) -> dict:
         if "url" in self.spec:
+            # Re-checked on every call: the config file can be edited by hand.
+            url = validate_url(self.spec["url"])
             data = json.dumps(payload).encode("utf-8")
             req = urllib.request.Request(
-                self.spec["url"],
+                url,
                 data=data,
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            # No redirects: a 302 to 169.254.169.254 would defeat validate_url.
+            opener = urllib.request.build_opener(_NoRedirect)
+            with opener.open(req, timeout=self.timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
 
         command = self.spec.get("command", "")

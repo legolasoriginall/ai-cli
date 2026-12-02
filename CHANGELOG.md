@@ -4,6 +4,48 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Security
+- **`bash -c 'rm -rf /'` no longer bypasses the dangerous-command prompt.**
+  The matcher only looked at the first token, so any shell wrapper, command
+  substitution or interpreter one-liner hid the payload. A normalisation pass
+  now unwraps `sh -c` / `eval` / `python -c` / `$()` / backticks two levels
+  deep and re-checks each form. New rules cover encoded download-and-execute
+  (`curl … | base64 -d | sh`), `find -exec`, `xargs`, `cp`/`install` to a block
+  device, `file://` reads and cloud metadata endpoints.
+- **Obfuscated command names are decoded before matching.** `r''m -rf /`,
+  `\rm -rf /`, `$'\x72\x6d' -rf /`, `(rm -rf /)` and `{ rm -rf /; }` all
+  reached the matcher as something other than `rm`. A de-obfuscation pass
+  collapses quote splicing, backslash escapes, ANSI-C quoting and grouping
+  wrappers first. `timeout 5 rm …`, `nice -n 10 rm …` and `xargs -I{} rm …`
+  are handled too: those wrappers take an operand of their own, so the parser
+  now skips it to find the real command.
+- **The model server requires a bearer token.** `ai-server` served
+  `/generate`, `/shutdown` and `/cache/clear` to any local process, and its
+  `Host` header was unchecked (DNS rebinding). Requests now need a 0600 token
+  from `~/.cache/ai-cli/server.token`; non-loopback `Host` values get 403, and
+  bodies over 2 MiB get 413. `--no-auth` is refused unless the bind address is
+  loopback.
+- **Audit logs no longer store secrets, and are owner-only.** The log was
+  written 0644 with commands verbatim, so `mysql -p …` and bearer tokens landed
+  in a world-readable file. `redaction.py` masks credential-shaped values in
+  the command and in `meta`; the log, `permissions.json` and session files are
+  now created 0600 before any bytes are written.
+- **MCP HTTP URLs are validated against SSRF.** Only `http`/`https` are
+  accepted; metadata endpoints and private/link-local ranges are refused unless
+  `AI_MCP_ALLOW_PRIVATE=1`, and redirects are not followed. Validation runs on
+  save and on every call.
+- **Quoted `;` no longer splits a command for the permission parser.**
+  `python3 -c "a; b"` was split into two fragments, which hid the code from the
+  path scanner and let a one-liner read paths outside the grant. Segments are
+  now split quote-aware, and absolute paths inside interpreter one-liners are
+  treated as both read and write.
+- **`curl file:///etc/shadow` is treated as a local read** instead of an
+  unchecked download.
+
+A full write-up, including severity ratings, the threat model and the residual
+risks, is in `SECURITY.md`. The 115 regression tests live in
+`tests/test_security.py`.
+
 ### Added (autonomous runs that actually finish)
 - **`ai auto` verifies a `TASK_COMPLETE` claim instead of trusting it.** The
   model is asked for one read-only command that proves the goal; the run only

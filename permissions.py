@@ -13,6 +13,8 @@ import re
 import shlex
 from pathlib import Path
 
+from redaction import write_private
+
 PERMS_FILE = Path(
     os.environ.get(
         "AI_PERMS_FILE",
@@ -37,8 +39,8 @@ def _load() -> dict:
 
 
 def _save(data: dict) -> None:
-    PERMS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    PERMS_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    # Grants describe which paths the agent may touch; keep them owner-only.
+    write_private(PERMS_FILE, json.dumps(data, indent=2), mode=0o600)
 
 
 def grant(path: str, kind: str = "read") -> dict:
@@ -116,7 +118,9 @@ _WRITE_COMMANDS = {
 # conservative and keeps downloads from slipping through a read-only grant.
 _COPY_COMMANDS = {"cp", "mv", "ln", "install"}
 _BARE_PATH_COMMANDS = {"rm", "rmdir", "mkdir", "touch", "unlink", "shred", "tee"}
-_WRAPPERS = {"sudo", "doas", "command", "exec", "nohup", "time", "env", "builtin"}
+_WRAPPERS = {"sudo", "doas", "command", "exec", "nohup", "time", "env", "builtin", "timeout", "nice", "ionice", "stdbuf"}
+# Wrappers whose first non-flag argument is a duration/priority, not the command.
+_WRAPPER_ARG_WRAPPERS = {"timeout", "nice", "ionice", "stdbuf"}
 _ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _SAFE_DEVICES = {
     "/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty",
@@ -126,7 +130,50 @@ _REDIRECT_RE = re.compile(r"(?:^|[\s;&|])\d?>>?\s*([^\s;&|]+)")
 
 
 def split_segments(command: str) -> list:
-    return [part for part in re.split(r"&&|\|\||;|\||\n", command) if part.strip()]
+    """Split on shell control operators, ignoring those inside quotes.
+
+    A naive split on ';' breaks `python3 -c "a; b"` into two fragments, which
+    hides the code from the path scanner. Quotes are tracked so only real
+    operators split.
+    """
+    parts = []
+    current = []
+    quote = ""
+    index = 0
+    length = len(command)
+    while index < length:
+        char = command[index]
+        if quote:
+            current.append(char)
+            if char == "\\" and index + 1 < length:
+                current.append(command[index + 1])
+                index += 2
+                continue
+            if char == quote:
+                quote = ""
+            index += 1
+            continue
+        if char in ("'", '"'):
+            quote = char
+            current.append(char)
+            index += 1
+            continue
+        # Two-character operators first.
+        pair = command[index:index + 2]
+        if pair in ("&&", "||"):
+            parts.append("".join(current))
+            current = []
+            index += 2
+            continue
+        if char in (";", "|", "\n"):
+            parts.append("".join(current))
+            current = []
+            index += 1
+            continue
+        current.append(char)
+        index += 1
+    parts.append("".join(current))
+    return [part for part in parts if part.strip()]
 
 
 def _tokens(segment: str) -> list:
@@ -139,15 +186,29 @@ def _tokens(segment: str) -> list:
 def segment_spec(segment: str) -> tuple:
     """Return (base command, args) while skipping leading sudo/env wrappers.
 
-    Wrapper options with values (e.g. `sudo -u user`) are not interpreted;
-    this is a best-effort parse, not a shell.
+    Wrapper options with values (e.g. `sudo -u user`, `timeout 5 cmd`) are
+    skipped so the real command is what gets inspected. This is a best-effort
+    parse, not a shell.
     """
     tokens = _tokens(segment)
     index = 0
-    while index < len(tokens) and (
-        tokens[index] in _WRAPPERS or _ENV_ASSIGN.match(tokens[index])
-    ):
-        index += 1
+    while index < len(tokens):
+        token = tokens[index]
+        if _ENV_ASSIGN.match(token):
+            index += 1
+            continue
+        if token in _WRAPPERS:
+            wrapper = token
+            index += 1
+            # Skip the wrapper's own flags and, for timeout/nice/ionice/stdbuf,
+            # the operand that belongs to the wrapper rather than the command.
+            skipped_operand = False
+            while index < len(tokens) and tokens[index].startswith("-"):
+                index += 1
+            if wrapper in _WRAPPER_ARG_WRAPPERS and index < len(tokens) and not skipped_operand:
+                index += 1  # duration / priority value
+            continue
+        break
     if index >= len(tokens):
         return "", []
     return os.path.basename(tokens[index]), tokens[index + 1:]
@@ -189,6 +250,43 @@ def _path_candidate(token: str, *, allow_bare: bool) -> str | None:
     if "/" in token:
         return token
     return token if allow_bare else None
+
+
+# Interpreters can read and write any path from a string literal, so the path
+# scanner alone cannot see what they touch.
+_INTERPRETER_RE = re.compile(
+    r"\b(?:python[0-9.]*|perl|ruby|node|php|lua|awk|gawk)\b"
+)
+_INLINE_CODE_FLAG = re.compile(r"(?:^|\s)-[a-zA-Z]*[ce](?:\s|$)")
+# Absolute paths inside quotes, and file:// URLs, wherever they appear.
+_QUOTED_PATH_RE = re.compile(r"(['\"])(/[^'\"]{2,})\1")
+_FILE_URL_RE = re.compile(r"file://([^\s'\"|;&]+)")
+
+
+def _interpreter_paths(segment: str) -> list:
+    """Paths an interpreter one-liner can reach, as (path, kind) pairs.
+
+    Scans the raw segment, not the tokenized args: `shlex` strips the quotes
+    that make a path literal recognizable.
+
+    Deliberately coarse: when inline code is present every absolute path in it
+    is treated as *both* a read and a write. That over-blocks rather than
+    under-blocks, which is the correct direction for a security control.
+    """
+    if not _INTERPRETER_RE.search(segment) or not _INLINE_CODE_FLAG.search(segment):
+        return []
+    checks = []
+    # Single-quoted, double-quoted, and bare absolute paths (perl's open(F,/x)).
+    for match in re.finditer(r"(['\"])(/[^'\"]{2,})\1", segment):
+        value = match.group(2)
+        checks.append((_expand_path(value), "read"))
+        checks.append((_expand_path(value), "write"))
+    # Bare /abs/path tokens that are not part of the interpreter invocation
+    # itself (e.g. the script name in `python3 script.py` stays relative).
+    for match in re.finditer(r"(?<![\w'\"=])(/[A-Za-z0-9_./-]{2,})", segment):
+        value = match.group(1).rstrip(".,)")
+        checks.append((_expand_path(value), "read"))
+    return checks
 
 
 def check_command(command: str) -> dict:
@@ -256,6 +354,16 @@ def check_command(command: str) -> dict:
             checks.extend((path, kind) for path in paths)
 
         checks.extend((path, "write") for path in redirect_paths)
+
+        # file:///etc/shadow reads a local file through a URL: curl and wget
+        # otherwise look like network commands with no filesystem effect.
+        if base in ("curl", "wget"):
+            for match in _FILE_URL_RE.finditer(segment):
+                checks.append((_expand_path(match.group(1)), "read"))
+
+        # python3 -c '...' / perl -e '...' reach paths the argument scanner
+        # cannot see; treat every absolute path in the code as read+write.
+        checks.extend(_interpreter_paths(segment))
 
     violations = []
     seen = set()

@@ -30,10 +30,19 @@ from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import server_auth
 from ai_engine import DEFAULT_MODEL, DEFAULT_TEMPERATURE, generate_reply, load_model
 from ai_utils import extract_bash_command
 
 PID_FILE = Path(os.environ.get("AI_SERVER_PID", os.path.expanduser("~/.cache/ai-cli/server.pid")))
+
+# Shared secret required on every request. Empty disables the check, which is
+# only allowed when explicitly opted into (see --no-auth).
+SERVER_TOKEN = ""
+
+# Requests larger than this are refused: /generate payloads are prompts, not
+# uploads, and an unbounded body is a trivial memory-exhaustion vector.
+MAX_BODY_BYTES = int(os.environ.get("AI_MAX_BODY_BYTES", str(2 * 1024 * 1024)))
 
 # Token-prefix cache: tokenize static prompt prefixes only once. Safe and
 # effective on CPU where tokenization itself costs measurable time.
@@ -93,6 +102,19 @@ class Handler(BaseHTTPRequestHandler):
         if "POST" in fmt and "404" in (args[1] if len(args) > 1 else ""):
             print("[server] " + (fmt % args), file=sys.stderr)
 
+    def _authorized(self) -> bool:
+        """Check Host (rebinding) and the bearer token before doing any work."""
+        if not server_auth.host_allowed(self.headers.get("Host", "")):
+            self._send(403, {"error": "invalid Host header"})
+            return False
+        if not SERVER_TOKEN:
+            return True
+        provided = server_auth.bearer_from_header(self.headers.get("Authorization", ""))
+        if not server_auth.token_matches(SERVER_TOKEN, provided):
+            self._send(401, {"error": "missing or invalid token"})
+            return False
+        return True
+
     def _send(self, code, payload):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         try:
@@ -106,6 +128,8 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def do_GET(self):
+        if not self._authorized():
+            return
         if self.path == "/health":
             ready = MODEL is not None
             self._send(
@@ -130,6 +154,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         global CACHE_HITS, CACHE_MISSES
 
+        if not self._authorized():
+            return
+
         if self.path == "/shutdown":
             self._send(200, {"status": "shutting down"})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -149,9 +176,19 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self._send(400, {"error": "invalid Content-Length"})
+            return
+        if length < 0 or length > MAX_BODY_BYTES:
+            self._send(413, {"error": "request body too large"})
+            return
+        try:
             data = json.loads(self.rfile.read(length) or b"{}")
         except Exception as exc:  # noqa: BLE001
             self._send(400, {"error": f"bad request: {exc}"})
+            return
+        if not isinstance(data, dict):
+            self._send(400, {"error": "payload must be a JSON object"})
             return
 
         if MODEL is None:
@@ -246,7 +283,7 @@ def remove_pid() -> None:
 
 
 def main() -> int:
-    global MODEL_ID
+    global MODEL_ID, SERVER_TOKEN
 
     parser = argparse.ArgumentParser(prog="ai-server")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Hugging Face model id")
@@ -254,7 +291,24 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=int(os.environ.get("AI_SERVER_PORT", "8787")))
     parser.add_argument("--no-warmup", action="store_true", help="Never run a warmup generation")
     parser.add_argument("--blocking-load", action="store_true", help="Load the model before serving")
+    parser.add_argument(
+        "--no-auth",
+        action="store_true",
+        help="Disable the bearer-token check (only safe on a single-user box)",
+    )
     args = parser.parse_args()
+
+    # Refuse to serve a non-loopback address without authentication: that would
+    # expose model inference (and /shutdown) to the whole network.
+    loopback = args.host in server_auth.LOOPBACK_HOSTS
+    if args.no_auth and not loopback:
+        print(
+            "Error: --no-auth requires a loopback --host "
+            f"(got {args.host}); refusing to expose an unauthenticated server",
+            file=sys.stderr,
+        )
+        return 2
+    SERVER_TOKEN = "" if args.no_auth else server_auth.load_or_create()
 
     MODEL_ID = args.model
     if args.blocking_load:

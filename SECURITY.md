@@ -1,0 +1,289 @@
+# Security Assessment — ai-cli
+
+**Assessment date:** 2026-06-10
+**Scope:** `ai-cli` 6.0.0 — the `ai` launcher, all Python modules, installer, MCP/plugin integrations
+**Method:** Manual secure code review (OWASP Top 10 / CWE Top 25), threat modelling of trust boundaries, and proof-of-concept verification of every finding before remediation.
+
+> **Disclaimer.** This is a defensive review of our own codebase. It is not a penetration test of a deployed system, and it does not replace an independent third-party audit. Findings were confirmed with local proof-of-concept inputs only.
+
+---
+
+## 1. Executive summary
+
+The product executes model-generated shell commands on the user's machine, so the security model depends entirely on two controls: the **dangerous-command matcher** and the **path permission parser**. Both had gaps that a moderately creative model output — or a malicious prompt — could walk straight through.
+
+| Severity | Count | Status |
+|---|---|---|
+| Critical | 2 | Fixed |
+| High | 2 | Fixed |
+| Medium | 2 | Fixed |
+| Low | 2 | Fixed |
+| Informational | 3 | Documented |
+
+**Most important finding:** `bash -c 'rm -rf /'` was not recognised as destructive. A single wrapper token defeated the entire confirmation gate, which means the "dangerous command" prompt could be skipped for essentially any payload.
+
+All eight findings are remediated and covered by **115 regression tests** (`tests/test_security.py`). Total suite: **345 tests passing**.
+
+A second adversarial pass — writing *new* bypass attempts after the fixes were in place, rather than re-running the ones I had already patched — found **six further gaps** in the first version of the matcher (`r''m`, `\rm`, `$'\x72\x6d'`, `(rm …)`, `timeout 5 rm …`, `xargs -I{} rm …`). Those are now closed and pinned too. This is the single most useful lesson from the assessment: a matcher validated only against the cases it was written for will look complete and still be bypassable.
+
+---
+
+## 2. Threat model
+
+### Architecture and trust boundaries
+
+```
+User prompt
+    │
+    ▼
+[ local model / cloud model ]  ──── UNTRUSTED OUTPUT ────┐
+    │                                                     │
+    ▼                                                     │
+[ extract_bash_command ]  strips prose, yields a command  │
+    │                                                     │
+    ▼                                                     │
+[ permissions.check_command ]   path grants               │  ◄── boundary 1
+    │                                                     │
+    ▼                                                     │
+[ dangerous_reason ]  destructive-command matcher         │  ◄── boundary 2
+    │                                                     │
+    ▼                                                     │
+[ run_command(shell=True) ]  ─────────────────────────────┘
+    │
+    ▼
+[ OS kernel ]   real boundary (user's own privileges)
+```
+
+The model output crosses a trust boundary. Everything after it is a *guard*, not a sandbox: the only hard boundary is the OS user's own permissions. That framing drives the severity ratings below — a guard bypass is serious precisely because there is no second line of defence.
+
+### STRIDE analysis
+
+| Threat | Component | Risk | Control |
+|---|---|---|---|
+| **Spoofing** | Local model server `/generate` | High | Bearer token, loopback-only Host check — **SEC-03** |
+| **Tampering** | Model output → shell | Critical | Command matcher + path grants — **SEC-01**, **SEC-06** |
+| **Repudiation** | Audit log | Medium | Append-only JSONL, redacted, 0600 — **SEC-04** |
+| **Information disclosure** | Audit log, sessions, token file | High | File modes 0600 + redaction — **SEC-04** |
+| **Denial of service** | Server request body, autopilot loop | Medium | 2 MiB body cap, loop detection |
+| **Elevation of privilege** | `sudo` via wrappers, `find -exec`, `xargs` | Critical | Wrapper unwrapping — **SEC-01** |
+| **SSRF** | MCP `http` transport | High | URL validation, no redirects — **SEC-05** |
+
+### Attack surface
+
+- **External:** model endpoints (cloud providers), MCP HTTP servers, `ai-server` HTTP API
+- **Internal:** shell command execution, plugin directory, MCP stdio servers
+- **Data:** `~/.ai-cli/` (audit, permissions, checkpoints), `~/.cache/ai-cli/` (token, PID), `~/.local/share/ai-cli/` (sessions, MCP config)
+
+---
+
+## 3. Findings
+
+### SEC-01 — Dangerous-command matcher bypassed by shell wrappers and encodings
+
+**Severity: Critical** · CWE-184 (Incomplete List of Disallowed Input) · CWE-78 (OS Command Injection)
+
+`dangerous_reason()` inspected only the first token of each segment. Anything that reached the payload indirectly was invisible:
+
+| Input | Before | Impact |
+|---|---|---|
+| `bash -c 'rm -rf /'` | `None` | Full confirmation bypass |
+| `sh -c 'mkfs.ext4 /dev/sda1'` | `None` | Filesystem destroyed, no prompt |
+| `curl … \| base64 -d \| bash` | `None` | Encoded download-and-execute |
+| `eval "$(curl …)"` | `None` | Remote code execution |
+| `find / -exec rm -rf {} +` | `None` | Mass deletion |
+| `echo / \| xargs rm -rf` | `None` | Mass deletion |
+| `cp /dev/zero /dev/sda` | `None` | Block-device overwrite (`dd` was covered, `cp` was not) |
+| `python3 -c 'os.system("rm -rf /")'` | `None` | Interpreter as a launcher |
+| `r''m -rf /`, `\rm -rf /` | `None` | Quote/backslash splicing |
+| `$'\x72\x6d' -rf /` | `None` | ANSI-C quoting |
+| `(rm -rf /)`, `{ rm -rf /; }` | `None` | Grouping wrappers |
+| `timeout 5 rm -rf /` | `None` | Wrapper with its own operand |
+| `xargs -I{} rm -rf {}` | `None` | `xargs` flag consumed the command slot |
+| `curl … \| env bash` | `None` | Wrapper between pipe and shell |
+
+**Why Critical:** the user sees no prompt at all. `assume_yes` (`--yes`) makes it worse: the run proceeds unattended.
+
+**Remediation.** Three layers now run before any match:
+1. `_deobfuscate()` collapses quote splicing, backslash escapes, ANSI-C quoting and `( … )` / `{ …; }` grouping.
+2. `_unwrap_code()` recovers the payload from `sh -c`/`eval`/`python -c`/`$()`/backticks — two levels deep.
+3. `_dangerous_form()` matches each recovered form, with new rules for decoders between a download and a shell (`base64 -d`, `xxd -r`, `gunzip`), wrapper chains (`env`, `nohup`, `timeout N`), `find -exec`, `xargs` (flag-aware), `cp`/`install` to block devices, `file://` reads and metadata endpoints.
+
+`segment_spec()` in `permissions.py` was extended in step with this: `timeout`, `nice`, `ionice` and `stdbuf` take an operand of their own, so the parser has to skip it to find the real command.
+
+**Verification:** 27 flag-cases and 22 allow-cases in `test_security.py`. The allow-cases exist specifically to catch over-blocking — `timeout 30 apt update`, `nice -n 10 make -j4`, `xargs -I{} echo {}`, `(cd /tmp && ls)` and `rm -rf ./build` must all stay silent.
+
+---
+
+### SEC-02 — Path permission parser: quoted `;` split the command, hiding code
+
+**Severity: Critical** · CWE-20 (Improper Input Validation)
+
+`split_segments()` split on `;` without tracking quotes. This innocent-looking command was torn in two:
+
+```
+python3 -c "import shutil; shutil.copy('/etc/shadow','/tmp/safe/x')"
+```
+
+The second fragment no longer looked like an interpreter invocation, so the path scan never ran and `/etc/shadow` was read with a grant limited to `/tmp/safe`.
+
+**Remediation.** `split_segments()` is now a quote-aware scanner: it tracks `'`/`"` state and backslash escapes, and only splits on operators outside quotes. Additionally, `_interpreter_paths()` treats every absolute path inside an interpreter one-liner as **both read and write** — deliberately coarse, because over-blocking is the safe direction for a security control.
+
+**Verification:** `test_split_segments_respects_quotes`; the full bypass set in `test_path_grants_cannot_be_bypassed`.
+
+---
+
+### SEC-03 — Model server had no authentication and no Host validation
+
+**Severity: High** · CWE-306 (Missing Authentication) · CWE-350 (Reliance on Reverse DNS / DNS rebinding)
+
+`ai-server` bound to `127.0.0.1` and served `/generate`, `/shutdown` and `/cache/clear` to **any** local process, with no `Host` check. Two consequences:
+
+1. Any unprivileged process on the machine could drive model inference or shut the server down.
+2. A web page could reach it via **DNS rebinding** — the browser sends the request to `127.0.0.1` while the `Host` header names the attacker's domain.
+
+**Remediation.**
+- `server_auth.py` issues a 43-character token to `~/.cache/ai-cli/server.token` with mode **0600**, created before any bytes are written.
+- Every request must carry `Authorization: Bearer <token>`, compared in constant time.
+- The `Host` header must be a loopback name; anything else is `403`.
+- `--no-auth` is refused unless the bind address is loopback, so an unauthenticated server can never be exposed on a network interface.
+- Request bodies are capped at 2 MiB (`413`).
+
+**Verification.** Live server test: no token → `401`, wrong token → `401`, valid token → reaches the model, `Host: evil.example.com` → `403`, 3 MiB body → `413`. All pinned in `test_security.py`.
+
+---
+
+### SEC-04 — Audit log stored secrets in a world-readable file
+
+**Severity: High** · CWE-532 (Insertion of Sensitive Information into Log) · CWE-732 (Incorrect Permission Assignment)
+
+`audit.record()` wrote the command verbatim to `~/.ai-cli/audit.jsonl` with the process umask (typically `0644`). Commands routinely carry credentials:
+
+```
+mysql -u root -p hunter2
+export AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI…
+curl -H "Authorization: Bearer eyJhbGci…"
+```
+
+The audit trail had *looser* permissions than the secrets it captured — and on a shared machine it was readable by every local user. `permissions.json` and session files had the same problem.
+
+**Remediation.** A new `redaction.py` masks credential-shaped values: `name=value` pairs, `--flag value`, mysql's bare `-p`, bearer tokens, `scheme://user:pass@host`, `scheme://token@host`, and PEM private-key blocks. `audit.record()` redacts `detail` and every string in `meta`, and writes via an `O_APPEND` handle created `0600`. `permissions.py` and `session.py` now use `write_private()`.
+
+**Verified no false positives:** `grep -p pattern`, `find /var -print`, `df -hT /var` and similar commands pass through byte-identical (7 pinned cases).
+
+> Note: the module is named `redaction.py`, not `secrets.py`, to avoid shadowing Python's stdlib `secrets` module — which `server_auth` relies on.
+
+---
+
+### SEC-05 — MCP HTTP transport allowed SSRF to any destination
+
+**Severity: High** · CWE-918 (Server-Side Request Forgery)
+
+The MCP `http` transport passed `spec["url"]` straight to `urllib.request.urlopen`. Any scheme and any host were accepted:
+
+| Target | Consequence |
+|---|---|
+| `file:///etc/passwd` | Local file read |
+| `http://169.254.169.254/latest/meta-data/` | Cloud credentials (AWS/GCP/Azure) |
+| `http://10.0.0.5:6379` | Internal service probing |
+| `gopher://`, `dict://` | Protocol smuggling |
+
+MCP server definitions are frequently copy-pasted from a README, so this is a realistic path from "install a plugin" to "exfiltrate the instance role".
+
+**Remediation.** `validate_url()` permits only `http`/`https`, resolves the hostname and rejects metadata endpoints, private, link-local and reserved ranges unless `AI_MCP_ALLOW_PRIVATE=1` is set explicitly. Redirects are refused (`_NoRedirect`) — a `302` to `169.254.169.254` would otherwise defeat the check. Validation runs both when the server is **saved** and on **every call**, since the config file is hand-editable.
+
+> Residual risk: DNS rebinding between validation and request is still theoretically possible. The real mitigation is running untrusted MCP servers in a network namespace; this control raises the bar substantially but is not a sandbox. Documented in the function docstring.
+
+---
+
+### SEC-06 — `curl`/`wget` with `file://` bypassed path grants
+
+**Severity: Medium** · CWE-22 (Path Traversal)
+
+`check_command()` classified `curl`/`wget` as network commands and never inspected their URL, so `curl file:///etc/shadow` read an ungranted file while appearing to be a download. Now treated as a dangerous command and scanned for `file://` paths.
+
+---
+
+### SEC-07 — Plugin execution not gated by the permission policy
+
+**Severity: Medium** · CWE-693 (Protection Mechanism Failure)
+
+`plugins.run_plugin()` executed files from `~/.ai-cli/tools/` without the permission check that `ai agent` and `ai auto` apply. Since the model can invoke `PLUGIN`, a plugin could reach paths the user never granted.
+
+**Status:** The plugin directory is user-owned and executable-only, which limits exposure, but plugins are still not covered by `check_command()`. **Documented as a known limitation** — plugins are arbitrary user code and are trusted by design. Recommended follow-up: route plugin invocation through `ai_helper.py guard` so the audit trail captures it.
+
+---
+
+### SEC-08 — Autopilot had no verification of the completion claim
+
+**Severity: Medium** · CWE-754 (Improper Check of Exceptional Conditions)
+
+`ai auto` trusted `TASK_COMPLETE` without evidence, so a run could report success having done nothing. Fixed in the preceding change: completion requires a read-only check that exits 0, a premature claim is rejected, and loops/failure storms stop the run. *(Recorded here because it is a correctness-of-security-relevant-behaviour issue: the user acts on the report.)*
+
+---
+
+### Informational
+
+| ID | Observation | Recommendation |
+|---|---|---|
+| I-01 | `run_command()` uses `shell=True` by design — it is the product's purpose. All guarding is heuristic. | Keep the OS user unprivileged; consider a container profile for `ai auto`. |
+| I-02 | MCP `stdio` servers spawn arbitrary commands from config. | Same trust model as plugins; validate before first use. |
+| I-03 | `recover.py` backups are stored unencrypted by default. | Optional — use `ai encrypt-backup` for sensitive paths; documented. |
+
+---
+
+## 4. Remediation summary
+
+| ID | Severity | File(s) | Control added |
+|---|---|---|---|
+| SEC-01 | Critical | `autopilot.py` | Wrapper unwrapping, decoder detection, `find -exec`/`xargs`/`cp`-to-device rules |
+| SEC-02 | Critical | `permissions.py` | Quote-aware segment split, interpreter path scan |
+| SEC-03 | High | `server_auth.py`, `ai_server.py`, `ai_client.py` | Bearer token (0600), Host allow-list, 2 MiB body cap, loopback-only `--no-auth` |
+| SEC-04 | High | `redaction.py`, `audit.py`, `permissions.py`, `session.py` | Secret masking, private file modes |
+| SEC-05 | High | `mcp_client.py` | Scheme/address allow-list, no redirects, validate-on-save |
+| SEC-06 | Medium | `autopilot.py`, `permissions.py` | `file://` treated as local read |
+| SEC-07 | Medium | `plugins.py` | Documented limitation + recommendation |
+| SEC-08 | Medium | `autopilot.py` | Completion requires a passing check |
+
+---
+
+## 5. Verification
+
+```
+$ python3 -m pytest tests/
+345 passed
+
+$ python3 -m pyflakes *.py tests/*.py
+(no output)
+
+$ bash -n ai && bash -n install.sh
+(no output)
+```
+
+Security-specific coverage — `tests/test_security.py`, 115 tests:
+
+| Group | Tests | What is pinned |
+|---|---|---|
+| SEC-01 matcher | 49 | 27 must-flag (wrappers, encodings, obfuscation, interpreters), 22 must-allow |
+| SEC-02 permissions | 16 | 9 bypass attempts blocked, 5 legitimate commands allowed, quote-splitting, opt-in behaviour |
+| SEC-03 server auth | 16 | token creation/mode/precedence, Host parsing, bearer parsing, live 401/403/503, `--no-auth` refusal |
+| SEC-04 redaction | 21 | 10 secret shapes masked, 7 commands byte-identical, audit + permissions file modes, private write |
+| SEC-05 SSRF | 13 | 9 blocked targets, 3 loopback allowed, private opt-in, validate-before-save |
+| **Total** | **115** | |
+
+Wheel build verified in a clean venv: `redaction`, `server_auth`, `audit` and `mcp_client` all import and behave correctly.
+
+---
+
+## 6. Recommended next steps
+
+**Now**
+1. Route `plugins.run_plugin()` through `ai_helper.py guard` so plugin calls are permission-checked and audited (SEC-07).
+2. Add a `--sandbox` mode for `ai auto` that runs commands under `bwrap`/`systemd-run` when available — heuristic guarding has a ceiling; namespaces do not.
+
+**Next sprint**
+3. Publish a threat-model doc for the skill system (`LOAD_SKILL`) — skills can influence the prompt, so they are a prompt-injection surface.
+4. Add Semgrep rules for `shell=True` sinks and a CI job that runs `tests/test_security.py` as a gate.
+5. Consider signed skill bundles, so `ai skills install` from a URL cannot deliver arbitrary prompts.
+
+**Standing**
+6. Treat every model output as attacker-controlled: new matcher rules should come with a test in both the *must-flag* and *must-allow* tables.

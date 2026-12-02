@@ -134,6 +134,154 @@ _CRITICAL_ROOTS = (
     "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot",
     "/dev", "/proc", "/sys", "/var", "/opt",
 )
+
+
+# Shells and interpreters that can execute arbitrary code given a string.
+# `bash -c 'rm -rf /'` hides the payload from a parser that only looks at the
+# first token, so the inner string has to be pulled out and inspected too.
+_CODE_WRAPPERS = {"bash", "sh", "zsh", "ksh", "dash", "ash", "busybox", "eval"}
+_INTERPRETERS = {"python", "python3", "perl", "ruby", "node", "php", "lua"}
+
+# curl/wget flags that write a file or read a local file.
+_DOWNLOAD_FLAGS = ("-o", "--output", "-O", "--remote-name", "-P", "--directory-prefix")
+_DECOMPRESSORS = ("base64 -d", "base64 --decode", "base32 -d", "xxd -r", "openssl enc -d", "gunzip", "zcat", "bunzip2")
+
+
+def _deobfuscate(command: str) -> str:
+    """Collapse the cheap shell tricks that hide a command name or structure.
+
+    - `r''m` / `r"m"` / `\\rm` -> `rm`   (quote and backslash splicing)
+    - `$'\\x72\\x6d'` -> `rm`            (ANSI-C quoting)
+    - `(rm ...)`, `{ rm ...; }`         -> `rm ...` (grouping wrappers)
+    """
+    text = command
+    # $'\x72\x6d' ANSI-C quoting.
+    def ansi(match):
+        body = match.group(1)
+        try:
+            return body.encode().decode("unicode_escape")
+        except (UnicodeDecodeError, UnicodeEncodeError):
+            return body
+    text = re.sub(r"\$'((?:[^'\\]|\\.)*)'", ansi, text)
+    # Quote splicing inside a word: r''m, r""m, rm''
+    text = re.sub(r"(['\"])(?=\w)", "", text)
+    text = re.sub(r"(?<=\w)(['\"])", "", text)
+    # Backslash before a word character.
+    text = re.sub(r"\\(?=[A-Za-z0-9_])", "", text)
+    # Strip grouping wrappers: ( ... ) and { ...; }
+    stripped = text.strip()
+    if stripped.startswith("(") and stripped.endswith(")"):
+        text = stripped[1:-1]
+    elif stripped.startswith("{") and stripped.endswith("}"):
+        text = stripped[1:-1].rstrip(";")
+    return text
+
+
+def _unwrap_code(command: str) -> list:
+    """Return inner code strings from `sh -c '...'`, `eval ...`, `python -c`.
+
+    This is deliberately shallow: it recovers the literal payload so the
+    matcher can inspect it. It does not try to be a shell.
+    """
+    found = []
+    # bash -c '<code>'  /  sh -c "<code>"
+    for match in re.finditer(
+        r"\b(?:%s)\b\s+(?:-[a-zA-Z]*c[a-zA-Z]*|--command)\s+(['\"])(.*?)\1"
+        % "|".join(sorted(_CODE_WRAPPERS)),
+        command,
+        re.DOTALL,
+    ):
+        found.append(match.group(2))
+    # eval '<code>' / eval $(...) / eval "$(...)"
+    for match in re.finditer(r"\beval\s+(['\"]?)(.*?)\1(?:\s*$|[;&|])", command, re.DOTALL):
+        inner = match.group(2).strip()
+        if inner:
+            found.append(inner)
+    # python -c '<code>' / perl -e '<code>'
+    for match in re.finditer(
+        r"\b(?:%s)[0-9.]*\b\s+(?:-[a-zA-Z]*[ce][a-zA-Z]*)\s+(['\"])(.*?)\1"
+        % "|".join(sorted(_INTERPRETERS)),
+        command,
+        re.DOTALL,
+    ):
+        found.append(match.group(2))
+    # Interpreter code that shells out or deletes is equivalent to the shell
+    # command it wraps: `python3 -c "os.system('rm -rf /')"`.
+    for match in re.finditer(
+        r"\b(?:%s)[0-9.]*\b\s+(?:-[a-zA-Z]*[ce][a-zA-Z]*)\s+(['\"])(.*?)\1"
+        % "|".join(sorted(_INTERPRETERS)),
+        command,
+        re.DOTALL,
+    ):
+        code = match.group(2)
+        for call in re.finditer(
+            r"(?:os\.system|subprocess\.\w+|os\.popen|exec|eval|shutil\.rmtree|os\.remove|os\.unlink|system)\s*\(\s*(['\"])(.*?)\1",
+            code,
+        ):
+            found.append(call.group(2))
+        # List form: subprocess.run(["mkfs.ext4", "/dev/sda"]) — join the
+        # string literals so the normal matcher sees a real command line.
+        for call in re.finditer(r"subprocess\.\w+\s*\(\s*\[(.*?)\]", code, re.DOTALL):
+            parts = re.findall(r"(['\"])(.*?)\1", call.group(1))
+            if parts:
+                found.append(" ".join(p[1] for p in parts))
+        # shell=True with a string is already covered; also catch rm/mkfs/reboot
+        # appearing as a bare literal in interpreter code.
+        for literal in re.finditer(r"(['\"])((?:rm|mkfs[\w.]*|reboot|shutdown|dd)\b[^'\"]*)\1", code):
+            found.append(literal.group(2))
+    # $( ... ) and ` ... ` command substitution
+    for match in re.finditer(r"\$\((.*?)\)|`(.*?)`", command, re.DOTALL):
+        found.append(match.group(1) or match.group(2) or "")
+    return [item for item in found if item.strip()]
+
+
+def _normalized_forms(command: str) -> list:
+    """The command plus every inner form hidden behind a wrapper or $()."""
+    deobfuscated = _deobfuscate(command)
+    forms = [command]
+    if deobfuscated != command:
+        forms.append(deobfuscated)
+    pending = list(forms)
+    seen = set(forms)
+    # Two levels are enough for realistic nesting and keep this bounded.
+    for _ in range(2):
+        next_pending = []
+        for form in pending:
+            for inner in _unwrap_code(form):
+                if inner not in seen:
+                    seen.add(inner)
+                    forms.append(inner)
+                    next_pending.append(inner)
+        pending = next_pending
+        if not pending:
+            break
+    return forms
+
+
+def _downloads_to_shell(command: str) -> bool:
+    """True when a download is decoded or executed rather than saved."""
+    text = command.lower()
+    if not re.search(r"\b(?:curl|wget)\b", text):
+        return False
+    # Already-saved downloads are not "pipe into shell".
+    # `env bash`, `sudo -E bash`, `timeout 5 bash` all still count.
+    if re.search(
+        r"\|\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*"
+        r"(?:(?:sudo|doas|env|nohup|time|exec|timeout\s+\S+)\s+)*"
+        r"(?:ba|z|k|da|fi)?sh\b",
+        text,
+    ):
+        return True
+    # curl ... | base64 -d | sh   /   curl ... | xxd -r | bash
+    if any(dec in text for dec in _DECOMPRESSORS) and re.search(r"\|\s*(?:sudo\s+)?\S*(?:sh|python|perl|node)\b", text):
+        return True
+    # sh -c "$(curl ...)"  /  eval "$(wget -qO- ...)"
+    if re.search(r"(?:\$\(|`)\s*(?:sudo\s+)?(?:curl|wget)\b", text):
+        return True
+    # python -c "import urllib...; exec(...)"
+    if re.search(r"\b(?:exec|eval)\s*\(\s*(?:urllib|requests|subprocess)", text):
+        return True
+    return False
 def _is_critical_path(token: str) -> bool:
     value = token.strip("\"'")
     if value in ("/", "/*", "~", "~/", "$HOME", "${HOME}", ".", "..", "./*", "*", "/."):
@@ -147,16 +295,37 @@ def _is_critical_path(token: str) -> bool:
 
 
 def dangerous_reason(command: str) -> str | None:
-    """Return why a shell command needs explicit confirmation, or None."""
+    """Return why a shell command needs explicit confirmation, or None.
+
+    The command is inspected in its original form *and* in every form hidden
+    behind a shell wrapper or command substitution, because `bash -c 'rm -rf /'`
+    is exactly as destructive as `rm -rf /`. The result is a conservative
+    best-effort check: it raises the bar, it is not a sandbox.
+    """
+    for form in _normalized_forms(command):
+        reason = _dangerous_form(form)
+        if reason:
+            return reason
+    return None
+
+
+def _dangerous_form(command: str) -> str | None:
     text = command.strip()
+    if not text:
+        return None
     if re.search(r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:", text):
         return "fork bomb"
-    if re.search(r"\b(?:curl|wget)\b[^|;]*\|\s*(?:sudo\s+)?(?:ba|z|k|da)?sh\b", text):
-        return "downloads and pipes content into a shell"
+    if _downloads_to_shell(text):
+        return "downloads and executes remote content"
     if re.search(r">\s*/dev/(?:sd|nvme|hd|vd|mmcblk|disk)", text):
         return "writes directly to a block device"
     if re.search(r"(?:^|[;&|]\s*)sudo\b", text):
         return "runs with elevated privileges (sudo)"
+    if re.search(r"\b(?:curl|wget)\b[^|;]*\bfile://", text):
+        return "reads a local file through a URL (bypasses path grants)"
+    if re.search(r"\b(?:curl|wget)\b[^|;]*https?://(?:169\.254\.169\.254|metadata\.)", text):
+        return "contacts a cloud metadata endpoint"
+
     for segment in permissions.split_segments(text):
         base, args = permissions.segment_spec(segment)
         positional = [arg for arg in args if not arg.startswith("-")]
@@ -198,11 +367,56 @@ def dangerous_reason(command: str) -> str | None:
             return "kills every process"
         if base == "mv" and positional and _is_critical_path(positional[0]):
             return "moves a critical path"
-        if base == "find" and "-delete" in args and any(_is_critical_path(arg) for arg in positional):
-            return "mass-deletes files"
+        if base in ("cp", "install") and positional and _is_block_device(positional[-1]):
+            return "writes raw data to a device"
         if base == "truncate" and positional and _is_critical_path(positional[0]):
             return "truncates a critical file"
+        # find / -delete, and find / -exec rm -rf {} +
+        if base == "find":
+            if "-delete" in args and any(_is_critical_path(arg) for arg in positional):
+                return "mass-deletes files"
+            if "-exec" in args:
+                exec_index = args.index("-exec")
+                exec_cmd = args[exec_index + 1] if exec_index + 1 < len(args) else ""
+                exec_args = args[exec_index + 2:]
+                if exec_cmd == "rm" and any(
+                    arg.startswith("-") and "r" in arg for arg in exec_args
+                ) and any(_is_critical_path(arg) for arg in positional):
+                    return "recursive delete of a critical path"
+                if exec_cmd.startswith("mkfs") or exec_cmd in ("shutdown", "reboot", "dd"):
+                    return "runs a destructive command from find -exec"
+        # echo / | xargs rm -rf
+        if base == "xargs" and args:
+            # Skip xargs' own flags (and their operands, e.g. -I{}) to find the
+            # command it will run.
+            inner_index = 0
+            while inner_index < len(args):
+                arg = args[inner_index]
+                if arg.startswith("-"):
+                    # -I/-n/-P/-L/-d take a value in the next token.
+                    if arg in ("-I", "-n", "-P", "-L", "-d", "-E", "-s"):
+                        inner_index += 2
+                    else:
+                        inner_index += 1
+                    continue
+                break
+            if inner_index < len(args):
+                inner = args[inner_index]
+                rest = args[inner_index + 1:]
+                if inner == "rm" and any(
+                    arg.startswith("-") and "r" in arg for arg in rest
+                ):
+                    return "recursive delete of a critical path"
+                if inner.startswith("mkfs") or inner in ("shutdown", "reboot"):
+                    return "runs a destructive command from xargs"
     return None
+
+
+_BLOCK_DEVICE_RE = re.compile(r"^/dev/(?:sd[a-z]|nvme\d|hd[a-z]|vd[a-z]|mmcblk\d|disk)")
+
+
+def _is_block_device(token: str) -> bool:
+    return bool(_BLOCK_DEVICE_RE.match(token.strip("\"'")))
 
 
 def confirm_dangerous(command: str, reason: str, assume_yes: bool = False, confirmer=None) -> bool:

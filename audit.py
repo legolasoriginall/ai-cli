@@ -4,12 +4,17 @@ Every command or MCP tool call the agent makes is appended to a local
 JSONL audit log. Nothing is hidden. Oversight is always possible.
 
 Log: ~/.ai-cli/audit.jsonl
+
+The log is created mode 0600 and every recorded command has credential-like
+values masked, so the audit trail cannot become a secret store.
 """
 
 import json
 import os
 import time
 from pathlib import Path
+
+from redaction import redact, tighten
 
 AUDIT_FILE = Path(
     os.environ.get(
@@ -29,17 +34,25 @@ def record(
     """Append one audit entry. Never raises."""
     try:
         AUDIT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tighten(AUDIT_FILE)
         entry = {
             "timestamp": int(time.time()),
             "action": action,          # "shell" | "mcp" | "plan" | "complete" | "blocked"
-            "detail": detail,
+            "detail": redact(detail),
             "ok": ok,
             "session": session,
         }
         if meta:
-            entry["meta"] = meta
-        with AUDIT_FILE.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            entry["meta"] = {
+                key: (redact(value) if isinstance(value, str) else value)
+                for key, value in meta.items()
+            }
+        # Append via a private-mode handle so the file is 0600 from creation.
+        fd = os.open(AUDIT_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
     except OSError:
         pass
 

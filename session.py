@@ -5,6 +5,8 @@ import os
 from datetime import datetime
 from pathlib import Path
 
+from redaction import write_private
+
 SESSION_DIR = Path(
     os.environ.get("AI_SESSION_DIR", os.path.expanduser("~/.local/share/ai-cli/sessions"))
 )
@@ -20,14 +22,14 @@ def session_path(name: str = "default") -> Path:
 
 def save_session(name: str, history: str, metadata: dict | None = None) -> str:
     path = session_path(name)
-    path.parent.mkdir(parents=True, exist_ok=True)
     data = {
         "name": name,
         "updated": datetime.now().isoformat(timespec="seconds"),
         "history": history,
         "metadata": metadata or {},
     }
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    # Chat history can contain anything the user pasted; keep it owner-only.
+    write_private(path, json.dumps(data, indent=2, ensure_ascii=False), mode=0o600)
     return str(path)
 
 
