@@ -237,7 +237,7 @@ def test_bundled_skills_exist_and_load():
 
 def test_pyproject_ships_every_skill():
     """A new skill folder with no data-files entry would vanish on pip install."""
-    import tomllib
+    tomllib = pytest.importorskip("tomllib", reason="tomllib is stdlib on 3.11+; CI also runs 3.10")
 
     config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     data_files = config["tool"]["setuptools"]["data-files"]
