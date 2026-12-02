@@ -19,8 +19,9 @@ env:
   PYTHONUNBUFFERED: '1'
   PIP_DISABLE_PIP_VERSION_CHECK: '1'
   # ai-cli is pure-python for its core paths; installing the package must not
-  # drag in 2 GB of torch just to run the test-suite.
-  PIP_NO_DEPS: '1'
+  # drag in 2 GB of torch (imported lazily) just to run the test-suite.
+  # --no-deps is passed explicitly: pip's env form (PIP_NO_DEPS) is not read.
+
 
 jobs:
   # Fail fast on syntax/format problems before spending a runner on the matrix.
@@ -79,7 +80,7 @@ jobs:
       - name: Install package + test deps
         run: |
           python3 -m pip install -q --upgrade pip
-          python3 -m pip install -q -e . || python3 -m pip install -q .
+          python3 -m pip install -q --no-deps -e . || python3 -m pip install -q --no-deps .
           python3 -m pip install -q pytest pytest-timeout
       - name: Unit tests
         # No network, no model, no torch: a test that needs any of them is a
@@ -106,7 +107,7 @@ jobs:
       - name: Install package
         run: |
           python3 -m pip install -q --upgrade pip
-          python3 -m pip install -q -e . || python3 -m pip install -q .
+          python3 -m pip install -q --no-deps -e . || python3 -m pip install -q --no-deps .
       - name: CLI smoke test
         run: |
           bash ai --version
@@ -202,7 +203,7 @@ jobs:
       - name: Install optional image support
         run: |
           python3 -m pip install -q pillow
-          python3 -m pip install -q -e . || python3 -m pip install -q .
+          python3 -m pip install -q --no-deps -e . || python3 -m pip install -q --no-deps .
       - name: Full isolated recovery self-test
         id: recover
         shell: bash
