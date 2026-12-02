@@ -97,6 +97,18 @@ def test_ai_binary_is_never_reported_missing(monkeypatch):
     assert skill.constraints() == []
 
 
+def test_ai_binary_is_available_even_without_launcher(monkeypatch):
+    """Regression: CI and bare `python -m pytest` have no `ai` on PATH.
+
+    The old probe fell back to sys.argv[0], which is `pytest` there, so every
+    skill requiring `ai` showed up as unavailable.
+    """
+    monkeypatch.setattr(sk.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(sys, "argv", ["pytest", "-q"])
+    assert sk._binary_available("ai") is True
+    assert sk._binary_available("definitely-not-a-real-binary-xyz") is False
+
+
 def test_missing_binary_is_reported():
     skill = sk.Skill(
         name="x",

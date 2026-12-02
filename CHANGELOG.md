@@ -2,6 +2,33 @@
 
 All notable changes to this project are documented here.
 
+## [Unreleased]
+
+### Fixed
+- **Every skill showed as "unavailable" outside an installed launcher.** The
+  binary probe fell back to `sys.argv[0]` and compared its basename with `ai`;
+  under `python -m pytest`, a git hook or a container without `ai` on `PATH`,
+  `argv[0]` is `pytest`, so `missing binary: ai` was reported for all seven
+  bundled skills. `ai` is now treated as always available (this process *is*
+  ai-cli), with a regression test pinning the behaviour.
+- **Skills needed an indirect `sys` import in tests**, which made `pyflakes`
+  depend on test internals. Tests now patch `sys.argv` directly.
+
+### Changed (CI)
+- CI is a four-stage pipeline: `lint` → `test` (3.10/3.11/3.12 + macOS) →
+  `smoke` → `package`, plus the nightly `recover-full` job.
+- The `lint` stage fails the build on committed build artefacts
+  (`build/`, `dist/`, `__pycache__/`, `.pytest_cache/`, `*.egg-info/`), which
+  previously slipped into the tree.
+- The `smoke` stage runs the skills catalogue **without the launcher on
+  `PATH`** (`env -i PATH=/usr/bin:/bin`), the exact condition that caused the
+  bug above.
+- The `package` stage builds sdist+wheel, runs `twine check`, asserts the
+  wheel actually contains the seven `SKILL.md` files and `skills.py`, then
+  installs the wheel into a clean venv and exercises `discover()`.
+- Test steps use `pytest --timeout=120` so a hanging network call can never
+  burn a 6-hour runner.
+
 ## [6.0.0]
 
 ### Fixed (behaviour you can see)

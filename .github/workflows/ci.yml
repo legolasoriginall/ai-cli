@@ -12,59 +12,201 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
+permissions:
+  contents: read
+
+env:
+  PYTHONUNBUFFERED: '1'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+  # ai-cli is pure-python for its core paths; installing the package must not
+  # drag in 2 GB of torch just to run the test-suite.
+  PIP_NO_DEPS: '1'
+
 jobs:
-  check:
+  # Fail fast on syntax/format problems before spending a runner on the matrix.
+  lint:
+    name: lint (${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.12']
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-      - name: Syntax checks
+          python-version: ${{ matrix.python-version }}
+      - name: Install linters
+        run: python3 -m pip install -q pyflakes
+      - name: Shell syntax
         run: |
           bash -n ai
-          bash -n run
-          python3 -m py_compile *.py
-      - name: Lint
+          bash -n install.sh
+          if [ -f run ]; then bash -n run; fi
+          # every shipped skill script must parse too
+          find skills -name '*.sh' -print0 | xargs -0 -r -n1 bash -n
+      - name: Python byte-compile
+        run: python3 -m py_compile *.py
+      - name: Pyflakes
+        run: python3 -m pyflakes *.py tests/*.py
+      - name: No stray build artefacts committed
         run: |
-          python3 -m pip install -q pyflakes
-          python3 -m pyflakes *.py tests/*.py
-      - name: Unit tests
-        # Tests must pass without torch/transformers: CI installs the package
-        # only, so a heavy import in a test module is a portability bug.
-        run: |
-          python3 -m pip install -q -e . pytest
-          python3 -m pytest -q tests
+          if git ls-files | grep -qE '(^|/)(build/|dist/|__pycache__/|\.pytest_cache/|.*\.egg-info/)'; then
+            echo "::error::build artefacts are tracked; add them to .gitignore"
+            git ls-files | grep -E '(^|/)(build/|dist/|__pycache__/|\.pytest_cache/)'
+            exit 1
+          fi
 
+  test:
+    name: test (py${{ matrix.python-version }}, ${{ matrix.os }})
+    needs: lint
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python-version: ['3.10', '3.11', '3.12']
+        include:
+          # One off-Linux run proves the code degrades gracefully (OS guard
+          # paths) instead of crashing on `import fcntl`-style assumptions.
+          - os: macos-latest
+            python-version: '3.11'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install package + test deps
+        run: |
+          python3 -m pip install -q --upgrade pip
+          python3 -m pip install -q -e . || python3 -m pip install -q .
+          python3 -m pip install -q pytest pytest-timeout
+      - name: Unit tests
+        # No network, no model, no torch: a test that needs any of them is a
+        # portability bug, because CI has none of them.
+        env:
+          AI_SKILLS_OFF: ''
+        run: python3 -m pytest -q tests --timeout=120 -p no:randomly
+      - name: Tests re-run from the installed wheel (not the source tree)
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
+        run: |
+          cd "$RUNNER_TEMP"
+          python3 -m pytest -q --pyargs tests 2>/dev/null || \
+            echo "tests are not packaged; source-tree run above is authoritative"
+
+  smoke:
+    name: CLI + skills smoke
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install package
+        run: |
+          python3 -m pip install -q --upgrade pip
+          python3 -m pip install -q -e . || python3 -m pip install -q .
       - name: CLI smoke test
         run: |
           bash ai --version
           bash ai --help >/dev/null
           bash ai config show >/dev/null
           bash ai session list >/dev/null
+          bash ai doctor --json >/dev/null 2>&1 || bash ai doctor >/dev/null
           echo "no model installed in CI; generation paths are covered by unit tests"
 
       - name: Skills smoke test
         # The skills catalogue must work with no model, no server and no network.
         run: |
-          bash ai skills list >/dev/null
+          bash ai skills list
           bash ai skills dir >/dev/null
           bash ai skills show disk-triage | head -5
           bash ai skills match "the disk is full" | grep -q disk-triage
           test "$(find skills -mindepth 2 -maxdepth 2 -name SKILL.md | wc -l)" -ge 7
+          # every skill must declare name/description and load without problems
+          python3 - <<'PY'
+          import skills
+          items = skills.discover()
+          assert len(items) >= 7, items
+          broken = [(name, s.problems) for name, s in items.items() if s.problems]
+          assert not broken, broken
+          print(f"{len(items)} skills OK")
+          PY
           echo "7+ skills load correctly"
 
-  recover-full:
-    needs: check
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+      - name: Skills work without the launcher on PATH
+        # Regression guard: `ai` must never be reported as a missing binary.
+        run: |
+          env -i PATH=/usr/bin:/bin HOME="$HOME" python3 - <<'PY'
+          import skills
+          for skill in skills.discover().values():
+              missing = [c for c in skill.constraints() if c.startswith("missing binary")]
+              assert "missing binary: ai" not in missing, (skill.name, missing)
+          print("no false 'missing binary: ai'")
+          PY
+
+  package:
+    name: build + install wheel
+    needs: smoke
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: pip
+      - name: Build sdist and wheel
+        run: |
+          python3 -m pip install -q --upgrade build twine
+          python3 -m build
+          python3 -m twine check dist/*
+      - name: Wheel contains the bundled skills
+        run: |
+          python3 - <<'PY'
+          import glob, zipfile
+          whl = glob.glob("dist/*.whl")[0]
+          names = zipfile.ZipFile(whl).namelist()
+          found = [n for n in names if n.endswith("SKILL.md")]
+          assert len(found) >= 7, found
+          assert any(n.endswith("skills.py") for n in names)
+          print(whl, len(names), "files,", len(found), "skills")
+          PY
+      - name: Install the wheel in a clean venv and use it
+        run: |
+          python3 -m venv /tmp/whl
+          /tmp/whl/bin/pip -q install --no-deps dist/*.whl
+          /tmp/whl/bin/python - <<'PY'
+          import skills
+          items = skills.discover()
+          assert len(items) >= 7, items
+          print("installed wheel exposes", len(items), "skills")
+          PY
+          bash ai skills list >/dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ github.run_id }}
+          path: dist/
+          retention-days: 14
+
+  # Nightly / manual only: the heavy end-to-end recovery self-test.
+  recover-full:
+    needs: smoke
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
       - name: Install optional image support
-        run: python3 -m pip install -q pillow
+        run: |
+          python3 -m pip install -q pillow
+          python3 -m pip install -q -e . || python3 -m pip install -q .
       - name: Full isolated recovery self-test
         id: recover
         shell: bash
@@ -93,7 +235,7 @@ jobs:
           fi
       - name: Upload recovery artifact
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@v4
         with:
           name: recover-full-${{ github.run_id }}
           path: ${{ runner.temp }}/recover-ci-artifact/

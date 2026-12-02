@@ -44,7 +44,6 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -189,10 +188,11 @@ def _binary_available(binary: str) -> bool:
     if shutil.which(binary):
         return True
     if binary == "ai":
-        # The launcher exports AI_BIN when it is called by absolute path.
-        candidate = os.environ.get("AI_BIN", "") or sys.argv[0]
-        if candidate and Path(candidate).name in ("ai", "ai.sh"):
-            return os.access(candidate, os.X_OK)
+        # `ai` is always available: this very process is running inside ai-cli.
+        # Do not probe sys.argv/PATH: under a bare `python -m pytest`, git hooks
+        # or a container without an installed launcher, argv[0] is `pytest` and
+        # PATH has no `ai`, which would make every skill look unavailable.
+        return True
     return False
 
 
