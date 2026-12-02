@@ -4,6 +4,29 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added (autonomous runs that actually finish)
+- **`ai auto` verifies a `TASK_COMPLETE` claim instead of trusting it.** The
+  model is asked for one read-only command that proves the goal; the run only
+  counts as done when that check exits 0. A check that needs confirmation or
+  would modify the machine is skipped, never executed. `--no-verify` restores
+  the old behaviour.
+- **Premature completion is rejected.** `TASK_COMPLETE` on a step where no
+  command has succeeded yet is refused, the same guard `ai linux` already had.
+- **Loop and stagnation detection.** The same failing command is not retried a
+  fourth time, and five consecutive failures stop the run with a `STOPPED`
+  reason instead of burning the remaining steps.
+- **Failure diagnosis.** Errors are classified (missing tool, permission
+  denied, disk full, network, missing path) and the model receives a concrete
+  hint, so it changes approach instead of repeating itself.
+- **New flags:** `--max-time <seconds>` caps wall-clock time, `--timeout`
+  sets the per-command timeout, and `--verify` / `--no-verify` control the
+  completion check. `ai auto` now exits non-zero when the goal is not
+  confirmed, so scripts can rely on it.
+- **A real final report:** steps executed, how many failed, whether completion
+  was verified, and the exact stop reason.
+- `ai agent` gained the same premature-completion guard, repeat-command stop,
+  and `--dry-run` support it was missing.
+
 ### Fixed
 - **The installed wheel could not import `autopilot`.** `audit` and
   `opencode_provider` were imported by `ai_helper`, `autopilot`, `router` and

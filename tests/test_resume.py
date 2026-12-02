@@ -32,7 +32,14 @@ def test_checkpoint_saved_before_action_and_shell_phase(tmp_path, monkeypatch):
 
 def test_done_archives_checkpoint(tmp_path):
     ckpt = tmp_path / "checkpoint.json"
-    result = ap.run_autopilot("done", lambda p, system="": "TASK_COMPLETE", max_steps=2, checkpoint_file=ckpt)
+    calls = {"n": 0}
+
+    def gen(prompt, system=""):
+        # A bare TASK_COMPLETE is rejected as premature; run a step first.
+        calls["n"] += 1
+        return "```bash\ntrue\n```" if calls["n"] == 1 else "TASK_COMPLETE"
+
+    result = ap.run_autopilot("done", gen, max_steps=4, checkpoint_file=ckpt)
     assert result.done is True
     assert not ckpt.exists()
     assert list(tmp_path.glob("checkpoint.done.*.json"))

@@ -1,0 +1,252 @@
+"""Tests for autonomous completion: verification, loop detection, diagnosis.
+
+The point of these is that `ai auto` must not trust the model. A model that
+says TASK_COMPLETE has proved nothing, and a model that repeats a failing
+command must be stopped instead of burning the whole step budget.
+"""
+
+import autopilot as ap
+
+
+def _no_perms(monkeypatch, tmp_path):
+    import audit
+    import permissions
+
+    monkeypatch.setattr(permissions, "PERMS_FILE", tmp_path / "missing-perms.json")
+    monkeypatch.setattr(audit, "AUDIT_FILE", tmp_path / "audit.jsonl")
+
+
+# --------------------------------------------------------------------------
+# Verification
+# --------------------------------------------------------------------------
+
+def test_completion_requires_a_passing_check(tmp_path, monkeypatch):
+    """TASK_COMPLETE is rejected while the verification command fails."""
+    _no_perms(monkeypatch, tmp_path)
+    state = {"checks": 0, "agent": 0}
+
+    def gen(prompt, system=""):
+        if system == ap.VERIFY_SYSTEM:
+            state["checks"] += 1
+            # First check fails, second passes.
+            return "```bash\ntest -f /nonexistent-marker\n```" if state["checks"] == 1 else "```bash\ntrue\n```"
+        state["agent"] += 1
+        if state["agent"] == 1:
+            return "```bash\necho work\n```"
+        return "TASK_COMPLETE"
+
+    result = ap.run_autopilot(
+        "do work", gen, max_steps=6, checkpoint_file=tmp_path / "cp.json"
+    )
+    assert result.done is True
+    assert result.verified is True
+    assert state["checks"] >= 2, "a failed check must be followed by another attempt"
+    assert any("rejected" in s.output or s.ok is False for s in result.steps)
+
+
+def test_completion_rejected_when_check_never_passes(tmp_path, monkeypatch):
+    _no_perms(monkeypatch, tmp_path)
+
+    def gen(prompt, system=""):
+        if system == ap.VERIFY_SYSTEM:
+            return "```bash\nfalse\n```"
+        return "```bash\necho work\n```" if len(prompt) < 400 else "TASK_COMPLETE"
+
+    result = ap.run_autopilot("never done", gen, max_steps=4, checkpoint_file=tmp_path / "cp.json")
+    assert result.done is False
+    assert result.verified is False
+
+
+def test_premature_task_complete_is_rejected(tmp_path, monkeypatch):
+    """A model claiming success on step 1 did nothing; do not accept it."""
+    _no_perms(monkeypatch, tmp_path)
+    calls = {"n": 0}
+
+    def gen(prompt, system=""):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return "TASK_COMPLETE"
+        return "```bash\necho REAL_WORK\n```"
+
+    result = ap.run_autopilot("work", gen, max_steps=3, checkpoint_file=tmp_path / "cp.json", verify=False)
+    assert result.done is False
+    assert any("premature" in s.error or "before running" in s.error for s in result.steps)
+    assert any("REAL_WORK" in s.output for s in result.steps)
+
+
+def test_verify_false_accepts_claim(tmp_path, monkeypatch):
+    _no_perms(monkeypatch, tmp_path)
+
+    calls = {"n": 0}
+
+    def gen(prompt, system=""):
+        calls["n"] += 1
+        return "```bash\ntrue\n```" if calls["n"] == 1 else "TASK_COMPLETE"
+
+    result = ap.run_autopilot("x", gen, max_steps=4, checkpoint_file=tmp_path / "cp.json", verify=False)
+    assert result.done is True
+    assert result.verified is False
+
+
+def test_verifier_can_answer_not_done(tmp_path, monkeypatch):
+    _no_perms(monkeypatch, tmp_path)
+    replies = {"verify": 0, "agent": 0}
+
+    def gen(prompt, system=""):
+        if system == ap.VERIFY_SYSTEM:
+            replies["verify"] += 1
+            return "NOT_DONE the service is still stopped"
+        replies["agent"] += 1
+        return "```bash\ntrue\n```" if replies["agent"] == 1 else "TASK_COMPLETE"
+
+    result = ap.run_autopilot("start svc", gen, max_steps=3, checkpoint_file=tmp_path / "cp.json")
+    assert result.done is False
+    assert any("still stopped" in s.output for s in result.steps)
+
+
+def test_verification_skips_destructive_check(tmp_path, monkeypatch):
+    _no_perms(monkeypatch, tmp_path)
+
+    calls = {"n": 0}
+
+    def gen(prompt, system=""):
+        if system == ap.VERIFY_SYSTEM:
+            return "```bash\nrm -rf /\n```"
+        calls["n"] += 1
+        return "```bash\necho ok\n```" if calls["n"] == 1 else "TASK_COMPLETE"
+
+    result = ap.run_autopilot("x", gen, max_steps=3, checkpoint_file=tmp_path / "cp.json")
+    assert "destructive" in result.verify_detail or "skipped" in result.verify_detail
+
+
+# --------------------------------------------------------------------------
+# Loops and diagnosis
+# --------------------------------------------------------------------------
+
+def test_repeated_failing_command_is_not_retried_forever(tmp_path, monkeypatch):
+    _no_perms(monkeypatch, tmp_path)
+
+    def gen(prompt, system=""):
+        return "```bash\nfalse_command_xyz\n```"
+
+    result = ap.run_autopilot("loop", gen, max_steps=8, checkpoint_file=tmp_path / "cp.json", verify=False)
+    skipped = [s for s in result.steps if "skipped" in (s.output or "")]
+    assert skipped, "a repeated failing command must be skipped"
+    # The command actually ran at most 3 times; later attempts were skipped.
+    executed = [
+        s for s in result.steps
+        if s.command == "false_command_xyz" and "skipped" not in (s.output or "")
+    ]
+    assert len(executed) <= 3
+
+
+def test_consecutive_failures_stop_the_run(tmp_path, monkeypatch):
+    _no_perms(monkeypatch, tmp_path)
+    counter = {"n": 0}
+
+    def gen(prompt, system=""):
+        counter["n"] += 1
+        return f"```bash\nfalse_command_{counter['n']}\n```"
+
+    result = ap.run_autopilot("always fails", gen, max_steps=20, checkpoint_file=tmp_path / "cp.json", verify=False)
+    assert result.done is False
+    assert "failed in a row" in result.stopped_reason
+
+
+def test_diagnose_missing_tool():
+    hint = ap.diagnose_failure("frobnicate -x", "/bin/sh: 1: frobnicate: not found")
+    assert "not available" in hint
+
+
+def test_diagnose_permission():
+    hint = ap.diagnose_failure("cat /etc/shadow", "cat: /etc/shadow: Permission denied")
+    assert "Permission denied" in hint
+
+
+def test_diagnose_no_such_file():
+    hint = ap.diagnose_failure("cat /nope", "cat: /nope: No such file or directory")
+    assert "does not exist" in hint
+
+
+def test_diagnose_generic_fallback():
+    hint = ap.diagnose_failure("false", "boom")
+    assert "failed" in hint.lower()
+
+
+def test_is_loop_requires_failures():
+    steps = [ap.Step(1, command="ls", ok=True), ap.Step(2, command="ls", ok=True), ap.Step(3, command="ls", ok=True)]
+    assert ap.is_loop(steps, "ls") is False
+
+
+def test_is_loop_detects_repeat():
+    steps = [ap.Step(i, command="false", ok=False) for i in range(1, 4)]
+    assert ap.is_loop(steps, "false") is True
+
+
+def test_consecutive_failures_counts():
+    steps = [ap.Step(1, command="a", ok=True), ap.Step(2, command="b", ok=False), ap.Step(3, command="c", ok=False)]
+    assert ap.consecutive_failures(steps) == 2
+
+
+# --------------------------------------------------------------------------
+# Reporting
+# --------------------------------------------------------------------------
+
+def test_summary_reports_verification(tmp_path, monkeypatch):
+    _no_perms(monkeypatch, tmp_path)
+
+    calls = {"n": 0}
+
+    def gen(prompt, system=""):
+        if system == ap.VERIFY_SYSTEM:
+            return "```bash\ntrue\n```"
+        calls["n"] += 1
+        return "```bash\necho done\n```" if calls["n"] == 1 else "TASK_COMPLETE"
+
+    result = ap.run_autopilot("x", gen, max_steps=4, checkpoint_file=tmp_path / "cp.json")
+    assert result.done
+    assert "verified" in result.summary
+    assert "Steps executed" in result.summary
+
+
+def test_summary_reports_stop_reason(tmp_path, monkeypatch):
+    _no_perms(monkeypatch, tmp_path)
+
+    def gen(prompt, system=""):
+        return "```bash\nfalse\n```"
+
+    result = ap.run_autopilot("x", gen, max_steps=3, checkpoint_file=tmp_path / "cp.json", verify=False)
+    assert "MAX STEPS REACHED" in result.summary
+    assert "Steps executed" in result.summary
+
+
+def test_summary_says_nothing_ran_when_model_only_claims(tmp_path, monkeypatch):
+    _no_perms(monkeypatch, tmp_path)
+
+    def gen(prompt, system=""):
+        return "TASK_COMPLETE"
+
+    result = ap.run_autopilot("x", gen, max_steps=2, checkpoint_file=tmp_path / "cp.json")
+    assert result.done is False
+    assert "never ran a command" in result.summary
+    # Each rejection explains itself instead of looking like a bare command.
+    assert "rejected" in result.summary
+
+
+def test_max_time_stops_the_run(tmp_path, monkeypatch):
+    _no_perms(monkeypatch, tmp_path)
+    ticks = {"n": 0}
+
+    def fake_clock():
+        ticks["n"] += 1
+        return ticks["n"] * 100.0
+
+    monkeypatch.setattr(ap.time, "monotonic", fake_clock)
+
+    def gen(prompt, system=""):
+        return "```bash\necho tick\n```"
+
+    result = ap.run_autopilot(
+        "slow", gen, max_steps=20, checkpoint_file=tmp_path / "cp.json", verify=False, max_time=150
+    )
+    assert "time budget" in result.stopped_reason

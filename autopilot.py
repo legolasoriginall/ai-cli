@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -33,7 +34,82 @@ Reply with ONLY one of:
 - TASK_COMPLETE                              (when the goal is fully achieved)
 You will receive real [Output] after each command. Use it to decide the next step.
 Prefer standard POSIX tools. Combine discovery steps. Never ask the user questions.
-NEVER write prose or questions as a command. Only real executable commands, TOOL/PLUGIN calls, or TASK_COMPLETE."""
+NEVER write prose or questions as a command. Only real executable commands, TOOL/PLUGIN calls, or TASK_COMPLETE.
+A claim of TASK_COMPLETE is checked by running one more command, so only claim it when the
+goal is genuinely achieved and the machine state proves it."""
+
+VERIFY_SYSTEM = """You are verifying whether an autonomous agent achieved its goal.
+Reply with ONLY one of:
+- ```bash\n<a single read-only shell command that proves the goal is met>\n```
+  The command must exit 0 and print evidence when the goal IS met, and exit
+  non-zero (or print nothing) when it is NOT met. Never modify anything.
+- VERIFIED    (only if the goal is clearly met and no command is needed)
+- NOT_DONE <one line explaining what is still missing>"""
+
+
+def build_verify_prompt(goal: str, steps: list["Step"]) -> str:
+    """Ask the model for a single check that proves the goal was achieved."""
+    lines = [f"Goal: {goal}", "", "What the agent did:"]
+    for step in steps[-8:]:
+        status = "ok" if step.ok else "FAILED"
+        lines.append(f"- [{step.number}] ({status}) $ {step.command}")
+        if step.output:
+            lines.append("  output: " + step.output[:300].replace("\n", " | "))
+    lines.append("")
+    lines.append(
+        "Reply with one read-only bash command that proves the goal is achieved "
+        "(exit 0 and print evidence), or VERIFIED, or NOT_DONE <reason>."
+    )
+    return "\n".join(lines)
+
+
+def _first_prose_line(text: str) -> str:
+    for line in text.strip().splitlines():
+        line = line.strip()
+        if line:
+            return line
+    return ""
+
+
+def verify_completion(goal: str, steps: list["Step"], generate, timeout: int = 60) -> tuple[bool, str, str]:
+    """Confirm a TASK_COMPLETE claim by running a read-only check.
+
+    Returns `(verified, check_command, detail)`. The check never modifies the
+    machine: it goes through the same permission gate and dangerous-command
+    matcher as any other step, and a check that needs confirmation is skipped
+    rather than executed.
+    """
+    try:
+        response = generate(build_verify_prompt(goal, steps), system=VERIFY_SYSTEM)
+    except Exception as exc:  # noqa: BLE001
+        return (False, "", f"verification model call failed: {exc}")
+
+    upper = response.upper()
+    if "VERIFIED" in upper and "```" not in response:
+        return (True, "", "the verifier reported VERIFIED")
+    if "NOT_DONE" in upper and "```" not in response:
+        reason = _first_prose_line(response.replace("NOT_DONE", "", 1)) or "the verifier reported NOT_DONE"
+        return (False, "", reason)
+    # A verifier that echoes the agent's own TASK_COMPLETE proved nothing, and
+    # treating that word as a command would "fail" the check with exit 127.
+    if "TASK_COMPLETE" in upper and "```" not in response:
+        return (True, "", "the verifier returned no check")
+
+    command = extract_bash_command(response)
+    if not command or not valid_command(command):
+        # No usable check: accept the claim but say so, so the report is honest.
+        return (True, "", "no verification command was proposed")
+
+    policy = permissions.check_command(command)
+    if policy["violations"]:
+        paths = "; ".join(f"{item['path']} ({item['kind']})" for item in policy["violations"])
+        return (True, command, f"verification skipped (path not granted: {paths})")
+    if dangerous_reason(command):
+        return (True, command, "verification skipped (the check itself is destructive)")
+
+    output, code = run_command(command, timeout)
+    detail = f"check exited {code}" + (f": {output[:200]}" if output else "")
+    return (code == 0, command, detail)
 
 
 def valid_command(command: str) -> bool:
@@ -165,6 +241,68 @@ class AutoResult:
     done: bool = False
     summary: str = ""
     dry_run: bool = False
+    verified: bool = False
+    verify_command: str = ""
+    verify_detail: str = ""
+    stopped_reason: str = ""
+
+
+# Errors that mean "the command does not exist", so retrying it is pointless.
+_MISSING_TOOL_RE = re.compile(
+    r"command not found|: not found$|No such file or directory.*(?:exec|command)|"
+    r"is not installed|unknown command|Unknown command",
+    re.IGNORECASE,
+)
+_PERMISSION_RE = re.compile(
+    r"permission denied|operation not permitted|must be root|are you root|"
+    r"access denied|read-only file system",
+    re.IGNORECASE,
+)
+
+
+def diagnose_failure(command: str, output: str) -> str:
+    """Turn a failing command's output into a concrete hint for the model.
+
+    Generic "it failed, try again" wastes steps: a missing binary needs a
+    different tool, a permission error needs sudo or a different path, and a
+    network error needs a different source.
+    """
+    text = output or ""
+    base = command.split()[0] if command.split() else "the command"
+    if _MISSING_TOOL_RE.search(text):
+        return (
+            f"`{base}` is not available on this machine. Pick a tool that is "
+            "installed (check with `command -v <tool>` first) or install it."
+        )
+    if _PERMISSION_RE.search(text):
+        return (
+            f"Permission denied. Either read a path the user can access, or "
+            f"prepend sudo to `{base}` if elevation is genuinely required."
+        )
+    if re.search(r"no space left|disk quota exceeded", text, re.IGNORECASE):
+        return "The disk is full. Free space first, or write to a different filesystem."
+    if re.search(r"could not resolve|network is unreachable|connection refused|timed out", text, re.IGNORECASE):
+        return "This looks like a network problem. Verify connectivity before retrying, or work offline."
+    if re.search(r"no such file or directory", text, re.IGNORECASE):
+        return "A path does not exist. List the parent directory to discover the real name."
+    return "The command failed. Read the error, change the approach, and do not repeat the same command."
+
+
+def is_loop(steps: list[Step], command: str, threshold: int = 3) -> bool:
+    """True when the same command already ran `threshold` times without success."""
+    same = [step for step in steps if step.command == command]
+    return len(same) >= threshold and not any(step.ok for step in same)
+
+
+def consecutive_failures(steps: list[Step]) -> int:
+    """How many of the most recent executed steps failed in a row."""
+    count = 0
+    for step in reversed(steps):
+        if step.ok:
+            break
+        if step.command:
+            count += 1
+    return count
 
 
 def build_context(goal: str) -> str:
@@ -290,6 +428,8 @@ def run_autopilot(
     dry_run: bool = False,
     assume_yes: bool = False,
     confirmer=None,
+    verify: bool = True,
+    max_time: int = 0,
 ) -> AutoResult:
     """Autonomously execute a goal using `generate(prompt, system=...)`.
 
@@ -300,8 +440,14 @@ def run_autopilot(
     when the permissions file exists, dangerous commands require confirmation
     (unless `assume_yes`), every action is written to the audit log, and
     `dry_run=True` previews the first action without executing anything.
+
+    Completion: `TASK_COMPLETE` is a claim, not proof. With `verify=True` the
+    model is asked for one read-only check that must exit 0 before the goal
+    counts as done. `max_time` (seconds, 0 = unlimited) stops a run that is
+    burning wall-clock time.
     """
     session = os.environ.get("AI_AUDIT_SESSION", "autopilot")
+    started_at = time.monotonic()
     audit.record(
         "plan",
         goal,
@@ -368,9 +514,65 @@ def run_autopilot(
             upper = response.upper()
 
             if "TASK_COMPLETE" in upper:
+                executed = [step for step in result.steps if step.command and step.ok]
+                # A model that announces completion on step 1 did nothing.
+                if not executed:
+                    audit.record(
+                        "plan",
+                        "premature TASK_COMPLETE",
+                        ok=False,
+                        session=session,
+                        meta={"step": i},
+                    )
+                    result.steps.append(
+                        Step(
+                            i,
+                            command="TASK_COMPLETE",
+                            output="rejected: no command has succeeded yet",
+                            error="claimed completion before running anything",
+                            ok=False,
+                        )
+                    )
+                    context += (
+                        "\n[System] You claimed TASK_COMPLETE but no command has succeeded yet. "
+                        "Run a real command first, or output the first step of the plan.\n"
+                    )
+                    save("PRECHECK", i, context, action="TASK_COMPLETE rejected")
+                    continue
+
+                if verify and not dry_run:
+                    save("PRECHECK", i, context, action="verify")
+                    verified, check, detail = verify_completion(result.goal, result.steps, generate)
+                    result.verified = verified
+                    result.verify_command = check
+                    result.verify_detail = detail
+                    audit.record(
+                        "verify",
+                        check or "no command",
+                        ok=verified,
+                        session=session,
+                        meta={"step": i, "detail": detail},
+                    )
+                    if not verified:
+                        result.steps.append(
+                            Step(i, command=f"verify: {check}" if check else "verify", output=detail, ok=False)
+                        )
+                        if on_step:
+                            on_step(result.steps[-1])
+                        context += (
+                            f"\n[System] Your TASK_COMPLETE was rejected: {detail}. "
+                            "Keep working until the goal is genuinely achieved.\n"
+                        )
+                        save("PRECHECK", i, context, action="verify failed", output=detail)
+                        continue
+                    if check:
+                        result.steps.append(Step(i, command=f"verify: {check}", output=detail, ok=True))
+                        if on_step:
+                            on_step(result.steps[-1])
+
                 save("PRECHECK", i, context, action="TASK_COMPLETE")
                 result.done = True
-                audit.record("complete", result.goal, session=session, meta={"steps": i})
+                audit.record("complete", result.goal, session=session, meta={"steps": i, "verified": result.verified})
                 context += f"\n[Step {i}] TASK_COMPLETE\n"
                 save("DONE", i + 1, context, done=True, action="TASK_COMPLETE")
                 break
@@ -472,6 +674,23 @@ def run_autopilot(
             # PRECHECK, then permissions, dangerous-command confirmation,
             # dry-run, and only then execution.
             save("PRECHECK", i, context, action=command)
+
+            # Stagnation guard: the same failing command repeated is a loop,
+            # and repeating it again only burns steps.
+            if is_loop(result.steps, command):
+                reason = "the same command already failed repeatedly"
+                audit.record("blocked", command, ok=False, session=session, meta={"step": i, "reason": "loop"})
+                step = Step(i, command=command, output=f"skipped: {reason}", error=reason, ok=False)
+                result.steps.append(step)
+                if on_step:
+                    on_step(step)
+                context += (
+                    f"\n[Step {i}] $ {command}\n[System] You already ran this exact command and it "
+                    "failed. Do not repeat it: use a different tool, path, or approach.\n"
+                )
+                save("BLOCKED", i + 1, context, action=command, output=reason)
+                continue
+
             policy = permissions.check_command(command)
             violations = "; ".join(
                 f"{item['path']} ({item['kind']})" for item in policy["violations"]
@@ -546,10 +765,25 @@ def run_autopilot(
             short_output = summarize_output(output)
             context += f"\n[Step {i}] $ {command}\n[Exit: {code}]\n[Output: {short_output}]\n"
             if code != 0:
-                context += "[System] Command failed. Diagnose and try a corrected command.\n"
+                context += f"[System] {diagnose_failure(command, output)}\n"
             context = truncate_history(context, max_chars=6000, keep_last_turns=8)
             # shell phase + updated step + next step.
             save("shell", i + 1, context, action=command, output=output)
+
+            # A run that keeps failing will not recover by trying more steps.
+            if consecutive_failures(result.steps) >= 5:
+                audit.record(
+                    "stop", "too many consecutive failures", ok=False, session=session, meta={"step": i}
+                )
+                result.stopped_reason = "5 commands failed in a row; stopping instead of burning more steps"
+                save("PRECHECK", i + 1, context, action="stopped: consecutive failures")
+                break
+
+            if max_time and (time.monotonic() - started_at) >= max_time:
+                audit.record("stop", "time budget exhausted", ok=False, session=session, meta={"step": i})
+                result.stopped_reason = f"time budget of {max_time}s exhausted"
+                save("PRECHECK", i + 1, context, action="stopped: time budget")
+                break
 
     except (KeyboardInterrupt, SystemExit):
         _archive_checkpoint(checkpoint_path, status="cancelled")
@@ -569,13 +803,36 @@ def format_result(result: AutoResult) -> str:
     lines = [f"Autopilot: {result.goal}", "=" * 50]
     for step in result.steps:
         status = "OK" if step.ok else "FAIL"
-        lines.append(f"\n[{step.number}] {status} $ {step.command or step.error}")
+        label = step.command or step.error
+        lines.append(f"\n[{step.number}] {status} $ {label}")
         if step.output:
             lines.append(step.output[:500])
-    if result.dry_run:
-        lines.append("\nDRY RUN — no commands were executed")
+        elif not step.ok and step.error:
+            lines.append(f"  {step.error}")
+
+    executed = [s for s in result.steps if s.command and not s.command.startswith(("verify:", "TASK_COMPLETE"))]
+    failed = [s for s in executed if not s.ok]
+    lines.append("")
+    lines.append("-" * 50)
+    if executed:
+        lines.append(f"Steps executed: {len(executed)} ({len(failed)} failed)")
     else:
-        lines.append("\n" + ("COMPLETE ✓" if result.done else "MAX STEPS REACHED"))
+        lines.append("Steps executed: 0 — the model never ran a command")
+
+    if result.dry_run:
+        lines.append("DRY RUN — no commands were executed")
+        return "\n".join(lines)
+
+    if result.done:
+        if result.verified:
+            detail = f" ({result.verify_detail})" if result.verify_detail else ""
+            lines.append(f"COMPLETE ✓ verified{detail}")
+        else:
+            lines.append("COMPLETE ✓ (the verifier accepted the claim without a check)")
+    elif result.stopped_reason:
+        lines.append(f"STOPPED — {result.stopped_reason}")
+    else:
+        lines.append("MAX STEPS REACHED — the goal is not confirmed. Raise the step limit, or run `ai resume`.")
     return "\n".join(lines)
 
 

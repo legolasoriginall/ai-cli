@@ -136,6 +136,11 @@ STDIN_IS_TTY=1
 [[ -t 0 ]] || STDIN_IS_TTY=0
 # `ai agent --yes` skips the per-command confirmation prompt.
 AUTO_YES=0
+# `ai auto` verifies a TASK_COMPLETE claim with one read-only check by default;
+# --no-verify skips that. AUTO_MAX_TIME=0 means no wall-clock limit.
+AUTO_VERIFY=1
+AUTO_MAX_TIME=0
+AUTO_TIMEOUT=120
 
 # ---------------------------------------------------------------------------
 # Help
@@ -152,6 +157,9 @@ USAGE
   ai agent "task"                   ReAct-style agent (runs bash, reads output)
   ai linux "task"                   Linux expert agent (probes the host first)
   ai auto "task" [steps] [--yes]    Fully automatic: plan -> run -> verify
+  ai auto "task" --dry-run          Preview the first action only
+  ai auto "task" --no-verify        Accept TASK_COMPLETE without a check
+  ai auto "task" --max-time 300     Stop after 300s of wall-clock time
   ai swarm "task" [n]               Parallel sub-agents merged into one answer
   echo "text" | ai                  Read the prompt from stdin
   ai -f notes.md -p "summarise"     Attach a file to the prompt
@@ -275,15 +283,30 @@ run_agent() {
     local response cmd output guard_out
     local code
     local iter=0
+    local ran=0
+    local last_cmd=""
     while [[ "$iter" -lt "$max_iter" ]]; do
         iter="$((iter + 1))"
         response="$(call_engine "$context" 300 "" "$SYSTEM")"
         if printf '%s' "$response" | grep -qi "TASK_COMPLETE"; then
+            # A claim on step 1, before any command ran, is not evidence.
+            if [[ "$ran" == "0" ]]; then
+                echo "Agent: the model claims the task is done, but no command ran yet."
+                context="$context
+
+[System] You claimed TASK_COMPLETE but no command has succeeded. Run a real command first."
+                continue
+            fi
             echo "Task complete."
             break
         fi
         cmd="$(printf '%s' "$response" | extract_command)"
         if [[ -z "${cmd//[[:space:]]/}" ]]; then
+            break
+        fi
+        # Repeating the identical command cannot make progress.
+        if [[ -n "$last_cmd" && "$cmd" == "$last_cmd" ]]; then
+            echo "Agent: the model repeated the same command; stopping."
             break
         fi
         echo "Agent [$iter]: Running: $cmd"
@@ -297,10 +320,23 @@ run_agent() {
 [Output: $guard_out]"
             continue
         fi
+        if [[ "$DRY_RUN" == "1" ]]; then
+            echo "  (dry-run: not executed)"
+            ran="$((ran + 1))"
+            last_cmd="$cmd"
+            context="$context
+
+[Response: $response]
+[Command: $cmd]
+[Output: (not executed: dry-run)]"
+            continue
+        fi
         code=0
         output="$(bash -c "$cmd" 2>&1)" || code=$?
         printf '%s' "$output" | "$PYTHON" "$HELPER" audit-shell "$cmd" "$code" agent >/dev/null 2>&1 || true
         echo "$output"
+        last_cmd="$cmd"
+        [[ "$code" == "0" ]] && ran="$((ran + 1))"
         context="$context
 
 [Response: $response]
@@ -409,11 +445,21 @@ while [[ $# -gt 0 ]]; do
         linux)             MODE="linux"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift ;;
         auto)
             MODE="auto"; shift
-            PROMPT=""; AUTO_STEPS=""
+            PROMPT=""; AUTO_STEPS=""; AUTO_VERIFY=1; AUTO_MAX_TIME=0
             while [[ $# -gt 0 ]]; do
                 case "$1" in
                     --dry-run) DRY_RUN=1; shift ;;
                     --yes|-y) AUTO_YES=1; shift ;;
+                    --no-verify) AUTO_VERIFY=0; shift ;;
+                    --verify) AUTO_VERIFY=1; shift ;;
+                    --max-time)
+                        need_value --max-time "${2:-}"
+                        AUTO_MAX_TIME="$2"; shift 2 ;;
+                    --max-time=*) AUTO_MAX_TIME="${1#*=}"; shift ;;
+                    --timeout)
+                        need_value --timeout "${2:-}"
+                        AUTO_TIMEOUT="$2"; shift 2 ;;
+                    --timeout=*) AUTO_TIMEOUT="${1#*=}"; shift ;;
                     *)
                         if [[ -z "$PROMPT" ]]; then
                             PROMPT="$1"
@@ -427,6 +473,9 @@ while [[ $# -gt 0 ]]; do
                 esac
             done
             AUTO_STEPS="${AUTO_STEPS:-12}"
+            AUTO_TIMEOUT="${AUTO_TIMEOUT:-120}"
+            [[ "$AUTO_MAX_TIME" =~ ^[0-9]+$ ]] || die "--max-time needs a number of seconds"
+            [[ "$AUTO_TIMEOUT" =~ ^[0-9]+$ ]] || die "--timeout needs a number of seconds"
             set --
             ;;
         swarm)             MODE="swarm"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift
@@ -786,9 +835,9 @@ case "$MODE" in
         "$PYTHON" -m pytest -q "$TEST_DIR"
         ;;
     auto)
-        [[ -z "$PROMPT" ]] && die 'usage: ai auto "task" [steps] [--dry-run] [--yes]'
+        [[ -z "$PROMPT" ]] && die 'usage: ai auto "task" [steps] [--dry-run] [--yes] [--no-verify] [--max-time N]'
         is_cloud || start_server_if_needed || true
-        "$PYTHON" - "$LIB_DIR" "$PROMPT" "$AUTO_STEPS" "$PROVIDER" "$MODEL" "$DRY_RUN" "$AUTO_YES" <<'PY'
+        "$PYTHON" - "$LIB_DIR" "$PROMPT" "$AUTO_STEPS" "$PROVIDER" "$MODEL" "$DRY_RUN" "$AUTO_YES" "$AUTO_VERIFY" "$AUTO_MAX_TIME" "$AUTO_TIMEOUT" <<'PY'
 import os
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -797,8 +846,11 @@ goal = sys.argv[2]
 steps = int(sys.argv[3])
 provider = sys.argv[4]
 model = sys.argv[5]
-dry_run = len(sys.argv) > 6 and sys.argv[6] == "1"
-assume_yes = len(sys.argv) > 7 and sys.argv[7] == "1"
+dry_run = sys.argv[6] == "1"
+assume_yes = sys.argv[7] == "1"
+verify = sys.argv[8] == "1"
+max_time = int(sys.argv[9])
+timeout = int(sys.argv[10])
 
 def on_step(step):
     status = "OK" if step.ok else "FAIL"
@@ -813,9 +865,11 @@ else:
     from ai_engine import batch_generate
     generate = lambda p, system="": batch_generate(model, p, 80, 0.8, 0.95)
 
-result = run_autopilot(goal, generate, max_steps=steps, on_step=on_step, checkpoint_file=os.environ.get('AI_CHECKPOINT_FILE'), provider=provider, model=model, dry_run=dry_run, assume_yes=assume_yes)
+result = run_autopilot(goal, generate, max_steps=steps, on_step=on_step, checkpoint_file=os.environ.get('AI_CHECKPOINT_FILE'), provider=provider, model=model, dry_run=dry_run, assume_yes=assume_yes, verify=verify, max_time=max_time, timeout=timeout)
 print("\n" + result.summary)
+sys.exit(0 if result.done else 1)
 PY
+        # 0 = goal verified/complete, 1 = not complete (checkpoint kept for `ai resume`).
         ;;
     doctor)
         "$PYTHON" - "$LIB_DIR" "$JSON_OUT" <<'PY'
