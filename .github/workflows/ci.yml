@@ -69,14 +69,13 @@ jobs:
         include:
           # One off-Linux run proves the code degrades gracefully (OS guard
           # paths) instead of crashing on `import fcntl`-style assumptions.
-          - os: macos-latest
+          - os: macos-14
             python-version: '3.11'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
       - name: Install package + test deps
         run: |
           python3 -m pip install -q --upgrade pip
@@ -104,7 +103,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-          cache: pip
       - name: Install package
         run: |
           python3 -m pip install -q --upgrade pip
@@ -157,7 +155,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-          cache: pip
       - name: Build sdist and wheel
         run: |
           python3 -m pip install -q --upgrade build twine
@@ -202,7 +199,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-          cache: pip
       - name: Install optional image support
         run: |
           python3 -m pip install -q pillow
