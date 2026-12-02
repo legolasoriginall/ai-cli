@@ -288,7 +288,7 @@ not enforcement.
 
 ```
 $ python3 -m pytest tests/
-345 passed
+511 passed
 
 $ python3 -m pyflakes *.py tests/*.py
 (no output)
@@ -297,7 +297,7 @@ $ bash -n ai && bash -n install.sh
 (no output)
 ```
 
-Security-specific coverage — `tests/test_security.py`, 115 tests:
+Security-specific coverage — `tests/test_security.py`, 164 tests:
 
 | Group | Tests | What is pinned |
 |---|---|---|
@@ -306,7 +306,7 @@ Security-specific coverage — `tests/test_security.py`, 115 tests:
 | SEC-03 server auth | 16 | token creation/mode/precedence, Host parsing, bearer parsing, live 401/403/503, `--no-auth` refusal |
 | SEC-04 redaction | 21 | 10 secret shapes masked, 7 commands byte-identical, audit + permissions file modes, private write |
 | SEC-05 SSRF | 13 | 9 blocked targets, 3 loopback allowed, private opt-in, validate-before-save |
-| **Total** | **115** | |
+| **Total** | **164** | |
 
 Wheel build verified in a clean venv: `redaction`, `server_auth`, `audit` and `mcp_client` all import and behave correctly.
 
