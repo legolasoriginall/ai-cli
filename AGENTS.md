@@ -14,3 +14,8 @@ Never leave completed work uncommitted or unpushed. If a push fails (network,
 auth, conflict), fix it or report the exact error — do not silently skip it.
 
 This applies to small changes too, including documentation-only edits.
+
+`origin` uses SSH with a repo deploy key (`/root/.ssh/id_ed25519_ai_cli`,
+registered as "ai-cli automation"). The GitHub CLI OAuth token lacks `workflow`
+scope and cannot push CI file changes, so do not switch the remote back to
+HTTPS. Verify with `git status -sb` — it should read `## main...origin/main`.
