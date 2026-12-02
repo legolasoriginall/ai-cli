@@ -17,6 +17,13 @@
   without inventing luxury features or widening scope into unrelated parts of
   the repository. Prefer measured improvements (tests, benchmarks, gates)
   over speculative polish. Say what was improved and why.
+- **Always offer improvement suggestions.** At the end of every task, give
+  concrete, prioritised suggestions for making the project better. Base them
+  on evidence from the actual tree (tests, gates, docs, CI, measurements) —
+  never generic advice. Separate quick wins from larger work, state why each
+  matters, and do not repeat a suggestion the user has already declined.
+  When a suggestion is cheap and clearly correct, implement it in that same
+  pass instead of merely listing it.
 
 ## Workflow: finish → verify → commit → push
 
