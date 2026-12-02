@@ -786,6 +786,8 @@ case "$MODE" in
         "$PYTHON" -m pytest -q "$TEST_DIR"
         ;;
     auto)
+        [[ -z "$PROMPT" ]] && die 'usage: ai auto "task" [steps] [--dry-run] [--yes]'
+        is_cloud || start_server_if_needed || true
         "$PYTHON" - "$LIB_DIR" "$PROMPT" "$AUTO_STEPS" "$PROVIDER" "$MODEL" "$DRY_RUN" "$AUTO_YES" <<'PY'
 import os
 import sys
