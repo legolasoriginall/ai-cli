@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Developer workflow
+- **A code review standard now exists.** `CODE_REVIEW.md` defines the severity
+  ladder (🔴 blocker / 🟡 should-fix / 💭 nit), a checklist weighted toward the
+  project's real risk surface — the command gate, path policy, secret handling
+  and server auth — plus PR size caps, reviewer assignments, turnaround
+  expectations and a definition of done. `CONTRIBUTING.md` covers the local dev
+  loop and commit conventions; `.github/pull_request_template.md` asks the
+  safety questions up front.
+- **The countable parts of the standard are enforced in CI.** `scripts/review_gate.py`
+  fails the build on a function growing past its pinned length, a new
+  command-execution site outside the allow-list, a deleted safety-gate
+  regression test, or a committed credential. The allow-lists are measured from
+  the current tree and may shrink, never grow — so the rule is "no worse than
+  today" rather than a wall of red on day one.
+
 ### Security
 - **`bash -c 'rm -rf /'` no longer bypasses the dangerous-command prompt.**
   The matcher only looked at the first token, so any shell wrapper, command

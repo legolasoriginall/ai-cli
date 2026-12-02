@@ -52,6 +52,11 @@ jobs:
         run: python3 -m py_compile *.py
       - name: Pyflakes
         run: python3 -m pyflakes *.py tests/*.py
+      - name: Review gates
+        # The countable parts of CODE_REVIEW.md: function-length budget, the
+        # shell-execution allow-list, the safety-gate regression tests, and
+        # secret literals. Everything else in that document is a human's job.
+        run: python3 scripts/review_gate.py --verbose
       - name: No stray build artefacts committed
         run: |
           if git ls-files | grep -qE '(^|/)(build/|dist/|__pycache__/|\.pytest_cache/|.*\.egg-info/)'; then
