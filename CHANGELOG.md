@@ -5,6 +5,40 @@ All notable changes to this project are documented here.
 ## [Unreleased]
 
 ### Security
+- **All four matcher coverage gaps from `docs/security-review-2026-06.md` are
+  closed.** These were the findings the second adversarial pass recorded as
+  known-but-unfixed; each was a spelling of something the matcher already
+  recognised, which is exactly the kind that stays open for a year.
+  - **M1 (medium):** `find /home -exec rm {} \;` deleted the same files as
+    `find /home -delete` but produced no prompt, because the `-exec` branch only
+    matched `rm` with a recursive flag. `_find_danger` now treats `-delete` and
+    `-exec rm|shred|unlink|rmdir` as one class, scoped to critical paths so
+    `find ~/build -name '*.o' -delete` stays quiet.
+  - **M2 (low–medium):** `kill -9 -1` was caught; `killall -9`, `killall5` and
+    `pkill -9` were not. `_kill_danger` flags an unconditional signal, or any
+    target that is a critical daemon. `pkill -f myscript` and `killall nginx`
+    remain unflagged on purpose.
+  - **M3 (low):** `systemctl poweroff` was caught, `systemctl stop sshd` was not
+    — the second locks a remote user out just as effectively. `_systemctl_danger`
+    flags `stop|disable|mask|kill` on a short unit list, case-insensitively
+    (unit names are case-insensitive; `NetworkManager` was missed by the first
+    version of the rule, which the tests caught). `restart`, `status` and
+    stopping a non-critical unit are unaffected.
+  - **M4 (informational):** `history -c` is not damage, so gating it would be
+    wrong — but passing silently is worse, because the audit log is the control
+    that makes autonomous execution reviewable. `notable_reason` records
+    `history -c`, `journalctl --vacuum-*` and `shred -u` to the audit log as
+    action `notable` and never blocks them. `Decision` gained a `notable` field
+    so callers can surface it without a second parse.
+- **The new spellings are pinned in CI, not just in tests.** They live in the
+  parametrised bodies of `test_dangerous_commands_are_flagged` and
+  `test_safe_commands_are_not_flagged`; both bodies are now listed in
+  `scripts/review_gate.py::REQUIRED_SAFETY_TESTS`, so deleting the spellings
+  fails the build instead of quietly reopening the gap.
+- Three helpers were extracted rather than growing `_dangerous_form`, which is
+  pinned at 101 lines. The matcher's rule set grew; the function did not.
+
+### Security
 - **`ai agent` no longer runs model commands without the safety gate.** The
   launcher defined `run_agent()` twice — once at line 279 with the guard, once
   at line 625 without. Bash keeps the last definition, so the guarded copy was

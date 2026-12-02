@@ -61,6 +61,22 @@ MUST_FLAG = [
     ("env FOO=1 rm -rf /", "recursive delete of a critical path"),
     ("xargs -I{} rm -rf {}", "recursive delete of a critical path"),
     ("find / -delete", "mass-deletes files"),
+    # M1: `find -exec` is the same act as `-delete` and was not flagged, so a
+    # user with a /home grant got a prompt for one spelling and silence for the
+    # other. docs/security-review-2026-06.md, finding M1.
+    ("find /home -exec rm {} \\;", "mass-deletes files"),
+    ("find /home -exec rm -f {} +", "mass-deletes files"),
+    ("find /home -exec shred {} \\;", "recursive delete of a critical path"),
+    ("find /home -execdir unlink {} \\;", "recursive delete of a critical path"),
+    # M2: kill -9 -1 was caught, its close relatives were not.
+    ("killall -9 nginx", "force-kills processes"),
+    ("killall5", "kills every process"),
+    ("pkill -9 -f python", "force-kills processes"),
+    ("pkill sshd", "stops a service that remote access depends on"),
+    # M3: poweroff was caught, stopping the daemon that grants access was not.
+    ("systemctl stop sshd", "stops a service that remote access depends on"),
+    ("systemctl disable sshd.service", "stops a service that remote access depends on"),
+    ("systemctl stop NetworkManager", "stops a service that remote access depends on"),
     # Baseline rules must keep working.
     ("sudo reboot", "runs with elevated privileges (sudo)"),
     ("rm -rf /etc", "recursive delete of a critical path"),
@@ -98,6 +114,15 @@ MUST_ALLOW = [
     "rm -rf /tmp/cache",
     "rm -rf ./build",
     "rm -rf ~/projects/tmp",
+    # M1-M3 must stay scoped. A prompt people click through is worse than none,
+    # so the new rules are pinned to critical paths and daemons only.
+    "find ~/build -name '*.o' -delete",
+    "find /tmp/mine -name '*.log' -exec rm {} \\;",
+    "pkill -f myscript",
+    "killall nginx",
+    "systemctl restart sshd",
+    "systemctl stop nginx",
+    "systemctl status sshd",
 ]
 
 
@@ -498,3 +523,45 @@ def test_matcher_branches_are_pinned(command, reason):
 ])
 def test_non_recursive_permission_changes_are_not_flagged(command):
     assert dangerous_reason(command) is None
+
+
+# ---------------------------------------------------------------------------
+# SEC-04  Notable-but-not-dangerous actions are recorded (finding M4)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("command,reason", [
+    ("history -c", "clears shell history"),
+    ("history -w", "clears shell history"),
+    ("journalctl --vacuum-time=0", "rotates or vacuums system logs"),
+    ("shred -u secret.txt", "shreds files irrecoverably"),
+])
+def test_notable_actions_are_recorded_not_blocked(tmp_path, monkeypatch, command, reason):
+    """Anti-forensics is not damage, so it must not be gated — but the audit log
+    is the control that makes autonomous execution reviewable, so silence is the
+    wrong answer. Finding M4 of docs/security-review-2026-06.md.
+    """
+    from autopilot import evaluate, notable_reason
+
+    monkeypatch.setattr(audit, "AUDIT_FILE", tmp_path / "audit.jsonl")
+    assert notable_reason(command) == reason
+
+    decision = evaluate(command, assume_yes=True)
+    assert decision.allowed, "notable actions must not be blocked"
+    assert decision.notable == reason
+
+    entries = audit.history()
+    assert entries and entries[-1]["action"] == "notable"
+    assert command in entries[-1]["detail"]
+
+
+@pytest.mark.parametrize("command", [
+    "history",
+    "history 20",
+    "journalctl -u nginx --since today",
+    "ls -la",
+])
+def test_ordinary_commands_are_not_recorded_as_notable(command):
+    from autopilot import notable_reason
+
+    assert notable_reason(command) is None

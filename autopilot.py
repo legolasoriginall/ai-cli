@@ -294,6 +294,28 @@ def _is_critical_path(token: str) -> bool:
     return value in ("/root", "/root/")
 
 
+def notable_reason(command: str) -> str | None:
+    """Return why a command is worth recording, even though it is not dangerous.
+
+    Finding M4: wiping shell history is a classic anti-forensics step. It harms
+    nothing, so gating it would be wrong — but passing silently is worse, because
+    the audit log is the control that makes autonomous execution reviewable. This
+    is recorded, never blocked.
+    """
+    for form in _normalized_forms(command):
+        for segment in permissions.split_segments(form):
+            base, args = permissions.segment_spec(segment)
+            if base == "history" and any(arg in ("-c", "-w", "--clear") for arg in args):
+                return "clears shell history"
+            if base in ("journalctl", "logrotate") and any(
+                arg in ("--rotate", "--vacuum-time=0", "--vacuum-size=1") for arg in args
+            ):
+                return "rotates or vacuums system logs"
+            if base == "shred" and any(arg in ("-u", "--remove") for arg in args):
+                return "shreds files irrecoverably"
+    return None
+
+
 def dangerous_reason(command: str) -> str | None:
     """Return why a shell command needs explicit confirmation, or None.
 
@@ -371,20 +393,18 @@ def _dangerous_form(command: str) -> str | None:
             return "writes raw data to a device"
         if base == "truncate" and positional and _is_critical_path(positional[0]):
             return "truncates a critical file"
-        # find / -delete, and find / -exec rm -rf {} +
         if base == "find":
-            if "-delete" in args and any(_is_critical_path(arg) for arg in positional):
-                return "mass-deletes files"
-            if "-exec" in args:
-                exec_index = args.index("-exec")
-                exec_cmd = args[exec_index + 1] if exec_index + 1 < len(args) else ""
-                exec_args = args[exec_index + 2:]
-                if exec_cmd == "rm" and any(
-                    arg.startswith("-") and "r" in arg for arg in exec_args
-                ) and any(_is_critical_path(arg) for arg in positional):
-                    return "recursive delete of a critical path"
-                if exec_cmd.startswith("mkfs") or exec_cmd in ("shutdown", "reboot", "dd"):
-                    return "runs a destructive command from find -exec"
+            reason = _find_danger(args, positional)
+            if reason:
+                return reason
+        if base in ("killall", "killall5", "pkill"):
+            reason = _kill_danger(base, args)
+            if reason:
+                return reason
+        if base == "systemctl":
+            reason = _systemctl_danger(args)
+            if reason:
+                return reason
         # echo / | xargs rm -rf
         if base == "xargs" and args:
             # Skip xargs' own flags (and their operands, e.g. -I{}) to find the
@@ -409,6 +429,99 @@ def _dangerous_form(command: str) -> str | None:
                     return "recursive delete of a critical path"
                 if inner.startswith("mkfs") or inner in ("shutdown", "reboot"):
                     return "runs a destructive command from xargs"
+    return None
+
+
+# `find -delete` and `find -exec <destroyer>` do the same thing. The matcher used
+# to recognise only `-delete` and `-exec rm -rf`, so `find /home -exec rm {} \;`
+# — the idiom a model reaches for when deleting by pattern — passed with no
+# prompt while `find /home -delete` prompted. That inconsistency was finding M1
+# of docs/security-review-2026-06.md.
+_FIND_DESTROYERS = {"rm", "shred", "unlink", "rmdir", "srm"}
+
+# Daemons whose death takes the machine's remote access or network with it.
+# Deliberately short: a broad list here produces prompt fatigue, and a prompt
+# people click through is worse than no prompt.
+_CRITICAL_UNITS = {
+    "sshd", "ssh", "networking", "networkmanager", "systemd-networkd",
+    "systemd-resolved", "firewalld", "ufw",
+}
+
+# Actions on a critical unit that cut access. `status`/`restart` are excluded:
+# restarting sshd is a normal, safe operation.
+_UNIT_ACTIONS = {"stop", "disable", "mask", "kill"}
+
+
+def _find_danger(args: list, positional: list) -> str | None:
+    """Return why a `find` invocation is destructive, or None.
+
+    `-delete` and `-exec <destroyer>` are treated identically, and both are
+    scoped to a critical path so that `find ~/build -name '*.o' -delete` stays
+    prompt-free.
+    """
+    critical = any(_is_critical_path(arg) for arg in positional)
+    if "-delete" in args and critical:
+        return "mass-deletes files"
+    for flag in ("-exec", "-execdir", "-ok", "-okdir"):
+        if flag not in args:
+            continue
+        index = args.index(flag)
+        if index + 1 >= len(args):
+            continue
+        exec_cmd = os.path.basename(args[index + 1])
+        exec_args = args[index + 2:]
+        recursive = any(arg.startswith("-") and "r" in arg for arg in exec_args)
+        if exec_cmd in _FIND_DESTROYERS:
+            if exec_cmd in ("rm", "srm") and not recursive:
+                # A plain `-exec rm {} \;` still deletes whatever it matches,
+                # which is what `-delete` does. Only the critical-path scope
+                # decides whether it is worth a prompt.
+                if critical:
+                    return "mass-deletes files"
+                continue
+            if critical:
+                return "recursive delete of a critical path"
+            return "mass-deletes files"
+        if exec_cmd.startswith("mkfs") or exec_cmd in ("shutdown", "reboot", "dd", "init"):
+            return "runs a destructive command from find -exec"
+    return None
+
+
+def _kill_danger(base: str, args: list) -> str | None:
+    """Return why a kill-style command is destructive, or None.
+
+    `kill -9 -1` was already caught; `killall -9`, `killall5` and `pkill -9` are
+    the same act spelled differently (finding M2). Scope is deliberately narrow:
+    an unconditional signal, or a critical daemon as the target. `pkill -f
+    myscript` is legitimate and must stay quiet.
+    """
+    positional = [arg for arg in args if not arg.startswith("-")]
+    unconditional = "-9" in args or "--signal=9" in args or "-KILL" in args
+    if base == "killall5":
+        return "kills every process"
+    targets = [os.path.basename(arg).lower() for arg in positional]
+    if any(target in _CRITICAL_UNITS for target in targets):
+        return "stops a service that remote access depends on"
+    if unconditional:
+        return "force-kills processes"
+    return None
+
+
+def _systemctl_danger(args: list) -> str | None:
+    """Return why a `systemctl` call is dangerous, or None.
+
+    Power actions were already caught. `systemctl stop sshd` was not, although
+    it can lock a remote user out just as effectively (finding M3).
+    """
+    if any(arg in ("poweroff", "reboot", "halt", "rescue", "emergency") for arg in args):
+        return "powers off or reboots the machine"
+    for index, arg in enumerate(args):
+        if arg not in _UNIT_ACTIONS:
+            continue
+        units = [os.path.basename(item).lower() for item in args[index + 1:] if not item.startswith("-")]
+        units = [unit[:-8] if unit.endswith(".service") else unit for unit in units]
+        if any(unit in _CRITICAL_UNITS for unit in units):
+            return "stops a service that remote access depends on"
     return None
 
 
@@ -452,6 +565,7 @@ class Decision:
     allowed: bool
     reason: str = ""
     danger: str | None = None
+    notable: str | None = None
 
 
 def evaluate(command: str, assume_yes: bool = False, confirmer=None) -> Decision:
@@ -477,7 +591,18 @@ def evaluate(command: str, assume_yes: bool = False, confirmer=None) -> Decision
     danger = dangerous_reason(command)
     if danger and not confirm_dangerous(command, danger, assume_yes=assume_yes, confirmer=confirmer):
         return Decision(False, f"dangerous command not confirmed: {danger}", danger)
-    return Decision(True, danger=danger)
+
+    # Not gated, but recorded: the audit log is a separate control from the
+    # matcher, and it is the only place an anti-forensics step would show up.
+    notable = notable_reason(command)
+    if notable:
+        try:
+            import audit
+
+            audit.record("notable", command, session="gate", meta={"reason": notable})
+        except Exception:  # noqa: BLE001 - auditing must never block execution
+            pass
+    return Decision(True, danger=danger, notable=notable)
 
 
 @dataclass

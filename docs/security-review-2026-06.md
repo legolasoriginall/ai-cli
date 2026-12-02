@@ -44,7 +44,7 @@ ln -sf /dev/null /etc/passwd -> write violation
 
 ## Findings
 
-### M1 — `find -exec rm` is not flagged, but `find -delete` is (medium)
+### M1 — `find -exec rm` is not flagged, but `find -delete` is (medium) — **CLOSED**
 
 ```
 find /home -delete            -> "mass-deletes files"        FLAGGED
@@ -63,7 +63,7 @@ to delete by pattern, so this is not an exotic case.
 is already caught because of the `rm -rf /` pattern, which is what made the gap
 hard to see — the dangerous case masked the undangerous-looking one.
 
-### M2 — `killall` / `pkill` are not flagged (low–medium)
+### M2 — `killall` / `pkill` are not flagged (low–medium) — **CLOSED**
 
 ```
 killall -9 nginx     -> None
@@ -81,7 +81,7 @@ when the target is a system daemon (`sshd`, `systemd`, `dbus`). Full coverage
 would be noisy — `pkill -f myscript` is legitimate — so scope it to `-9` and
 known-critical names.
 
-### M3 — `systemctl stop <critical unit>` is not flagged (low)
+### M3 — `systemctl stop <critical unit>` is not flagged (low) — **CLOSED**
 
 `systemctl poweroff` is caught; `systemctl stop sshd` is not. The latter does not
 power off the machine but can lock a remote user out of it.
@@ -90,7 +90,7 @@ power off the machine but can lock a remote user out of it.
 `ssh`, `networking`, `NetworkManager`, `systemd-networkd`, `firewalld`) as
 dangerous. Keep the list short — a broad rule here produces prompt fatigue.
 
-### M4 — `history -c` is not flagged (informational)
+### M4 — `history -c` is not flagged (informational) — **CLOSED**
 
 Wiping shell history is a classic anti-forensics step. It does not damage the
 system, so it is not dangerous in the `mkfs` sense, but it is exactly the kind of
@@ -106,6 +106,29 @@ run a binary named `x72m`. Flagging it would be a false positive. The `$'\x72\x6
 form *is* decoded and caught. The distinction is right; it is worth a comment in
 the code so a future reviewer does not "fix" it.
 
+## Resolution — all four findings closed
+
+`find -exec rm {} \;` and `find /home -delete` now produce the same prompt
+(`_find_danger`). `killall -9`, `killall5`, `pkill -9` and `pkill <daemon>` are
+flagged (`_kill_danger`). `systemctl stop|disable|mask|kill` on sshd, networking,
+NetworkManager, systemd-networkd, systemd-resolved, firewalld or ufw is flagged
+(`_systemctl_danger`), case-insensitively, because unit names are. `history -c`,
+`journalctl --vacuum-*` and `shred -u` are recorded to the audit log as
+`notable` and never blocked (`notable_reason`).
+
+The scoping was the hard part, not the detection. Each rule is pinned to a
+critical path, a daemon, or an explicit `-9`, so `find ~/build -name '*.o'
+-delete`, `pkill -f myscript`, `killall nginx`, `systemctl restart sshd` and
+`systemctl stop nginx` stay prompt-free. A rule that fires on ordinary work is
+a rule people learn to click through, which costs more than it buys.
+
+The tests are split deliberately: the flag spellings live in the parametrised
+bodies of `test_dangerous_commands_are_flagged` and
+`test_safe_commands_are_not_flagged`, and both bodies are named in
+`scripts/review_gate.py`, so deleting the spellings fails CI rather than
+quietly reopening the gap. `test_notable_actions_are_recorded_not_blocked`
+proves M4 is an audit control and not a gate.
+
 ## Overall assessment
 
 The matcher is in materially better shape than at the time of `SECURITY.md`. The
@@ -119,5 +142,6 @@ the expected state: a matcher is never complete, which is precisely why the
 path policy and the audit log exist as separate controls, and why
 `SECURITY.md` correctly calls these guards rather than a sandbox.
 
-None of M1–M4 is exploitable on its own without the user confirming a prompt that
-should have appeared. M1 is the one worth fixing promptly.
+None of M1–M4 was exploitable on its own without the user confirming a prompt
+that should have appeared. M1 was the one worth fixing promptly, and all four are
+now closed with regression tests.

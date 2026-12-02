@@ -90,6 +90,10 @@ REQUIRED_SAFETY_TESTS = [
     "tests/test_security.py::test_permissions_file_is_owner_only",
     "tests/test_permissions.py::test_relative_redirect_requires_write",
     "tests/test_permissions.py::test_newline_separated_commands_are_checked",
+    # Findings M1-M4 of docs/security-review-2026-06.md. The parametrised
+    # bodies are where the bypass spellings are pinned.
+    "tests/test_security.py::test_notable_actions_are_recorded_not_blocked",
+    "tests/test_security.py::test_matcher_branches_are_pinned",
 ]
 
 # --- 4. Secret literals -----------------------------------------------------
