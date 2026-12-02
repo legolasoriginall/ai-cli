@@ -40,7 +40,9 @@ SKIP_DIRS = {"build", "dist", "llmfit", ".git", "__pycache__", ".pytest_cache", 
 # the PR. Keys are "path::function"; the value is the length at baseline time.
 MAX_FUNCTION_LINES = 50
 GRANDFATHERED_LONG_FUNCTIONS = {
-    "autopilot.py::run_autopilot": 383,
+    # Refactored in #5: 383 -> 315 lines. Still over budget; the remaining bulk
+    # is the MCP/plugin dispatch blocks, which are candidates for the next pass.
+    "autopilot.py::run_autopilot": 315,
     "recover_full_test.py::recover_full_test": 288,
     "ai_helper.py::main": 184,
     "autopilot.py::_dangerous_form": 101,
@@ -69,11 +71,9 @@ SHELL_PATTERNS = re.compile(r"\bshell\s*=\s*True\b|\bbash\s+-c\b|\bos\.system\b|
 GRANDFATHERED_SHELL_SITES = {
     "autopilot.py": 2,
     "linux_expert.py": 2,
-    "linux_kb.py": 2,
+    "linux_kb.py": 1,
     "permissions.py": 1,
     "ai_engine.py": 1,  # torch's model.eval(), not Python eval()
-    "tests/test_security.py": 2,
-    "tests/test_scripts.py": 1,
 }
 
 # --- 3. Safety-gate tests ---------------------------------------------------
@@ -184,6 +184,29 @@ def check_function_length(violations: list[Violation]) -> int:
     return checked
 
 
+def _strip_strings_and_comments(code: str) -> str:
+    """Remove string literals and comments before counting shell sites.
+
+    A test that asserts on the text `bash -c` is not an execution site, but a
+    naive regex counts it. Stripping literals first keeps the gate meaningful
+    instead of forcing the allow-list to absorb false positives — which is how
+    an allow-list stops being read.
+    """
+    out = []
+    for line in code.splitlines():
+        if line.lstrip().startswith("#"):
+            out.append("")
+            continue
+        line = line.split("#", 1)[0]
+        # Drop quoted spans; enough for counting, not a full lexer.
+        line = re.sub(r'"""[\s\S]*?"""', '""', line)
+        line = re.sub(r"'''[\s\S]*?'''", "''", line)
+        line = re.sub(r'"(?:[^"\\]|\\.)*"', '""', line)
+        line = re.sub(r"'(?:[^'\\]|\\.)*'", "''", line)
+        out.append(line)
+    return "\n".join(out)
+
+
 def check_shell_sites(violations: list[Violation]) -> int:
     """No new file may execute commands, and existing counts may not grow."""
     counts: dict[str, int] = {}
@@ -191,11 +214,7 @@ def check_shell_sites(violations: list[Violation]) -> int:
         if rel.startswith("scripts/"):
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
-        # Strip comments so a comment mentioning `shell=True` is not counted.
-        code = "\n".join(
-            line.split("#", 1)[0] if not line.lstrip().startswith("#") else ""
-            for line in text.splitlines()
-        )
+        code = _strip_strings_and_comments(text)
         n = len(SHELL_PATTERNS.findall(code))
         if n:
             counts[rel] = n
@@ -275,6 +294,39 @@ def check_secrets(violations: list[Violation]) -> int:
     return scanned
 
 
+# --- 5. Duplicate shell function definitions --------------------------------
+# Bash keeps the last definition and silently discards the earlier one. `ai`
+# shipped two `run_agent` functions for exactly this reason: the guarded one was
+# shadowed by an unguarded one and `bash -n` could not tell. See issue #4.
+SHELL_FUNCTION_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_]*)\(\)\s*\{")
+SHELL_SCRIPTS = ["ai", "install.sh"]
+
+
+def check_duplicate_shell_functions(violations: list[Violation]) -> int:
+    """Flag a shell function defined more than once in the same file."""
+    total = 0
+    for rel in SHELL_SCRIPTS:
+        path = ROOT / rel
+        if not path.exists():
+            continue
+        defs: dict[str, list[int]] = {}
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            match = SHELL_FUNCTION_RE.match(line)
+            if match:
+                defs.setdefault(match.group(1), []).append(lineno)
+        total += len(defs)
+        for name, where in defs.items():
+            if len(where) > 1:
+                violations.append(
+                    Violation(
+                        "shell-dupes",
+                        f"{rel}: {name}() is defined {len(where)} times at lines "
+                        f"{', '.join(map(str, where))}; bash silently keeps the last one",
+                    )
+                )
+    return total
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Mechanical code-review gates")
     parser.add_argument("--verbose", action="store_true", help="report passing gates too")
@@ -285,10 +337,12 @@ def main() -> int:
     shells = check_shell_sites(violations)
     tests = check_safety_tests(violations)
     scanned = check_secrets(violations)
+    shell_funcs = check_duplicate_shell_functions(violations)
 
     if args.verbose:
         print(f"checked {funcs} functions, {shells} shell sites, {scanned} files for secrets")
         print(f"required safety tests present: {tests}/{len(REQUIRED_SAFETY_TESTS)}")
+        print(f"shell functions checked for duplicate definitions: {shell_funcs}")
 
     if violations:
         print(f"\n{len(violations)} review-gate violation(s):\n")
@@ -299,7 +353,7 @@ def main() -> int:
 
     print(
         f"review gates OK — {funcs} functions, {shells} shell sites, "
-        f"{tests} safety tests, {scanned} files scanned"
+        f"{tests} safety tests, {scanned} files scanned, {shell_funcs} shell functions"
     )
     return 0
 

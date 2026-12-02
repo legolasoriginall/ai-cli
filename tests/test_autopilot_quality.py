@@ -250,3 +250,78 @@ def test_max_time_stops_the_run(tmp_path, monkeypatch):
         "slow", gen, max_steps=20, checkpoint_file=tmp_path / "cp.json", verify=False, max_time=150
     )
     assert "time budget" in result.stopped_reason
+
+
+# --------------------------------------------------------------------------
+# The shared safety gate
+
+def _perms_file(monkeypatch, tmp_path, data):
+    import permissions
+
+    path = tmp_path / "perms.json"
+    path.write_text(__import__("json").dumps(data), encoding="utf-8")
+    monkeypatch.setattr(permissions, "PERMS_FILE", path)
+
+
+def test_evaluate_allows_a_harmless_command(monkeypatch, tmp_path):
+    _perms_file(monkeypatch, tmp_path, {"read": [], "write": [], "system": False})
+    decision = ap.evaluate("ls -la")
+    assert decision.allowed
+    assert decision.reason == ""
+
+
+def test_evaluate_blocks_a_dangerous_command_without_confirmation(monkeypatch, tmp_path):
+    _no_perms(monkeypatch, tmp_path)
+    decision = ap.evaluate("rm -rf /", assume_yes=False, confirmer=lambda *_: False)
+    assert not decision.allowed
+    assert "dangerous" in decision.reason
+    assert decision.danger
+
+
+def test_evaluate_allows_a_dangerous_command_when_confirmed(monkeypatch, tmp_path):
+    _no_perms(monkeypatch, tmp_path)
+    # mkfs is unambiguously destructive; `rm -rf /tmp/x` deliberately is not,
+    # because cleaning a temp directory is a normal thing to do.
+    decision = ap.evaluate("mkfs.ext4 /dev/sda1", assume_yes=True)
+    assert decision.allowed
+    assert decision.danger, "the reason must still be reported for the audit log"
+
+
+def test_evaluate_blocks_an_empty_command(monkeypatch, tmp_path):
+    _no_perms(monkeypatch, tmp_path)
+    for command in ("", "   ", "\n\t"):
+        assert not ap.evaluate(command).allowed
+
+
+def test_evaluate_checks_permissions_before_the_danger_prompt(monkeypatch, tmp_path):
+    """A forbidden path must never reach the confirmation prompt.
+
+    Asking the user to approve something they already denied is both confusing
+    and a way to launder a blocked command past them.
+    """
+    _perms_file(monkeypatch, tmp_path, {"read": [str(tmp_path)], "write": [], "system": False})
+
+    asked = []
+    decision = ap.evaluate(
+        "rm -rf /etc/passwd", assume_yes=False, confirmer=lambda *a: asked.append(a) or True
+    )
+    assert not decision.allowed
+    assert "path access not granted" in decision.reason
+    assert asked == [], "the dangerous-command prompt ran before the permission check"
+
+
+def test_evaluate_and_the_guard_subcommand_agree(tmp_path):
+    """`ai_helper.py guard` must be a thin wrapper over evaluate().
+
+    The two used to be hand-written copies. If they drift, `ai agent` and
+    `ai auto` can disagree about whether the same command is allowed.
+    """
+    import inspect
+
+    import ai_helper
+
+    source = inspect.getsource(ai_helper)
+    assert "from autopilot import evaluate" in source
+    # The old copy-pasted sequence must not come back.
+    assert "dangerous command not confirmed" not in source
+    assert "path access not granted" not in source

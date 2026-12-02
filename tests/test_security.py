@@ -390,3 +390,111 @@ def test_enforcement_is_opt_in_when_no_permissions_file(tmp_path, monkeypatch):
         "enforced": False,
         "violations": [],
     }
+
+
+# --------------------------------------------------------------------------
+# Mutations that survived the first pass (see SECURITY.md "Mutation testing").
+# Each test below pins a branch that was previously unverified: the code was
+# correct, but nothing would have noticed if it stopped being correct.
+
+@pytest.mark.parametrize("command", [
+    "systemctl poweroff",
+    "systemctl reboot",
+    "systemctl halt",
+    "systemctl rescue",
+    "systemctl emergency",
+    "init 0",
+    "init 6",
+])
+def test_power_commands_are_flagged(command):
+    """Both the systemctl and init spellings must be recognised."""
+    assert dangerous_reason(command) is not None
+
+
+@pytest.mark.parametrize("command", [
+    "systemctl restart nginx",
+    "systemctl status sshd",
+    "init 3",
+])
+def test_harmless_systemctl_and_init_are_not_flagged(command):
+    """Over-flagging trains users to approve without reading the prompt."""
+    assert dangerous_reason(command) is None
+
+
+def test_revoke_removes_write_grant_too(tmp_path, monkeypatch):
+    """Revoking must drop the path from both lists, not just read.
+
+    A mutant that stopped removing the write grant survived the old suite: the
+    tests only checked the read list, so a revoked path stayed writable.
+    """
+    import permissions
+
+    monkeypatch.setattr(permissions, "PERMS_FILE", tmp_path / "perms.json")
+    target = tmp_path / "data"
+    target.mkdir()
+    permissions.grant(str(target), "rw")
+    data = permissions._load()
+    assert str(target) in data["read"] and str(target) in data["write"]
+
+    permissions.revoke(str(target))
+    data = permissions._load()
+    assert str(target) not in data["read"]
+    assert str(target) not in data["write"], "revoke left the write grant in place"
+
+
+def test_grant_system_populates_both_lists(tmp_path, monkeypatch):
+    """`ai grant --system` must grant write to system paths, not only read.
+
+    Line 79 of permissions.py decides whether system paths land in the write
+    list. Nothing tested it: a mutation making that condition never true left
+    every test green while `--system` silently became read-only.
+    """
+    import permissions
+
+    monkeypatch.setattr(permissions, "PERMS_FILE", tmp_path / "perms.json")
+    data = permissions.grant_system()
+    assert data["system"] is True
+    for path in ("/etc", "/usr", "/var"):
+        assert path in data["read"], f"{path} missing from read grants"
+        assert path in data["write"], f"{path} missing from write grants"
+    assert "/home" in data["read"], "/home must stay readable"
+    assert "/home" not in data["write"], "/home must stay read-only"
+
+
+def test_grant_system_does_not_duplicate_on_repeat(tmp_path, monkeypatch):
+    import permissions
+
+    monkeypatch.setattr(permissions, "PERMS_FILE", tmp_path / "perms.json")
+    permissions.grant_system()
+    data = permissions.grant_system()
+    assert data["write"].count("/etc") == 1
+    assert data["read"].count("/home") == 1
+
+
+@pytest.mark.parametrize("command,reason", [
+    ("chmod -R 777 /var", "recursively"),
+    ("chown -R root /etc", "recursively"),
+    ("iptables -F", "firewall"),
+    ("nft flush ruleset", "firewall"),
+    ("ufw disable", "firewall"),
+    ("kill -9 -1", "every process"),
+    ("mkfs.ext4 /dev/sdb", "formats"),
+])
+def test_matcher_branches_are_pinned(command, reason):
+    """Each of these was a surviving mutant: correct, but unverified.
+
+    A matcher branch with no test is a branch that can be deleted in a
+    refactor without anyone noticing until someone is prompted (or not).
+    """
+    result = dangerous_reason(command)
+    assert result is not None, f"{command} must be flagged"
+    assert reason in result.lower(), result
+
+
+@pytest.mark.parametrize("command", [
+    "chmod 777 /var",       # not recursive: noisy but not structural
+    "chmod +x build.sh",
+    "kill 1234",
+])
+def test_non_recursive_permission_changes_are_not_flagged(command):
+    assert dangerous_reason(command) is None

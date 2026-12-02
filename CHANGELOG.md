@@ -4,6 +4,42 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Security
+- **`ai agent` no longer runs model commands without the safety gate.** The
+  launcher defined `run_agent()` twice — once at line 279 with the guard, once
+  at line 625 without. Bash keeps the last definition, so the guarded copy was
+  dead code and every `ai agent` command went straight to `bash -c` with no
+  permission check, no dangerous-command confirmation and no audit record. The
+  duplicate is gone and the live loop now calls the same `guard` subcommand as
+  `ai linux`. Closes #2, #4.
+- **The safety gate is one function, not two copies.** `autopilot.evaluate()`
+  returns a `Decision` describing whether a command is allowed and why;
+  `ai_helper.py guard` and the `ai auto` step loop both call it. The old
+  hand-written sequences could drift, and did: `ai agent` was written without
+  one at all. A third copy is now impossible without deleting the function.
+- **The shell-function test helper refuses ambiguous input.** `_function_block`
+  used `text.index`, which returns the *first* match — so the existing safety
+  test inspected the dead guarded `run_agent` and passed while the live one was
+  unguarded. It now raises if a function is defined more than once, and a new
+  test asserts that every `bash -c "$cmd"` in `ai` sits inside a guarded loop.
+
+### Added
+- `docs/mutation-testing.md` — first mutation-testing pass over `permissions.py`
+  and `autopilot.py`. 63% of injected mutants were caught before the pass, 68%
+  after 16 new tests. The document records the survivors that mattered, including
+  a test of mine that passed against mutated code because it targeted the wrong
+  function.
+- `docs/security-review-2026-06.md` — adversarial second pass with fresh bypass
+  attempts. Four matcher coverage gaps recorded as issue #6; the unguarded-path
+  architecture problem is confirmed closed.
+- `scripts/review_gate.py` gains duplicate-shell-function detection and no longer
+  counts `bash -c` inside string literals as an execution site.
+
+### Changed
+- `run_autopilot` split from 383 to 315 lines (`_prepare_run`,
+  `_restore_resume_state`, `_handle_task_complete`, `_verify_claim`,
+  `_reject_premature_claim`). No behaviour change; all 375 tests pass unchanged.
+
 ### Developer workflow
 - **A code review standard now exists.** `CODE_REVIEW.md` defines the severity
   ladder (🔴 blocker / 🟡 should-fix / 💭 nit), a checklist weighted toward the

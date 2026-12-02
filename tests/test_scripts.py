@@ -24,7 +24,24 @@ def _write_executable(path: Path, content: str) -> None:
 
 
 def _function_block(text: str, name: str) -> str:
-    start = text.index(f"{name}() {{")
+    """Return the body of a shell function, refusing to guess if it is ambiguous.
+
+    `text.index` silently returns the *first* match. When `ai` defined
+    `run_agent` twice, this helper inspected the dead guarded copy while the
+    live unguarded one shipped — the safety test passed and the hole stayed
+    open (issue #4). A duplicated definition is now a hard failure here.
+    """
+    pattern = re.compile(rf"^{re.escape(name)}\(\) \{{", re.MULTILINE)
+    matches = list(pattern.finditer(text))
+    if not matches:
+        raise AssertionError(f"{name}() not found")
+    if len(matches) > 1:
+        lines = ", ".join(str(text[: m.start()].count("\n") + 1) for m in matches)
+        raise AssertionError(
+            f"{name}() is defined {len(matches)} times (lines {lines}); "
+            "bash keeps the last one, so this test cannot know which body ships"
+        )
+    start = matches[0].start()
     end = text.index("\n}\n", start) + 3
     return text[start:end]
 
@@ -287,11 +304,46 @@ def test_guard_yes_allows_dangerous(tmp_path: Path) -> None:
 
 
 def test_agents_use_shared_safety_guard() -> None:
+    """Every shell loop that runs a model command must gate it first.
+
+    This test exists because the guard was once missing from `run_agent` while
+    `run_linux_agent` had it (issue #2). The original version of this test
+    passed anyway: it read the first of two `run_agent` definitions. The
+    duplicate is gone and `_function_block` now rejects ambiguity, but the
+    real lesson is that a per-function check proves nothing about paths that
+    are not listed here — so this list must name every loop.
+    """
     text = (ROOT / "ai").read_text(encoding="utf-8")
-    for function, source in (("run_agent", "agent"), ("run_linux_agent", "linux")):
+    guarded_loops = (("run_agent", "agent"), ("run_linux_agent", "linux"))
+    for function, source in guarded_loops:
         block = _function_block(text, function)
-        assert f'guard "$cmd" "${{AUTO_YES:-0}}" {source}' in block
-        assert 'audit-shell "$cmd"' in block
+        assert f'guard "$cmd" "${{AUTO_YES:-0}}" {source}' in block, (
+            f"{function} does not call the guard with source '{source}'"
+        )
+        assert 'audit-shell "$cmd"' in block, f"{function} does not audit the result"
         assert block.index("guard") < block.index("bash -c"), (
             f"{function} must check permissions before executing"
         )
+
+
+def test_every_bash_c_in_ai_is_guarded() -> None:
+    """No `bash -c "$cmd"` may appear outside a guarded loop.
+
+    A structural backstop: if a new loop is added and someone forgets to list
+    it in `test_agents_use_shared_safety_guard`, this still catches the raw
+    execution site.
+    """
+    text = (ROOT / "ai").read_text(encoding="utf-8")
+    unguarded = []
+    for match in re.finditer(r'bash -c "\$cmd"', text):
+        # Walk back to the enclosing function definition.
+        prefix = text[: match.start()]
+        enclosing = re.findall(r"^([a-zA-Z_][a-zA-Z0-9_]*)\(\) \{", prefix, re.MULTILINE)
+        assert enclosing, "bash -c outside any function"
+        name = enclosing[-1]
+        block = _function_block(text, name)
+        if 'guard "$cmd"' not in block:
+            unguarded.append(name)
+    assert not unguarded, (
+        f"these functions run bash -c on a model command without the guard: {sorted(set(unguarded))}"
+    )

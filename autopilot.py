@@ -440,6 +440,47 @@ def confirm_dangerous(command: str, reason: str, assume_yes: bool = False, confi
 
 
 @dataclass
+class Decision:
+    """The outcome of the safety gate for one command.
+
+    `allowed` is the only field a caller needs to branch on. The rest exists so
+    every entry point reports and audits the block identically — the reason
+    strings used to be copy-pasted, which is how `ai agent` ended up with no
+    gate at all while the other two loops had one.
+    """
+
+    allowed: bool
+    reason: str = ""
+    danger: str | None = None
+
+
+def evaluate(command: str, assume_yes: bool = False, confirmer=None) -> Decision:
+    """Run the full safety gate: permissions, then dangerous-command confirmation.
+
+    Every path that executes a model-proposed command must call this first.
+    Order matters and is deliberate: path grants are checked before the
+    dangerous prompt, so a user is never asked to approve something they have
+    already forbidden.
+
+    Note what this does *not* do: it does not sandbox. `permissions.check_command`
+    is a best-effort static check (see its docstring), and the real boundary
+    remains the OS user's own privileges.
+    """
+    if not command.strip():
+        return Decision(False, "blocked: empty command")
+
+    policy = permissions.check_command(command)
+    if policy["violations"]:
+        paths = "; ".join(f"{item['path']} ({item['kind']})" for item in policy["violations"])
+        return Decision(False, f"path access not granted: {paths}")
+
+    danger = dangerous_reason(command)
+    if danger and not confirm_dangerous(command, danger, assume_yes=assume_yes, confirmer=confirmer):
+        return Decision(False, f"dangerous command not confirmed: {danger}", danger)
+    return Decision(True, danger=danger)
+
+
+@dataclass
 class Step:
     number: int
     command: str = ""
@@ -628,6 +669,212 @@ def _restore_steps(raw: list) -> list[Step]:
     return steps
 
 
+@dataclass
+class _RunState:
+    """Everything `run_autopilot` needs before its loop starts.
+
+    Extracted from the function body so the loop below is readable. A 385-line
+    function is not reviewable: a reviewer cannot hold the resume logic and the
+    step loop in their head at the same time, which is how the missing guard in
+    `ai agent` survived review.
+    """
+
+    session: str
+    started_at: float
+    checkpoint_path: Path
+    context: str
+    result: AutoResult
+    start_step: int
+    max_steps: int
+    timeout: int
+    provider: str
+    model: str
+
+
+def _restore_resume_state(
+    saved: dict, goal: str, max_steps: int, timeout: int, extra_steps: int | None, provider: str, model: str
+) -> tuple[str, str, AutoResult, int, int, int, str, str]:
+    """Rebuild run state from a checkpoint.
+
+    Returns `(goal, context, result, start_step, max_steps, timeout, provider, model)`.
+    Resume semantics are fiddly (extra_steps vs saved max_steps vs the caller's
+    max_steps) and deserve to be isolated from the loop that consumes them.
+    """
+    goal = str(saved.get("goal", goal))
+    context = str(saved.get("context", build_context(goal)))
+    result = AutoResult(
+        goal=goal,
+        steps=_restore_steps(saved.get("steps", [])),
+        done=bool(saved.get("done", False)),
+    )
+    start_step = max(1, int(saved.get("next_step", 1)))
+    saved_max = int(saved.get("max_steps", max_steps) or max_steps)
+    timeout = int(saved.get("timeout", timeout) or timeout)
+    provider = str(saved.get("provider", provider) or provider)
+    model = str(saved.get("model", model) or model)
+    extra = max(1, int(extra_steps if extra_steps is not None else max_steps or saved_max or 12))
+    max_steps = max(start_step + extra - 1, saved_max, max_steps)
+    return goal, context, result, start_step, max_steps, timeout, provider, model
+
+
+def _prepare_run(
+    goal: str,
+    max_steps: int,
+    timeout: int,
+    checkpoint_file: str | os.PathLike | None,
+    resume: bool,
+    extra_steps: int | None,
+    provider: str,
+    model: str,
+    dry_run: bool,
+) -> _RunState:
+    """Resolve the starting state, restoring a checkpoint when resuming."""
+    session = os.environ.get("AI_AUDIT_SESSION", "autopilot")
+    started_at = time.monotonic()
+    audit.record(
+        "plan",
+        goal,
+        session=session,
+        meta={"max_steps": max_steps, "dry_run": dry_run, "resume": resume},
+    )
+    checkpoint_path = _checkpoint_path(checkpoint_file)
+    start_step = 1
+
+    if resume:
+        import recover_advanced as ra
+
+        saved = ra.load_checkpoint(name="autopilot", checkpoint_file=checkpoint_path) or {}
+        if not saved:
+            raise FileNotFoundError(f"no autopilot checkpoint found: {checkpoint_path}")
+        goal, context, result, start_step, max_steps, timeout, provider, model = _restore_resume_state(
+            saved, goal, max_steps, timeout, extra_steps, provider, model
+        )
+    else:
+        context = build_context(goal)
+        result = AutoResult(goal=goal)
+
+    result.dry_run = dry_run
+    if max_steps < start_step:
+        max_steps = start_step
+
+    return _RunState(
+        session=session, started_at=started_at, checkpoint_path=checkpoint_path,
+        context=context, result=result, start_step=start_step, max_steps=max_steps,
+        timeout=timeout, provider=provider, model=model,
+    )
+
+
+def _verify_claim(
+    i: int,
+    result: AutoResult,
+    context: str,
+    session: str,
+    generate,
+    on_step,
+    save,
+) -> tuple[str, bool]:
+    """Run the read-only check behind a TASK_COMPLETE claim.
+
+    Returns `(context, passed)`. A model's completion claim is worth nothing
+    until something independently exits 0 — this is the part that decides
+    whether to believe it.
+    """
+    save("PRECHECK", i, context, action="verify")
+    verified, check, detail = verify_completion(result.goal, result.steps, generate)
+    result.verified = verified
+    result.verify_command = check
+    result.verify_detail = detail
+    audit.record(
+        "verify",
+        check or "no command",
+        ok=verified,
+        session=session,
+        meta={"step": i, "detail": detail},
+    )
+    if not verified:
+        result.steps.append(
+            Step(i, command=f"verify: {check}" if check else "verify", output=detail, ok=False)
+        )
+        if on_step:
+            on_step(result.steps[-1])
+        context += (
+            f"\n[System] Your TASK_COMPLETE was rejected: {detail}. "
+            "Keep working until the goal is genuinely achieved.\n"
+        )
+        save("PRECHECK", i, context, action="verify failed", output=detail)
+        return context, False
+    if check:
+        result.steps.append(Step(i, command=f"verify: {check}", output=detail, ok=True))
+        if on_step:
+            on_step(result.steps[-1])
+    return context, True
+
+
+def _reject_premature_claim(i: int, result: AutoResult, context: str, session: str, save) -> str:
+    """Record and explain a TASK_COMPLETE that arrived before anything ran."""
+    audit.record(
+        "plan",
+        "premature TASK_COMPLETE",
+        ok=False,
+        session=session,
+        meta={"step": i},
+    )
+    result.steps.append(
+        Step(
+            i,
+            command="TASK_COMPLETE",
+            output="rejected: no command has succeeded yet",
+            error="claimed completion before running anything",
+            ok=False,
+        )
+    )
+    context += (
+        "\n[System] You claimed TASK_COMPLETE but no command has succeeded yet. "
+        "Run a real command first, or output the first step of the plan.\n"
+    )
+    save("PRECHECK", i, context, action="TASK_COMPLETE rejected")
+    return context
+
+
+def _handle_task_complete(
+    i: int,
+    result: AutoResult,
+    context: str,
+    session: str,
+    generate,
+    verify: bool,
+    dry_run: bool,
+    on_step,
+    save,
+) -> tuple[str, str]:
+    """Handle a TASK_COMPLETE claim. Returns `(new_context, action)`.
+
+    `action` is one of:
+      "continue" — the claim was rejected; keep going
+      "break"    — the goal is genuinely done
+
+    Extracted from `run_autopilot` so the loop reads as a sequence of decisions
+    rather than a nested pyramid. Behaviour is unchanged; the early `continue`
+    statements became the return value.
+    """
+    executed = [step for step in result.steps if step.command and step.ok]
+    # A model that announces completion on step 1 did nothing.
+    if not executed:
+        return _reject_premature_claim(i, result, context, session, save), "continue"
+
+    if verify and not dry_run:
+        context, passed = _verify_claim(i, result, context, session, generate, on_step, save)
+        if not passed:
+            return context, "continue"
+
+    save("PRECHECK", i, context, action="TASK_COMPLETE")
+    result.done = True
+    audit.record("complete", result.goal, session=session, meta={"steps": i, "verified": result.verified})
+    context += f"\n[Step {i}] TASK_COMPLETE\n"
+    save("DONE", i + 1, context, done=True, action="TASK_COMPLETE")
+    return context, "break"
+
+
 def run_autopilot(
     goal: str,
     generate,
@@ -660,41 +907,27 @@ def run_autopilot(
     counts as done. `max_time` (seconds, 0 = unlimited) stops a run that is
     burning wall-clock time.
     """
-    session = os.environ.get("AI_AUDIT_SESSION", "autopilot")
-    started_at = time.monotonic()
-    audit.record(
-        "plan",
-        goal,
-        session=session,
-        meta={"max_steps": max_steps, "dry_run": dry_run, "resume": resume},
+    state = _prepare_run(
+        goal=goal,
+        max_steps=max_steps,
+        timeout=timeout,
+        checkpoint_file=checkpoint_file,
+        resume=resume,
+        extra_steps=extra_steps,
+        provider=provider,
+        model=model,
+        dry_run=dry_run,
     )
-    checkpoint_path = _checkpoint_path(checkpoint_file)
-    saved: dict = {}
-    start_step = 1
-
-    if resume:
-        import recover_advanced as ra
-
-        saved = ra.load_checkpoint(name="autopilot", checkpoint_file=checkpoint_path) or {}
-        if not saved:
-            raise FileNotFoundError(f"no autopilot checkpoint found: {checkpoint_path}")
-        goal = str(saved.get("goal", goal))
-        context = str(saved.get("context", build_context(goal)))
-        result = AutoResult(goal=goal, steps=_restore_steps(saved.get("steps", [])), done=bool(saved.get("done", False)))
-        start_step = max(1, int(saved.get("next_step", 1)))
-        saved_max = int(saved.get("max_steps", max_steps) or max_steps)
-        timeout = int(saved.get("timeout", timeout) or timeout)
-        provider = str(saved.get("provider", provider) or provider)
-        model = str(saved.get("model", model) or model)
-        extra = max(1, int(extra_steps if extra_steps is not None else max_steps or saved_max or 12))
-        max_steps = max(start_step + extra - 1, saved_max, max_steps)
-    else:
-        context = build_context(goal)
-        result = AutoResult(goal=goal)
-
-    result.dry_run = dry_run
-    if max_steps < start_step:
-        max_steps = start_step
+    session = state.session
+    started_at = state.started_at
+    checkpoint_path = state.checkpoint_path
+    context = state.context
+    result = state.result
+    start_step = state.start_step
+    max_steps = state.max_steps
+    timeout = state.timeout
+    provider = state.provider
+    model = state.model
 
     def save(phase: str, next_step: int, context_value: str, done: bool = False, action: str = "", output: str = "") -> None:
         _save_checkpoint(
@@ -728,68 +961,12 @@ def run_autopilot(
             upper = response.upper()
 
             if "TASK_COMPLETE" in upper:
-                executed = [step for step in result.steps if step.command and step.ok]
-                # A model that announces completion on step 1 did nothing.
-                if not executed:
-                    audit.record(
-                        "plan",
-                        "premature TASK_COMPLETE",
-                        ok=False,
-                        session=session,
-                        meta={"step": i},
-                    )
-                    result.steps.append(
-                        Step(
-                            i,
-                            command="TASK_COMPLETE",
-                            output="rejected: no command has succeeded yet",
-                            error="claimed completion before running anything",
-                            ok=False,
-                        )
-                    )
-                    context += (
-                        "\n[System] You claimed TASK_COMPLETE but no command has succeeded yet. "
-                        "Run a real command first, or output the first step of the plan.\n"
-                    )
-                    save("PRECHECK", i, context, action="TASK_COMPLETE rejected")
-                    continue
-
-                if verify and not dry_run:
-                    save("PRECHECK", i, context, action="verify")
-                    verified, check, detail = verify_completion(result.goal, result.steps, generate)
-                    result.verified = verified
-                    result.verify_command = check
-                    result.verify_detail = detail
-                    audit.record(
-                        "verify",
-                        check or "no command",
-                        ok=verified,
-                        session=session,
-                        meta={"step": i, "detail": detail},
-                    )
-                    if not verified:
-                        result.steps.append(
-                            Step(i, command=f"verify: {check}" if check else "verify", output=detail, ok=False)
-                        )
-                        if on_step:
-                            on_step(result.steps[-1])
-                        context += (
-                            f"\n[System] Your TASK_COMPLETE was rejected: {detail}. "
-                            "Keep working until the goal is genuinely achieved.\n"
-                        )
-                        save("PRECHECK", i, context, action="verify failed", output=detail)
-                        continue
-                    if check:
-                        result.steps.append(Step(i, command=f"verify: {check}", output=detail, ok=True))
-                        if on_step:
-                            on_step(result.steps[-1])
-
-                save("PRECHECK", i, context, action="TASK_COMPLETE")
-                result.done = True
-                audit.record("complete", result.goal, session=session, meta={"steps": i, "verified": result.verified})
-                context += f"\n[Step {i}] TASK_COMPLETE\n"
-                save("DONE", i + 1, context, done=True, action="TASK_COMPLETE")
-                break
+                context, action = _handle_task_complete(
+                    i, result, context, session, generate, verify, dry_run, on_step, save
+                )
+                if action == "break":
+                    break
+                continue
 
             # MCP tool call: "TOOL <server> <name> <json-args>" — infinite tools.
             if upper.startswith("TOOL "):
@@ -926,6 +1103,9 @@ def run_autopilot(
                 save("DRYRUN", i + 1, context, action=command, output=note)
                 break
 
+            # The dry-run branch above reports what *would* happen, so it needs
+            # the two checks separately. The real path uses the shared gate so
+            # it cannot drift from `ai agent` and `ai linux`.
             if violations:
                 reason = f"path access not granted: {violations}"
                 audit.record("blocked", command, ok=False, session=session, meta={"step": i, "reason": reason})
@@ -940,10 +1120,9 @@ def run_autopilot(
                 save("BLOCKED", i + 1, context, action=command, output=reason)
                 continue
 
-            if danger and not confirm_dangerous(
-                command, danger, assume_yes=assume_yes, confirmer=confirmer
-            ):
-                reason = f"dangerous command not confirmed: {danger}"
+            decision = evaluate(command, assume_yes=assume_yes, confirmer=confirmer)
+            if not decision.allowed:
+                reason = decision.reason
                 audit.record("blocked", command, ok=False, session=session, meta={"step": i, "reason": reason})
                 step = Step(i, command=command, output=f"blocked: {reason}", error=reason, ok=False)
                 result.steps.append(step)
@@ -951,7 +1130,7 @@ def run_autopilot(
                     on_step(step)
                 context += (
                     f"\n[Step {i}] $ {command}\n[System] The user did not confirm this dangerous "
-                    f"command ({danger}). Choose a safer approach.\n"
+                    f"command ({decision.danger}). Choose a safer approach.\n"
                 )
                 save("BLOCKED", i + 1, context, action=command, output=reason)
                 continue

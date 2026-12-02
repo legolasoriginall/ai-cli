@@ -276,75 +276,6 @@ start_server_if_needed() {
 extract_command() { "$PYTHON" "$HELPER" extract; }
 summarize_output() { "$PYTHON" "$HELPER" summarize; }
 
-run_agent() {
-    local task="$1"
-    local max_iter="${2:-10}"
-    local context="$task"
-    local response cmd output guard_out
-    local code
-    local iter=0
-    local ran=0
-    local last_cmd=""
-    while [[ "$iter" -lt "$max_iter" ]]; do
-        iter="$((iter + 1))"
-        response="$(call_engine "$context" 300 "" "$SYSTEM")"
-        if printf '%s' "$response" | grep -qi "TASK_COMPLETE"; then
-            # A claim on step 1, before any command ran, is not evidence.
-            if [[ "$ran" == "0" ]]; then
-                echo "Agent: the model claims the task is done, but no command ran yet."
-                context="$context
-
-[System] You claimed TASK_COMPLETE but no command has succeeded. Run a real command first."
-                continue
-            fi
-            echo "Task complete."
-            break
-        fi
-        cmd="$(printf '%s' "$response" | extract_command)"
-        if [[ -z "${cmd//[[:space:]]/}" ]]; then
-            break
-        fi
-        # Repeating the identical command cannot make progress.
-        if [[ -n "$last_cmd" && "$cmd" == "$last_cmd" ]]; then
-            echo "Agent: the model repeated the same command; stopping."
-            break
-        fi
-        echo "Agent [$iter]: Running: $cmd"
-        # Same permission/dangerous-command gate as `ai auto`.
-        if ! guard_out="$("$PYTHON" "$HELPER" guard "$cmd" "${AUTO_YES:-0}" agent 2>&1)"; then
-            echo "$guard_out"
-            context="$context
-
-[Response: $response]
-[Command: $cmd]
-[Output: $guard_out]"
-            continue
-        fi
-        if [[ "$DRY_RUN" == "1" ]]; then
-            echo "  (dry-run: not executed)"
-            ran="$((ran + 1))"
-            last_cmd="$cmd"
-            context="$context
-
-[Response: $response]
-[Command: $cmd]
-[Output: (not executed: dry-run)]"
-            continue
-        fi
-        code=0
-        output="$(bash -c "$cmd" 2>&1)" || code=$?
-        printf '%s' "$output" | "$PYTHON" "$HELPER" audit-shell "$cmd" "$code" agent >/dev/null 2>&1 || true
-        echo "$output"
-        last_cmd="$cmd"
-        [[ "$code" == "0" ]] && ran="$((ran + 1))"
-        context="$context
-
-[Response: $response]
-[Command: $cmd]
-[Output: $output]"
-    done
-}
-
 # call_engine <prompt> <max_tokens> [history] [system] [command_only]
 call_engine() {
     local prompt="$1" max_tokens="$2" history="${3:-}" sys="${4:-}" command_only="${5:-0}"
@@ -625,6 +556,7 @@ run_chat() {
 run_agent() {
     local task="$1" max_iter="$2"
     local context response cmd output last_cmd="" iter=0 skills_loaded=""
+    local guard_out code=0
     [[ -z "$task" ]] && die 'usage: ai agent "task description"'
     echo "Agent started: $task"
     echo "-------------------------------------------"
@@ -673,12 +605,21 @@ run_agent() {
             echo "  (the model repeated the same command; stopping)"
             break
         fi
+        # Same permission/dangerous-command gate as `ai auto` and `ai linux`.
+        # Without this, model output reached bash -c unfiltered (issue #2).
+        if ! guard_out="$("$PYTHON" "$HELPER" guard "$cmd" "${AUTO_YES:-0}" agent 2>&1)"; then
+            echo "$guard_out"
+            context="${context}"$'\n\n'"[Command: $cmd]"$'\n'"[Output: $guard_out]"
+            continue
+        fi
         last_cmd="$cmd"
         if [[ "$DRY_RUN" == "1" ]]; then
             echo "  (dry-run: not executed)"
             output="(not executed: dry-run)"
         else
-            output="$(bash -c "$cmd" 2>&1 | summarize_output)" || true
+            code=0
+            output="$(bash -c "$cmd" 2>&1 | summarize_output)" || code=$?
+            printf '%s' "$output" | "$PYTHON" "$HELPER" audit-shell "$cmd" "$code" agent >/dev/null 2>&1 || true
             echo "$output"
         fi
         context="${context}"$'\n\n'"[Command: $cmd]"$'\n'"[Output: $output]"
