@@ -5,6 +5,22 @@ All notable changes to this project are documented here.
 ## [Unreleased]
 
 ### Fixed
+- **The installed wheel could not import `autopilot`.** `audit` and
+  `opencode_provider` were imported by `ai_helper`, `autopilot`, `router` and
+  `swarm` but were missing from `py-modules`, so `pip install` produced a
+  package that raised `ModuleNotFoundError: No module named 'audit'` at
+  runtime while the source tree worked fine. Both modules now ship, and a
+  packaging test walks the real import graph so the next added module cannot
+  be forgotten.
+- **`extract_bash_command` kept prose glued to a command.** A model replying
+  with a fenced block containing `sudo reboot Now that your system is about to
+  be restarted` produced a command with the sentence appended, which changes
+  what actually runs (and defeated the dangerous-command matcher). Trailing
+  sentence-like runs are now trimmed, while capitalised arguments
+  (`grep -r Error /var/log`) and quoted strings are preserved.
+- **`ai auto` had two `auto)` branches.** The stale one shadowed the new
+  `--dry-run` / `--yes` parser, and removing it dropped the empty-task guard;
+  both are fixed and `ai auto` with no task again exits 2 with a usage line.
 - **Every skill showed as "unavailable" outside an installed launcher.** The
   binary probe fell back to `sys.argv[0]` and compared its basename with `ai`;
   under `python -m pytest`, a git hook or a container without `ai` on `PATH`,
