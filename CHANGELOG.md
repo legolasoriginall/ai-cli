@@ -2,6 +2,92 @@
 
 All notable changes to this project are documented here.
 
+## [6.0.0]
+
+### Fixed (behaviour you can see)
+- **The local model now actually follows instructions.** Prompts were built as a
+  flat `"System: ... User: ..."` string; they now go through
+  `tokenizer.apply_chat_template`, so system/user/assistant roles are separated.
+- **`--stream` streams again.** The engine passed a streamer to `generate()` but
+  never iterated over it, so output arrived in one block at the end.
+- **`--json` works with `--stream`** instead of silently disabling streaming.
+- **Prompt text is no longer echoed to stdout**, so `ai --json | jq` parses.
+- **`ai --command-only` / `--execute`** no longer return prose ("Certainly! Here
+  is...") — command extraction handles `bash`/`sh`/`zsh` fences, `$ ` prompts,
+  and rejects question marks and sentence text.
+- **Azure-style deprecation warnings** (temperature/top_p passed together with
+  `generation_config`) are gone: sampling arguments are only sent when
+  `do_sample` is on.
+- **The HTTP server no longer dies mid-session.** `do_POST` assigned to module
+  globals without `global`, raising `UnboundLocalError` on the second request.
+- **`model.generate` crashes on tiny machines** (`self.model is None` inside
+  `ai auto`/`ai swarm` local paths) are fixed.
+- **`ai helper config` and `ai helper extract`** referenced symbols that did not
+  exist (`extract_bash_command` was never imported) — fixed.
+- **`ai stop`** also removes the PID file; `/health` distinguishes `loading`
+  from `error` so `ai chat` waits for a warming model instead of chattering.
+- **`ai --model` after the prompt** no longer swallows the model id, and
+  trailing options are parsed instead of leaking into the prompt.
+- **The installer no longer breaks the runtime.** It used to uninstall
+  `sympy`/`networkx` unconditionally, which makes `transformers>=5` fail with
+  `ModuleNotFoundError: No module named 'sympy'` (the import chain
+  `torch.fx` → `torch.distributed.tensor` → `symbolic_shapes` needs sympy).
+  Slimming now verifies `from transformers import AutoModelForCausalLM` and
+  rolls back if the removal broke it.
+- **`install.sh` retries dependencies** instead of aborting on the first
+  network hiccup, and installs torch from the CPU-only wheel index (~180 MB
+  instead of ~3.3 GB of CUDA libraries).
+
+### Changed
+- Default model is `Qwen/Qwen2.5-1.5B-Instruct` (the 0.5B model produced
+  incoherent Persian), default temperature 0.7, default `--max-tokens` 300.
+- Bare `ai` with a TTY now prints usage instead of blocking on `cat`.
+- `ai bench` uses the same generation path as everything else.
+- `install.sh` writes `env.sh` next to the launcher, so `ai` finds the venv
+  without relying on a fixed PREFIX.
+- `doctor` reports hardware (CPU/RAM/CUDA) and distinguishes required vs
+  optional modules.
+- `ai init` offers local/opencode/blockrun, real model trade-offs, and a reply
+  language that is stored in config (`AI_LANGUAGE`).
+
+### Added — skills
+- **A skills subsystem.** `skills.py` loads `SKILL.md` packages (front matter
+  plus Markdown body) from `skills/` in the repo, `~/.ai-cli/skills/`, and any
+  `AI_SKILLS_DIR` paths. The catalogue is injected into the system prompt, so
+  the model can pick a skill; the agent can request one mid-loop with
+  `LOAD_SKILL <name>` and receives the full body once.
+- `ai skills list|show|match|run|install|remove|dir`.
+- Seven bundled playbooks: `disk-triage`, `service-triage`, `log-dig`,
+  `network-triage`, `package-repair`, `backup-restore`, `llmfit-advisor`.
+  `disk-triage` ships `scripts/disk-report.sh`, referenced as `{SKILL_DIR}`.
+- Skill variables `{SKILL_DIR}`, `{AI_BIN}`, `{CWD}`, `{HOME}`; unmet
+  `metadata.requires.bins` mark a skill unavailable instead of failing.
+- `AI_SKILLS_OFF=1` disables injection; `ai skills` works with no model,
+  no server and no network.
+- 17 tests for parsing, rendering, install/remove and the launcher path.
+
+### Fixed — after the 6.0.0 pass
+- **`--port` was documented but not parsed**, so `ai serve --port 8799` failed
+  with "unknown option"; it now sets `AI_SERVER_PORT` for every subcommand.
+- **`ai_client.server_url()` ignored `AI_SERVER_PORT`**, so a server started on
+  a non-default port was unreachable ("Connection refused" while `/health`
+  answered with curl). `AI_SERVER_URL` > `AI_SERVER_PORT` > 8787.
+- **`ai agent` gave up while the model was still loading**: it waited 240 s
+  total and then fell back to a one-shot run, which also failed. It now waits
+  up to 10 minutes and only breaks early when the server is really gone.
+- **Agent could loop on `LOAD_SKILL`**: a repeated request now forces a command
+  instead of consuming iterations.
+- **`install.sh` slimming** is verified against the real import path
+  (`transformers.pipeline`) and rolls back; bundled skills are installed too.
+
+### Added
+- `--dry-run` for `ai agent` / `ai linux` (preview each step).
+- `ai config set language Persian`, `--provider blockrun`.
+- Tests that execute the real launcher: arg parsing, stdin, config roundtrip,
+  session/prompt/perms commands, version sync with `pyproject.toml`.
+- HTTP server tests (health, caching, command-only, bad JSON, shutdown).
+- Engine tests for chat templating, greedy vs sampled decoding, and cleanup.
+
 ## [5.17.0]
 - installer line audit: `HOME` under `set -u`, `pip check`, curl retry, shell-quoted generated env, PATH notice
 

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ai-cli"
-version = "5.17.0"
-description = "Free local AI CLI for Linux (bash) powered by Hugging Face models"
+version = "6.0.0"
+description = "Free AI CLI for Linux: local Hugging Face models or free cloud models"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=7"]
+test = ["pytest>=7", "pyflakes"]
 
 # The `ai` command is a bash script installed by install.sh, not a Python entry point.
 

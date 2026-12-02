@@ -7,8 +7,8 @@ import wizard
 def test_defaults():
     cfg = ai_config.load_config(Path("/nonexistent/config.json"))
     assert cfg["provider"] == "local"
-    assert cfg["model"] == "Qwen/Qwen2.5-0.5B-Instruct"
-    assert cfg["temperature"] == 0.8
+    assert cfg["model"] == ai_config.DEFAULTS["model"]
+    assert cfg["temperature"] == ai_config.DEFAULTS["temperature"]
     assert cfg["failover"] is True
 
 
@@ -46,8 +46,8 @@ def test_invalid_numeric_falls_back(tmp_path: Path):
     target = tmp_path / "cfg.json"
     target.write_text('{"temperature":"bad","max_tokens":"oops"}', encoding="utf-8")
     cfg = ai_config.load_config(target)
-    assert cfg["temperature"] == 0.8
-    assert cfg["max_tokens"] == 150
+    assert cfg["temperature"] == ai_config.DEFAULTS["temperature"]
+    assert cfg["max_tokens"] == ai_config.DEFAULTS["max_tokens"]
 
 
 def test_wizard_choose_provider(monkeypatch):

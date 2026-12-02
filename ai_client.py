@@ -10,15 +10,37 @@ TIMEOUT = 600
 
 
 def server_url() -> str:
-    return os.environ.get("AI_SERVER_URL", DEFAULT_URL).rstrip("/")
+    """Where the local server lives.
+
+    AI_SERVER_URL wins (full override), then AI_SERVER_PORT, then 8787 — the
+    same precedence the launcher's `server_url()` uses. Without the middle
+    step a non-default --port starts a server nothing can talk to.
+    """
+    explicit = os.environ.get("AI_SERVER_URL", "").strip()
+    if explicit:
+        return explicit.rstrip("/")
+    port = os.environ.get("AI_SERVER_PORT", "").strip() or "8787"
+    return f"http://127.0.0.1:{port}"
+
+
+def health(timeout: float = 2.0) -> dict | None:
+    """Return the /health payload, or None when the server is unreachable."""
+    try:
+        with urllib.request.urlopen(f"{server_url()}/health", timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
 
 
 def is_running(timeout: float = 2.0) -> bool:
-    try:
-        with urllib.request.urlopen(f"{server_url()}/health", timeout=timeout) as resp:
-            return resp.status == 200
-    except (urllib.error.URLError, OSError, ValueError):
-        return False
+    """True when the HTTP server answers at all (even while the model loads)."""
+    return health(timeout) is not None
+
+
+def is_ready(timeout: float = 2.0) -> bool:
+    """True only when the model is loaded and /generate will succeed."""
+    data = health(timeout)
+    return bool(data) and data.get("status") == "ok"
 
 
 def generate(payload: dict) -> str:
@@ -29,8 +51,16 @@ def generate(payload: dict) -> str:
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "ignore")
+        try:
+            message = json.loads(detail).get("error", detail)
+        except ValueError:
+            message = detail
+        raise RuntimeError(f"server error {exc.code}: {message[:300]}") from None
     if "error" in data:
         raise RuntimeError(data["error"])
     return data.get("generated_text", "")

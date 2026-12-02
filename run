@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
-# ai-cli smart runner — ONE entry point for everything.
-# Just run: ./run   (or: ./run "your question")
-# It auto-detects setup state and guides you through everything.
+# ai-cli smart runner — ONE entry point for a fresh clone.
+#   ./run              interactive menu
+#   ./run "question"   straight to the AI
+#   ./run --setup      install dependencies + run the setup wizard
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR"
 
 CLI="$DIR/ai"
-PYTHON="${AI_PYTHON:-python3}"
 
-# Colors (only when terminal supports it).
 if [[ -t 1 ]]; then
     GREEN=$'\033[0;32m'; BLUE=$'\033[0;34m'; YELLOW=$'\033[1;33m'
     BOLD=$'\033[1m'; RESET=$'\033[0m'
@@ -21,53 +20,50 @@ fi
 header() {
     echo
     echo "${BLUE}${BOLD}========================================${RESET}"
-    echo "${BLUE}${BOLD}  ai-cli — AI Assistant for Linux${RESET}"
+    echo "${BLUE}${BOLD}  ai-cli — AI assistant for Linux${RESET}"
     echo "${BLUE}${BOLD}========================================${RESET}"
 }
 
 setup() {
     echo
-    echo "${YELLOW}Step 1: Installing dependencies...${RESET}"
-    if [[ -f install.sh ]]; then
-        bash install.sh
+    echo "${YELLOW}Step 1: dependencies (isolated venv)${RESET}"
+    bash "$DIR/install.sh"
+
+    echo
+    echo "${YELLOW}Step 2: choose provider, model and language${RESET}"
+    if [[ -t 0 ]]; then
+        "$CLI" init || true
     else
-        echo "install.sh not found!"
-        return 1
+        echo "Skipped (no TTY). Configure later with: ai init"
     fi
 
     echo
-    echo "${YELLOW}Step 2: Interactive setup (choose your AI)...${RESET}"
-    "$CLI" init || true
-
-    echo
-    echo "${GREEN}Setup complete!${RESET}"
-    echo
-    echo "Try these commands:"
-    echo "  ./run \"سلام، چطوری؟\"          # chat with AI"
-    echo "  ./run --menu                  # interactive menu"
-    echo "  ./run --help                  # all commands"
+    echo "${GREEN}Setup complete.${RESET}"
+    echo "  ./run \"hello\"     # ask something"
+    echo "  ./run --help      # all commands"
 }
 
 menu() {
     echo
     echo "${BOLD}What do you want to do?${RESET}"
-    echo "  1) Chat with AI (ask anything)"
-    echo "  2) Auto-complete a task (fully automatic)"
-    echo "  3) List free AI models"
-    echo "  4) Setup / reconfigure"
-    echo "  5) Check system health (doctor)"
-    echo "  6) Linux expert agent"
+    echo "  1) Chat with the AI"
+    echo "  2) Automatic task (plan -> run -> verify)"
+    echo "  3) Linux expert agent"
+    echo "  4) List free cloud models"
+    echo "  5) System health (doctor)"
+    echo "  6) Setup / reconfigure"
     echo "  7) Exit"
     echo
     read -r -p "Choose [1-7]: " choice
 
+    local task
     case "$choice" in
         1) "$CLI" chat ;;
-        2) read -r -p "Describe the task: " task; "$CLI" auto "$task" 12 ;;
-        3) "$CLI" models ;;
-        4) setup ;;
+        2) read -r -p "Task: " task; "$CLI" auto "$task" 12 ;;
+        3) read -r -p "Linux task: " task; "$CLI" linux "$task" ;;
+        4) "$CLI" models ;;
         5) "$CLI" doctor ;;
-        6) read -r -p "Linux task: " task; "$CLI" linux "$task" ;;
+        6) setup ;;
         7) exit 0 ;;
         *) echo "Invalid choice" ;;
     esac
@@ -75,27 +71,20 @@ menu() {
 
 header
 
-# No arguments → show the menu.
 if [[ $# -eq 0 ]]; then
+    if ! "$CLI" --version >/dev/null 2>&1; then
+        echo "ai-cli is not installed yet — starting setup."
+        setup
+        exit 0
+    fi
     menu
     exit 0
 fi
 
 case "$1" in
-    --setup|--install)
-        setup
-        ;;
-    --menu)
-        menu
-        ;;
-    --help|-h)
-        "$CLI" --help
-        ;;
-    --version|-v)
-        "$CLI" --version
-        ;;
-    *)
-        # Anything else is a prompt → chat with AI directly.
-        "$CLI" "$@"
-        ;;
+    --setup|--install) setup ;;
+    --menu)            menu ;;
+    --help|-h)         "$CLI" --help ;;
+    --version|-v)      "$CLI" --version ;;
+    *)                 "$CLI" "$@" ;;
 esac

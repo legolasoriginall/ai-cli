@@ -1,1086 +1,742 @@
 #!/usr/bin/env bash
-# ai - Free AI CLI for Linux (bash) powered by Hugging Face models
+# ai - Free AI CLI for Linux, powered by local Hugging Face models or free cloud models.
 set -euo pipefail
 
-VERSION="5.17.0"
+VERSION="6.0.0"
 
-# Allow an isolated virtualenv interpreter to be supplied by install.sh.
+# ---------------------------------------------------------------------------
+# Locate the installed Python modules
+# ---------------------------------------------------------------------------
 AI_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 AI_ENV_FILE="${AI_ENV_FILE:-}"
-if [[ -n "$AI_ENV_FILE" && -f "$AI_ENV_FILE" ]]; then
-    # shellcheck disable=SC1091
-    source "$AI_ENV_FILE"
-elif [[ -f "$AI_SELF_DIR/../lib/ai/env.sh" ]]; then
-    # shellcheck disable=SC1091
-    source "$AI_SELF_DIR/../lib/ai/env.sh"
-elif [[ -f /usr/local/lib/ai/env.sh ]]; then
-    # shellcheck disable=SC1091
-    source /usr/local/lib/ai/env.sh
-elif [[ -f "$HOME/.local/lib/ai/env.sh" ]]; then
-    # shellcheck disable=SC1091
-    source "$HOME/.local/lib/ai/env.sh"
-fi
+for candidate in \
+    "$AI_ENV_FILE" \
+    "$AI_SELF_DIR/env.sh" \
+    "$AI_SELF_DIR/../lib/ai/env.sh" \
+    "/usr/local/lib/ai/env.sh" \
+    "$HOME/.local/lib/ai/env.sh"; do
+    if [[ -n "$candidate" && -f "$candidate" ]]; then
+        # shellcheck disable=SC1090
+        source "$candidate"
+        break
+    fi
+done
 PYTHON="${AI_PYTHON:-python3}"
 
-# Comprehensive Linux expert system prompt (used by `ai linux` mode).
-LINUX_SYSTEM_PROMPT='Expert Linux sysadmin. Reply with ONE bash command in a ```bash block, or TASK_COMPLETE when done. Use standard POSIX tools from the provided command reference. Use previous [Output] to decide next step. Be concise.'
+# Keep the terminal free of library progress bars; only real answers matter.
+export HF_HUB_DISABLE_PROGRESS_BARS="${HF_HUB_DISABLE_PROGRESS_BARS:-1}"
+export TRANSFORMERS_VERBOSITY="${TRANSFORMERS_VERBOSITY:-error}"
+export TOKENIZERS_PARALLELISM="${TOKENIZERS_PARALLELISM:-false}"
 
-# Locate the engine automatically (system install, user install, or repo copy).
+# Locate the engine (system install, user install, or repo checkout).
 ENGINE="${AI_ENGINE:-}"
-if [[ -z "$ENGINE" ]]; then
-    if [[ -f /usr/local/lib/ai/ai_engine.py ]]; then
-        ENGINE=/usr/local/lib/ai/ai_engine.py
-    elif [[ -f "$HOME/.local/lib/ai/ai_engine.py" ]]; then
-        ENGINE="$HOME/.local/lib/ai/ai_engine.py"
-    elif [[ -f "$AI_SELF_DIR/../lib/ai/ai_engine.py" ]]; then
-        ENGINE="$AI_SELF_DIR/../lib/ai/ai_engine.py"
-    elif [[ -f "$AI_SELF_DIR/ai_engine.py" ]]; then
-        ENGINE="$AI_SELF_DIR/ai_engine.py"
-    elif [[ -f "$(dirname "$0")/ai_engine.py" ]]; then
-        ENGINE="$(dirname "$0")/ai_engine.py"
-    else
-        echo "Error: ai_engine.py not found. Run install.sh first." >&2
-        exit 1
-    fi
+if [[ -z "$ENGINE" || ! -f "$ENGINE" ]]; then
+    for candidate in \
+        "$AI_SELF_DIR/ai_engine.py" \
+        "$AI_SELF_DIR/../lib/ai/ai_engine.py" \
+        "/usr/local/lib/ai/ai_engine.py" \
+        "$HOME/.local/lib/ai/ai_engine.py"; do
+        if [[ -f "$candidate" ]]; then
+            ENGINE="$candidate"
+            break
+        fi
+    done
 fi
+if [[ -z "$ENGINE" || ! -f "$ENGINE" ]]; then
+    echo "Error: ai_engine.py not found. Run install.sh first." >&2
+    exit 1
+fi
+LIB_DIR="$(cd "$(dirname "$ENGINE")" && pwd)"
+export AI_ENGINE="$ENGINE"
+HELPER="$LIB_DIR/ai_helper.py"
+SERVER="$LIB_DIR/ai_server.py"
 
-LIB_DIR="$(dirname "$ENGINE")"
-SERVER="${LIB_DIR}/ai_server.py"
+# Linux expert system prompt (used by `ai linux` / `ai auto`).
+LINUX_SYSTEM_PROMPT='You are an expert Linux sysadmin. Reply with ONE bash command inside a ```bash fenced block, or TASK_COMPLETE when the task is finished. Prefer POSIX tools. Use the previous [Output] to decide the next step. Never print explanations outside the code block. If a listed skill matches the task, first reply with exactly: LOAD_SKILL <name>'
 
-# Load config file + env defaults first; explicit CLI flags below still override.
-eval "$("$PYTHON" - "$LIB_DIR" <<'PY'
-import sys
+# ---------------------------------------------------------------------------
+# Defaults (config file, then env, then CLI flags)
+# ---------------------------------------------------------------------------
+if ! CONFIG_JSON="$("$PYTHON" - "$LIB_DIR" <<'PY' 2>/dev/null
+import json, sys
 sys.path.insert(0, sys.argv[1])
 from ai_config import load_config
-c = load_config()
-for key in ("provider", "model", "system", "session"):
-    print(f"CFG_{key.upper()}={str(c[key])!r}")
-for key in ("temperature", "top_p", "max_tokens", "agent_max_iter"):
-    print(f"CFG_{key.upper()}={c[key]}")
+print(json.dumps(load_config(), ensure_ascii=False))
 PY
-)"
+)"; then
+    CONFIG_JSON='{}'
+fi
+cfg() {
+    "$PYTHON" -c 'import json,sys; d=json.loads(sys.argv[1] or "{}"); v=d.get(sys.argv[2], ""); print("true" if v is True else "false" if v is False else v)' "$CONFIG_JSON" "$1"
+}
 
-MODEL="${CFG_MODEL:-Qwen/Qwen2.5-0.5B-Instruct}"
-TEMPERATURE="${CFG_TEMPERATURE:-0.8}"
-TOP_P="${CFG_TOP_P:-0.95}"
-MAX_TOKENS="${CFG_MAX_TOKENS:-150}"
-SYSTEM="${CFG_SYSTEM:-}"
-PROVIDER="${CFG_PROVIDER:-local}"
-AGENT_MAX_ITER="${CFG_AGENT_MAX_ITER:-10}"
+MODEL="${AI_MODEL:-$(cfg model)}"
+PROVIDER="${AI_PROVIDER:-$(cfg provider)}"
+TEMPERATURE="${AI_TEMPERATURE:-$(cfg temperature)}"
+TOP_P="${AI_TOP_P:-$(cfg top_p)}"
+MAX_TOKENS="${AI_MAX_TOKENS:-$(cfg max_tokens)}"
+SYSTEM="${AI_SYSTEM:-$(cfg system)}"
+AGENT_MAX_ITER="${AI_AGENT_MAX_ITER:-$(cfg agent_max_iter)}"
+FAILOVER="${AI_FAILOVER:-$(cfg failover)}"
+LANGUAGE="${AI_LANGUAGE:-$(cfg language)}"
+[[ "$FAILOVER" == "true" ]] && FAILOVER=1 || FAILOVER=0
+MODEL="${MODEL:-Qwen/Qwen2.5-1.5B-Instruct}"
+LANGUAGE="${LANGUAGE:-}"
+PROVIDER="${PROVIDER:-local}"
+TEMPERATURE="${TEMPERATURE:-0.7}"
+TOP_P="${TOP_P:-0.95}"
+MAX_TOKENS="${MAX_TOKENS:-300}"
+AGENT_MAX_ITER="${AGENT_MAX_ITER:-10}"
 DEFAULT_OC_MODEL="opencode/hy4-flash-free"
-PROMPT=""
+
 MODE="generate"
+PROMPT=""
 STREAM=0
 EXECUTE=0
-JSON=0
+JSON_OUT=0
 DRY_RUN=0
 COMMAND_ONLY=0
-SESSION_ACTION="list"
+OUTPUT_FILE=""
+INPUT_FILE=""
 SESSION_NAME="default"
 RESUME_NAME="default"
 OC_SESSION=""
-FAILOVER=1
-OUTPUT_FILE="/dev/stdout"
-INPUT_FILE=""
-PROMPT_ACTION="list"
-PROMPT_NAME=""
-PROMPT_ARGS=()
-SWARM_TASKS="4"
-MCP_ACTION="list"
-MCP_SERVER=""
-MCP_TOOL=""
-MCP_ARGS=""
 AUTO_STEPS="12"
+SWARM_TASKS="4"
+KB_ACTION="build"
+KB_PATH="$HOME/.local/share/ai-cli/help_index.json"
+CACHE_ACTION="stats"
+SKILLS_ACTION=""
+SKILLS_ARGS=()
+BENCH_TOKENS="64"
+SHELL_TYPE="bash"
+SHELL_PATH=""
+PROMPT_ACTION="list"
+PROMPT_ARGS=()
+MCP_ACTION="list"
+MCP_ARGS=()
+SESSION_ACTION="list"
+CONFIG_ACTION="show"
+CONFIG_ARGS=()
+RECOVER_ACTION=""
+RECOVER_ARGS=()
+PLUGIN_ARGS=()
+GRANT_ARGS=()
+MEMORY_ARGS=()
+WATCH_ARGS=()
+EXTRA_PROMPT_WORDS=()
+STDIN_DATA=""
+STDIN_IS_TTY=1
+[[ -t 0 ]] || STDIN_IS_TTY=0
 
+# ---------------------------------------------------------------------------
+# Help
+# ---------------------------------------------------------------------------
 usage() {
     cat <<'EOF'
-ai - AI CLI powered by Hugging Face models (v3.1.0)
+ai — AI assistant for the Linux command line (local models by default)
 
-Usage:
-  ai "your prompt"
-  ai -m <model> -p "your prompt"
-  ai chat
-  ai agent "task description"
-  ai linux "linux task"       # Linux expert agent: probes system + runs commands
-  ai serve                    # Start persistent model server (faster agents)
-  ai stop                     # Stop the model server
-  ai cache                    # Show response cache stats
-  ai cache clear              # Clear response cache
-  ai bench [tokens]           # Measure real tokens/second (stored locally)
-  ai shell [bash|zsh|fish]    # Generate shell integration file
-  ai kb build                 # Build offline help index for 110 commands
-  ai models                   # List 11 free OpenCode models
-  ai -m opencode/hy4-flash-free --provider opencode "prompt"  # Free AI, no key
-  ai doctor                   # System health diagnostics
-  ai session list|show|delete # Manage saved chat sessions
-  ai --resume [name]          # Resume a saved chat session
-  ai --command-only "task"    # Print command without running it
-  ai --execute --dry-run ...  # Preview generated command safely
-  ai auto "task" [N]         # FULLY AUTOMATIC: plan → execute → verify (no typing!)
-  ai mcp list|add|call      # MCP tools — access to infinite tools
-  ai swarm "complex task" [N] # Parallel sub-agents (plan → execute → merge)
-  ai prompt list|save|show|delete|run  # Reusable prompt templates
-  ai init                    # Interactive setup wizard
-  ai config show|get|set|path # View & manage persistent config
-  echo "your prompt" | ai
+USAGE
+  ai "your question"                Ask the model
+  ai -p "question" -s "be terse"    Explicit prompt + system instruction
+  ai chat                           Interactive chat (history is saved)
+  ai agent "task"                   ReAct-style agent (runs bash, reads output)
+  ai linux "task"                   Linux expert agent (probes the host first)
+  ai auto "task" [steps]            Fully automatic: plan -> run -> verify
+  ai swarm "task" [n]               Parallel sub-agents merged into one answer
+  echo "text" | ai                  Read the prompt from stdin
+  ai -f notes.md -p "summarise"     Attach a file to the prompt
 
-Options:
-  -m, --model <model>    Hugging Face model id (default: Qwen/Qwen2.5-0.5B-Instruct)
-  -p, --prompt <text>    Prompt text (reads from stdin if empty)
-  -f, --file <path>      Attach a file's contents to the prompt
-  --output <file>        Write the response to a file
-  -s, --system <text>    System instruction prepended to the prompt
-  --max-tokens <n>       Max new tokens to generate (default: 150)
-  --temperature <t>      Sampling temperature (default: 0.8)
-  --top-p <p>            Top-p sampling (default: 0.95)
-  --stream               Stream tokens as they are generated
-  --session <id>         OpenCode session ID for cloud chat continuity
-  --no-failover          Disable automatic cloud fallback
-  --provider <name>      Provider: local | opencode | blockrun (all free)
-  --execute              Execute the generated bash command via bash
-  --command-only         Print the generated command without running it
-  --dry-run              With --execute: preview command, do not run it
-  --json                 Machine-readable JSON output
-  --agent-max-iter <n>   Max agent iterations (default: 10; linux mode: 15)
-  -v, --version          Show version
-  -h, --help             Show this help message
+MODEL & PROVIDER
+  -m, --model <id>                  Hugging Face id or cloud model id
+  --provider local|opencode|blockrun
+  --max-tokens <n>                  Max new tokens (default 300)
+  --temperature <t>                 Sampling temperature (0 = greedy, default 0.7)
+  --top-p <p>                       Nucleus sampling (default 0.95)
+  --stream                          Print tokens as they are generated
+  --json                            Machine-readable JSON output
+  --session <id>                    Cloud session id (opencode continuity)
+  --no-failover                     Do not fall back to a free cloud model
 
-Examples:
-  ai "Write a haiku about the Linux terminal"
-  ai -s "Answer in Persian" -p "Explain TCP"
-  ai -p "Write code" --json | jq .generated_text
-  ai agent "create a test file" --agent-max-iter 5
+COMMANDS (the model may propose; you decide)
+  --command-only                    Print the bash command, do not run it
+  --execute [--dry-run]             Generate and run the command
+  ai explain "tar -xzf"             Explain a command (KB + model)
+
+SETUP & DIAGNOSTICS
+  ai init                           Interactive setup wizard
+  ai config show|get|set|path       Persistent ~/.ai-cli.json
+  ai doctor [--json]                Health report
+  ai models                         List free cloud models
+  ai test                           Run the bundled test suite
+  ai usage                          Provider success/failure statistics
+
+SERVER (one model load, many requests)
+  ai serve [--port N]               Start the model server
+  ai stop                           Stop it
+  ai cache [clear]                  Cache statistics / clear
+
+EXTRAS
+  ai skills [list|show|run|match]   Task playbooks the model can load
+  ai kb build|show                  Offline help index for 110+ commands
+  ai bench [tokens]                 Measure real tokens/second
+  ai shell [bash|zsh|fish]          Print a shell integration snippet
+  ai session list|show|delete       Manage saved chats
+  ai --resume [name]                Resume a saved chat
+  ai prompt list|save|show|delete|run
+  ai memory add|list|search|clear
+  ai plugins [list|run]
+  ai mcp list|add|call
+  ai grant <path> [read|write|all] | ai revoke <path> | ai perms list
+  ai protect <path> [keep]          Snapshot a file/dir before risky edits
+  ai recover <path> [version]       Restore a snapshot
+  ai backups <path> | ai verify <path>
+
+  -v, --version                     Show version
+  -h, --help                        This help
+
+EXAMPLES
+  ai "how do I find files larger than 1G?"
+  ai --command-only "list open ports owned by root"
+  ai --execute --dry-run "show disk usage of /var"
+  ai -m opencode/big-pickle "explain systemd units"     # free cloud model
+  ai -s "answer in Persian" -p "TCP چیست؟"
 EOF
 }
 
-engine_base_args() {
-    printf '%s\n' --model "$MODEL" --max-new-tokens "$MAX_TOKENS" \
-        --temperature "$TEMPERATURE" --top-p "$TOP_P"
+die() { echo "Error: $*" >&2; exit 2; }
+
+need_value() {
+    [[ -n "${2:-}" ]] || die "$1 requires a value"
 }
 
-HELPER="${LIB_DIR}/ai_helper.py"
+# ---------------------------------------------------------------------------
+# Model calls
+# ---------------------------------------------------------------------------
+server_url() { echo "${AI_SERVER_URL:-http://127.0.0.1:${AI_SERVER_PORT:-8787}}"; }
 
-# Fast server health check: curl costs ~10ms vs spawning Python (~500ms).
 server_is_running() {
-    local url="${AI_SERVER_URL:-http://127.0.0.1:${AI_SERVER_PORT:-8787}}"
     if command -v curl >/dev/null 2>&1; then
-        curl -fsS --max-time 2 "$url/health" >/dev/null 2>&1
+        curl -fsS --max-time 2 "$(server_url)/health" >/dev/null 2>&1
     else
-        "$PYTHON" "$HELPER" running 2>/dev/null
+        "$PYTHON" "$HELPER" running >/dev/null 2>&1
     fi
 }
 
-# Single source of truth for extracting bash commands from model output.
-extract_command() {
-    "$PYTHON" "$HELPER" extract
-}
-
-# Call the model: prefer the persistent server when available, else spawn the engine.
-# Usage: call_engine <prompt> <max_tokens> [history] [system] [command-only]
-call_engine() {
-    local prompt="$1" max_tokens="$2" history="${3:-}" system="${4:-}" command_only="${5:-0}"
-
-    # BlockRun free cloud provider (no key, no wallet).
-    if [[ "$PROVIDER" == "blockrun" || "$MODEL" == blockrun/* ]]; then
-        local bmodel="$MODEL"
-        [[ "$bmodel" != blockrun/* ]] && bmodel="blockrun/nvidia/nemotron-3.5-lightning"
-        "$PYTHON" "$HELPER" generate "$prompt" "$max_tokens" "$history" "$system" "$command_only" "$TEMPERATURE" "$TOP_P" "$bmodel" "$OC_SESSION" "$FAILOVER" > "$OUTPUT_FILE"
-        return
-    fi
-
-    # Auto-detect OpenCode models: `ai -m opencode/...` works without --provider.
-    if [[ "$PROVIDER" == "opencode" || "$MODEL" == opencode/* ]]; then
-        local model="$MODEL"
-        [[ "$model" != opencode/* ]] && model="$DEFAULT_OC_MODEL"
-        "$PYTHON" "$HELPER" generate "$prompt" "$max_tokens" "$history" "$system" "$command_only" "$TEMPERATURE" "$TOP_P" "$model" "$OC_SESSION" "$FAILOVER" > "$OUTPUT_FILE"
-        return
-    fi
-
-    if server_is_running; then
-        "$PYTHON" "$HELPER" generate "$prompt" "$max_tokens" "$history" "$system" "$command_only" "$TEMPERATURE" "$TOP_P"
-        return
-    fi
-
-    local args=()
-    mapfile -t args < <(engine_base_args)
-    args+=(--prompt "$prompt" --max-new-tokens "$max_tokens")
-    [[ -n "$history" ]] && args+=(--history "$history")
-    [[ -n "$system" ]] && args+=(--system "$system")
-    [[ "$command_only" == "1" ]] && args+=(--command-only)
-    "$PYTHON" "$ENGINE" "${args[@]}"
+server_is_ready() {
+    # The helper checks the JSON status field; grepping curl output is fragile.
+    "$PYTHON" "$HELPER" ready >/dev/null 2>&1
 }
 
 start_server_if_needed() {
+    server_is_ready && return 0
     if server_is_running; then
-        return
+        echo "Waiting for the model server to finish loading ..." >&2
+    else
+        echo "Starting the local model server (the first load can take a while) ..." >&2
+        nohup "$PYTHON" "$SERVER" --model "$MODEL" --port "${AI_SERVER_PORT:-8787}" \
+            >"${TMPDIR:-/tmp}/ai-server.log" 2>&1 &
     fi
-    echo "Starting local AI server (first model load takes a while) ..." >&2
-    nohup "$PYTHON" "$SERVER" --model "$MODEL" --port "${AI_SERVER_PORT:-8787}" \
-        > /tmp/ai-server.log 2>&1 &
-    for _ in $(seq 1 60); do
+    local i
+    # The server answers /health with "loading" as soon as it is up, so a long
+    # model load must not be mistaken for "server failed to start".
+    for i in $(seq 1 300); do
         sleep 2
-        if server_is_running; then
-            echo "AI server ready." >&2
-            return
+        if server_is_ready; then
+            return 0
         fi
-    done
-    echo "Warning: server did not become ready; falling back to direct engine." >&2
-}
-
-run_chat() {
-    echo "AI chat mode started. Type your message (Ctrl+C or Ctrl+D to exit)."
-    echo "Session is auto-saved; resume with: ai --resume <name>"
-    local history="${HISTORY_INIT:-}" user_input response
-    while true; do
-        printf "You: "
-        if ! read -r user_input; then
+        if ! server_is_running && (( i > 2 )); then
             break
         fi
-        user_input="${user_input#"${user_input%%[![:space:]]*}"}"
-        user_input="${user_input%"${user_input##*[![:space:]]}"}"
-        if [[ -z "$user_input" ]]; then
-            continue
-        fi
-        printf "AI: "
-        if [[ "$STREAM" == "1" ]]; then
-            local args
-            mapfile -t args < <(engine_base_args)
-            args+=(--prompt "$user_input" --history "$history" --stream)
-            [[ -n "$SYSTEM" ]] && args+=(--system "$SYSTEM")
-            response="$("$PYTHON" "$ENGINE" "${args[@]}")"
-        else
-            response="$(call_engine "$user_input" "$MAX_TOKENS" "$history" "$SYSTEM")"
-        fi
-        echo "$response"
-        history="${history}User: ${user_input}"$'\n'"Assistant: ${response}"$'\n'
-        printf '%s' "$history" | "$PYTHON" "$HELPER" save "${SESSION_NAME:-default}" >/dev/null 2>&1 || true
     done
+    echo "Warning: model server did not become ready; using one-shot mode." >&2
+    echo "See ${TMPDIR:-/tmp}/ai-server.log for details." >&2
+    return 1
 }
 
-run_agent() {
-    local task="$1"
-    local max_iter="${2:-10}"
-    local context="$task"
-    local response cmd output
-    local iter=0
-    while [[ "$iter" -lt "$max_iter" ]]; do
-        iter="$((iter + 1))"
-        response="$(call_engine "$context" 300 "" "$SYSTEM")"
-        if printf '%s' "$response" | grep -qi "TASK_COMPLETE"; then
-            echo "Task complete."
-            break
-        fi
-        cmd="$(printf '%s' "$response" | extract_command)"
-        if [[ -z "${cmd//[[:space:]]/}" ]]; then
-            break
-        fi
-        echo "Agent [$iter]: Running: $cmd"
-        output="$(bash -c "$cmd" 2>&1)" || true
-        echo "$output"
-        context="$context
+extract_command() { "$PYTHON" "$HELPER" extract; }
+summarize_output() { "$PYTHON" "$HELPER" summarize; }
 
-[Response: $response]
-[Command: $cmd]
-[Output: $output]"
-    done
+# call_engine <prompt> <max_tokens> [history] [system] [command_only]
+call_engine() {
+    local prompt="$1" max_tokens="$2" history="${3:-}" sys="${4:-}" command_only="${5:-0}"
+    sys="$(with_skills "$sys" "$prompt")"
+    local args=("$prompt" "$max_tokens" "$history" "$sys" "$command_only" \
+        "$TEMPERATURE" "$TOP_P" "$MODEL" "$OC_SESSION" "$FAILOVER")
+
+    if [[ -n "$OUTPUT_FILE" ]]; then
+        "$PYTHON" "$HELPER" generate "${args[@]}" >"$OUTPUT_FILE"
+    else
+        "$PYTHON" "$HELPER" generate "${args[@]}"
+    fi
 }
 
+effective_model() {
+    local m="$MODEL"
+    if [[ "$PROVIDER" == "opencode" && "$m" != opencode/* ]]; then
+        m="$DEFAULT_OC_MODEL"
+    elif [[ "$PROVIDER" == "blockrun" && "$m" != blockrun/* ]]; then
+        m="blockrun/nvidia/nemotron-3.5-lightning"
+    fi
+    echo "$m"
+}
+
+is_cloud() {
+    [[ "$PROVIDER" == "opencode" || "$PROVIDER" == "blockrun" \
+        || "$MODEL" == opencode/* || "$MODEL" == blockrun/* ]]
+}
+
+with_language() {
+    # Append a language instruction unless the user supplied a system prompt.
+    local sys="$1"
+    if [[ -n "$LANGUAGE" && "$LANGUAGE" != "auto" ]]; then
+        sys="${sys:+$sys }Always reply in ${LANGUAGE}."
+    fi
+    printf '%s' "$sys"
+}
+
+SKILLS_CATALOGUE=""
+skills_catalogue() {
+    # One helper call per run (cached): the model needs the skill index in its
+    # system prompt, otherwise it can never choose a skill. AI_SKILLS_OFF=1
+    # disables this entirely for minimal token use.
+    if [[ -z "$SKILLS_CATALOGUE" ]]; then
+        SKILLS_CATALOGUE="$("$PYTHON" "$HELPER" skills system 2>/dev/null || true)"
+    fi
+    printf '%s' "$SKILLS_CATALOGUE"
+}
+
+with_skills() {
+    # Compose the final system prompt: user/system text + language + skills.
+    local sys="$1" query="${2:-}"
+    sys="$(with_language "$sys")"
+    local cat
+    cat="$(skills_catalogue)"
+    if [[ -n "$cat" ]]; then
+        sys="${sys:+$sys }"$'\n\n'"${cat}"
+        # Cheap relevance hint: point at the most likely skill by keyword.
+        if [[ -n "$query" ]]; then
+            local hint
+            hint="$("$PYTHON" "$HELPER" skills match "$query" 2>/dev/null | head -1 || true)"
+            if [[ -n "$hint" ]]; then
+                sys="${sys}"$'\n\n'"Most relevant skill: ${hint%:*}. Load it with: ai skills run ${hint%%:*}"
+            fi
+        fi
+    fi
+    printf '%s' "$sys"
+}
+
+run_once() {
+    # Single-shot generation; the engine streams to stdout, JSON is handled here.
+    local prompt="$1"
+    local sys
+    # Skills go in unless the user asked for a bare command.
+    if [[ "$COMMAND_ONLY" == "1" ]]; then
+        sys="$(with_language "$SYSTEM")"
+    else
+        sys="$(with_skills "$SYSTEM" "$prompt")"
+    fi
+    local stream_flag=() json_flag=() cmd_flag=() sys_flag=() hist_flag=()
+    [[ "$STREAM" == "1" ]] && stream_flag=(--stream)
+    [[ "$JSON_OUT" == "1" ]] && json_flag=(--json)
+    [[ "$COMMAND_ONLY" == "1" ]] && cmd_flag=(--command-only)
+    [[ -n "$sys" ]] && sys_flag=(--system "$sys")
+    local engine_args=(--model "$MODEL" --prompt "$prompt"
+        --max-new-tokens "$MAX_TOKENS" --temperature "$TEMPERATURE" --top-p "$TOP_P")
+    engine_args+=("${stream_flag[@]}" "${json_flag[@]}" "${cmd_flag[@]}" "${sys_flag[@]}" "${hist_flag[@]}")
+    "$PYTHON" "$ENGINE" "${engine_args[@]}"
+}
+
+# ---------------------------------------------------------------------------
+# Argument parsing
+# ---------------------------------------------------------------------------
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        chat)
-            MODE="chat"; shift
-            ;;
-        agent)
-            MODE="agent"; shift
-            ;;
-        linux)
-            MODE="linux"; shift
-            ;;
-        serve)
-            MODE="serve"; shift
-            ;;
-        stop)
-            MODE="stop"; shift
-            ;;
-        cache)
-            MODE="cache"; shift
-            CACHE_ACTION="${1:-stats}"; set --
-            ;;
-        bench)
-            MODE="bench"; shift
-            BENCH_TOKENS="${1:-64}"; set --
-            ;;
-        shell)
-            MODE="shell"; shift
-            SHELL_TYPE="${1:-bash}"; SHELL_PATH="${2:-$HOME/.ai-cli.sh}"; set --
-            ;;
-        kb)
-            MODE="kb"; shift
-            KB_ACTION="${1:-build}"
-            KB_PATH="${2:-$HOME/.local/share/ai-cli/help_index.json}"
-            set --
-            ;;
-        models)
-            MODE="models"; shift
-            ;;
-        test)
-            MODE="test"; shift
-            ;;
-        auto)
-            MODE="auto"; shift
-            PROMPT="${1:-}"; shift || true
-            AUTO_STEPS="${1:-12}"; shift || true
-            ;;
-        mcp)
-            MODE="mcp"; shift
-            MCP_ACTION="${1:-list}"; shift || true
-            MCP_SERVER="${1:-}"; shift || true
-            MCP_TOOL="${1:-}"; shift || true
-            MCP_ARGS="${1:-}"; shift || true
-            set --
-            ;;
-        swarm)
-            MODE="swarm"; shift
-            PROMPT="${1:-}"; shift || true
-            SWARM_TASKS="${1:-4}"; shift || true
-            ;;
-        --provider)
-            if [[ -z "${2:-}" ]]; then
-                echo "Error: --provider requires a value" >&2
-                exit 2
-            fi
-            PROVIDER="$2"; shift 2
-            ;;
-        --session)
-            [[ -n "${2:-}" ]] || { echo "Error: --session requires a value" >&2; exit 2; }
-            OC_SESSION="$2"; shift 2
-            ;;
-        --no-failover)
-            FAILOVER=0; shift
-            ;;
-        init)
-            MODE="init"; shift
-            ;;
-        config)
-            MODE="config"; shift
-            CONFIG_ACTION="${1:-show}"; shift || true
-            CONFIG_KEY="${1:-}"; shift || true
-            CONFIG_VALUE="${1:-}"; shift || true
-            set --
-            ;;
-        explain)
-            MODE="explain"; shift
-            EXPLAIN_TARGET="${1:-}"; shift || true; set --
-            ;;
-        memory)
-            MODE="memory"; shift
-            MEMORY_ACTION="${1:-list}"; shift || true
-            MEMORY_TEXT="${1:-}"; shift || true; set --
-            ;;
-        any)
-            MODE="any"; shift
-            ;;
-        plugins)
-            MODE="plugins"; shift
-            PLUGIN_ACTION="${1:-list}"; shift || true
-            PLUGIN_NAME="${1:-}"; shift || true
-            PLUGIN_ARGS=("$@")
-            set --
-            ;;
-        grant)
-            MODE="grant"; shift
-            GRANT_PATH="${1:-}"; GRANT_KIND="${2:-read}"; set --
-            ;;
-        revoke)
-            MODE="revoke"; shift
-            REVOKE_PATH="${1:-}"; set --
-            ;;
-        grant-system)
-            MODE="grant-system"; shift
-            ;;
-        protect)
-            MODE="protect"; shift; PROTECT_PATH=""; PROTECT_KEEP=""
-            while [[ $# -gt 0 ]]; do
-                case "$1" in
-                    --keep) [[ -n "${2:-}" ]] || { echo "Error: --keep requires N" >&2; exit 2; }; PROTECT_KEEP="$2"; shift 2 ;;
-                    --keep=*) PROTECT_KEEP="${1#*=}"; shift ;;
-                    *) if [[ -z "$PROTECT_PATH" ]]; then PROTECT_PATH="$1"; else echo "Unexpected argument: $1" >&2; exit 2; fi; shift ;;
-                esac
-            done
-            set --
-            ;;
-        backup)
-            MODE="protect"; shift; PROTECT_PATH=""; PROTECT_KEEP=""
-            while [[ $# -gt 0 ]]; do
-                case "$1" in
-                    --keep) [[ -n "${2:-}" ]] || { echo "Error: --keep requires N" >&2; exit 2; }; PROTECT_KEEP="$2"; shift 2 ;;
-                    --keep=*) PROTECT_KEEP="${1#*=}"; shift ;;
-                    *) if [[ -z "$PROTECT_PATH" ]]; then PROTECT_PATH="$1"; else echo "Unexpected argument: $1" >&2; exit 2; fi; shift ;;
-                esac
-            done
-            set --
-            ;;
-        recover)
-            MODE="recover"; shift; RECOVER_PATH="${1:-}"; RECOVER_VERSION="${2:-}"; set --
-            ;;
-        verify)
-            MODE="verify"; shift; VERIFY_PATH="${1:-}"; set --
-            ;;
-        salvage)
-            MODE="salvage"; shift; SALVAGE_SRC="${1:-}"; SALVAGE_DST="${2:-}"; set --
-            ;;
-        backups)
-            MODE="backups"; shift; BACKUPS_PATH="${1:-}"; set --
-            ;;
-        backups-prune)
-            MODE="backups-prune"; shift; BACKUPS_PRUNE_PATH="${1:-.}"; BACKUPS_KEEP="${2:-10}"; set --
-            ;;
-        backups-gc)
-            MODE="backups-gc"; shift; BACKUPS_GC_ROOT="${1:-}"; BACKUPS_KEEP="${2:-10}"; set --
-            ;;
-        backups-diff)
-            MODE="backups-diff"; shift; BACKUPS_DIFF_PATH="${1:-}"; BACKUPS_LEFT="${2:-}"; BACKUPS_RIGHT="${3:-current}"; set --
-            ;;
-        recover-report)
-            MODE="recover-report"; shift; RECOVER_REPORT_PATH="${1:-}"; RECOVER_REPORT_LIMIT="${2:-}"; set --
-            ;;
-        recover-audit-verify)
-            MODE="recover-audit-verify"; shift; RECOVER_AUDIT_PATH="${1:-}"; set --
-            ;;
-        verify-all)
-            MODE="verify-all"; shift; VERIFY_ALL_PATH="${1:-.}"; set --
-            ;;
-        recover-all)
-            MODE="recover-all"; shift; RECOVER_ALL_PATH="${1:-.}"; set --
-            ;;
-        reconstruct)
-            MODE="reconstruct"; shift; RECON_SRC="${1:-}"; RECON_DST="${2:-}"; RECON_AI="${3:-}"; set --
-            ;;
-        protect-hard)
-            MODE="protect-hard"; shift; PROTECT_HARD="${1:-}"; PROTECT_HARD_KEEP="${2:-}"; set --
-            ;;
-        recover-server)
-            MODE="recover-server"; shift; set --
-            ;;
-        protect-smart)
-            MODE="protect-smart"; shift; PROTECT_SMART="${1:-.}"; set --
-            ;;
-        protect-watch)
-            MODE="protect-watch"; shift; WATCH_PATH=""; WATCH_INTERVAL="1"; WATCH_KEEP="10"; WATCH_PASSWORD=""; WATCH_ENCRYPTED_DIR=""; WATCH_PASSWORD_ENV="AI_WATCH_PASSWORD"
-            while [[ $# -gt 0 ]]; do
-                case "$1" in
-                    --interval) WATCH_INTERVAL="${2:-1}"; shift 2 ;;
-                    --interval=*) WATCH_INTERVAL="${1#*=}"; shift ;;
-                    --keep) WATCH_KEEP="${2:-10}"; shift 2 ;;
-                    --keep=*) WATCH_KEEP="${1#*=}"; shift ;;
-                    --encrypt-password) WATCH_PASSWORD="${2:-}"; shift 2 ;;
-                    --encrypt-password=*) WATCH_PASSWORD="${1#*=}"; shift ;;
-                    --encrypted-dir) WATCH_ENCRYPTED_DIR="${2:-}"; shift 2 ;;
-                    --encrypted-dir=*) WATCH_ENCRYPTED_DIR="${1#*=}"; shift ;;
-                    --password-env) WATCH_PASSWORD_ENV="${2:-AI_WATCH_PASSWORD}"; shift 2 ;;
-                    --password-env=*) WATCH_PASSWORD_ENV="${1#*=}"; shift ;;
-                    *) if [[ -z "$WATCH_PATH" ]]; then WATCH_PATH="$1"; else echo "Unexpected argument: $1" >&2; exit 2; fi; shift ;;
-                esac
-            done
-            [[ -z "$WATCH_PATH" ]] && WATCH_PATH="."
-            set --
-            ;;
-        protect-schedule)
-            MODE="protect-schedule"; shift; PROTECT_SCHEDULE_PATH="${1:-.}"; PROTECT_SCHEDULE_CRON="${2:-* * * * *}"; set --
-            ;;
-        resume)
-            MODE="resume_autopilot"; shift; RESUME_CHECKPOINT="${1:-}"; RESUME_STEPS="${2:-12}"; set --
-            ;;
-        encrypt-backup)
-            MODE="encrypt-backup"; shift; ENC_SRC="${1:-}"; ENC_PW="${2:-}"; ENC_DST="${3:-}"; set --
-            ;;
-        decrypt-backup)
-            MODE="decrypt-backup"; shift; DEC_SRC="${1:-}"; DEC_PW="${2:-}"; DEC_DST="${3:-}"; set --
-            ;;
-        recover-test)
-            MODE="recover-test"; shift; RECOVER_TEST_FULL=0; RECOVER_TEST_DIR=""
-            while [[ $# -gt 0 ]]; do
-                case "$1" in
-                    --full) RECOVER_TEST_FULL=1; shift ;;
-                    *) if [[ -z "$RECOVER_TEST_DIR" ]]; then RECOVER_TEST_DIR="$1"; else echo "Unexpected argument: $1" >&2; exit 2; fi; shift ;;
-                esac
-            done
-            [[ -z "$RECOVER_TEST_DIR" ]] && RECOVER_TEST_DIR="."
-            set --
-            ;;
-        perms)
-            MODE="perms"; shift
-            PERMS_ACTION="${1:-list}"; PERMS_PATH="${2:-}"; PERMS_KIND="${3:-read}"; set --
-            ;;
-        usage)
-            MODE="usage"; shift
-            ;;
-        --output)
-            [[ -n "${2:-}" ]] || { echo "Error: --output requires a value" >&2; exit 2; }
-            OUTPUT_FILE="$2"; shift 2
-            ;;
-        -f|--file)
-            [[ -n "${2:-}" ]] || { echo "Error: --file requires a value" >&2; exit 2; }
-            INPUT_FILE="$2"; shift 2
-            ;;
-        prompt)
-            MODE="prompt"; shift
-            PROMPT_ACTION="${1:-list}"; shift || true
-            PROMPT_NAME="${1:-}"; shift || true
-            PROMPT_ARGS=("$@")
-            set --
-            ;;
-        doctor)
-            MODE="doctor"; shift
-            ;;
-        session)
-            MODE="session"; shift
-            SESSION_ACTION="${1:-list}"; SESSION_NAME="${2:-default}"; set --
-            ;;
-        --resume)
-            MODE="resume"; shift
-            RESUME_NAME="${1:-default}"; set --
-            ;;
-        --dry-run)
-            DRY_RUN=1; shift
-            ;;
-        --command-only)
-            COMMAND_ONLY=1; shift
-            ;;
-        -m|--model)
-            [[ -n "${2:-}" ]] || { echo "Error: --model requires a value" >&2; exit 2; }
-            MODEL="$2"; shift 2
-            ;;
-        -p|--prompt)
-            [[ -n "${2:-}" ]] || { echo "Error: --prompt requires a value" >&2; exit 2; }
-            PROMPT="$2"; shift 2
-            ;;
-        -s|--system)
-            [[ -n "${2:-}" ]] || { echo "Error: --system requires a value" >&2; exit 2; }
-            SYSTEM="$2"; shift 2
-            ;;
-        --max-tokens)
-            [[ -n "${2:-}" ]] || { echo "Error: --max-tokens requires a value" >&2; exit 2; }
-            MAX_TOKENS="$2"; shift 2
-            ;;
-        --temperature)
-            [[ -n "${2:-}" ]] || { echo "Error: --temperature requires a value" >&2; exit 2; }
-            TEMPERATURE="$2"; shift 2
-            ;;
-        --top-p)
-            [[ -n "${2:-}" ]] || { echo "Error: --top-p requires a value" >&2; exit 2; }
-            TOP_P="$2"; shift 2
-            ;;
-        --stream)
-            STREAM=1; shift
-            ;;
-        --execute)
-            EXECUTE=1; shift
-            ;;
-        --json)
-            JSON=1; shift
-            ;;
-        --agent-max-iter)
-            [[ -n "${2:-}" ]] || { echo "Error: --agent-max-iter requires a value" >&2; exit 2; }
-            AGENT_MAX_ITER="$2"; shift 2
-            ;;
-        -v|--version)
-            echo "ai $VERSION"; exit 0
-            ;;
-        -h|--help)
-            usage; exit 0
-            ;;
-        *)
-            PROMPT="${PROMPT:+$PROMPT }$1"; shift
-            ;;
+        chat)              MODE="chat"; shift ;;
+        agent)             MODE="agent"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift ;;
+        linux)             MODE="linux"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift ;;
+        auto)              MODE="auto"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift
+                           [[ -n "${1:-}" && "${1:-}" =~ ^[0-9]+$ ]] && AUTO_STEPS="$1" && shift ;;
+        swarm)             MODE="swarm"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift
+                           [[ -n "${1:-}" && "${1:-}" =~ ^[0-9]+$ ]] && SWARM_TASKS="$1" && shift ;;
+        serve)             MODE="serve"; shift ;;
+        stop)              MODE="stop"; shift ;;
+        cache)             MODE="cache"; shift; [[ -n "${1:-}" ]] && CACHE_ACTION="$1" && shift ;;
+        bench)             MODE="bench"; shift; [[ -n "${1:-}" ]] && BENCH_TOKENS="$1" && shift ;;
+        shell)             MODE="shell"; shift; [[ -n "${1:-}" ]] && SHELL_TYPE="$1" && shift ;;
+        kb)                MODE="kb"; shift; [[ -n "${1:-}" ]] && KB_ACTION="$1" && shift
+                           [[ -n "${1:-}" ]] && KB_PATH="$1" && shift ;;
+        skills)            MODE="skills"; shift
+                           [[ -n "${1:-}" ]] && SKILLS_ACTION="$1" && shift
+                           SKILLS_ARGS=("$@"); set -- ;;
+        models)            MODE="models"; shift ;;
+        test)              MODE="test"; shift ;;
+        init)              MODE="init"; shift ;;
+        doctor)            MODE="doctor"; shift ;;
+        usage)             MODE="usage"; shift ;;
+        explain)           MODE="explain"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift ;;
+        config)            MODE="config"; shift; CONFIG_ACTION="${1:-show}"; [[ $# -gt 0 ]] && shift
+                           CONFIG_ARGS=("$@"); set -- ;;
+        session)           MODE="session"; shift; SESSION_ACTION="${1:-list}"; [[ $# -gt 0 ]] && shift
+                           SESSION_NAME="${1:-default}"; [[ $# -gt 0 ]] && shift ;;
+        prompt)            MODE="prompt"; shift; PROMPT_ACTION="${1:-list}"; [[ $# -gt 0 ]] && shift
+                           PROMPT_ARGS=("$@"); set -- ;;
+        memory)            MODE="memory"; shift; MEMORY_ARGS=("$@"); set -- ;;
+        plugins)           MODE="plugins"; shift; PLUGIN_ARGS=("$@"); set -- ;;
+        mcp)               MODE="mcp"; shift; MCP_ACTION="${1:-list}"; [[ $# -gt 0 ]] && shift
+                           MCP_ARGS=("$@"); set -- ;;
+        perms)             MODE="perms"; shift; GRANT_ARGS=("list" "$@"); set -- ;;
+        grant)             MODE="perms"; shift; GRANT_ARGS=("grant" "$@"); set -- ;;
+        revoke)            MODE="perms"; shift; GRANT_ARGS=("revoke" "$@"); set -- ;;
+        grant-system)      MODE="perms"; shift; GRANT_ARGS=("system"); MODE_SET=1; set -- ;;
+        protect|backup)    MODE="recover"; RECOVER_ACTION="protect"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        recover)           MODE="recover"; RECOVER_ACTION="recover"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        verify)            MODE="recover"; RECOVER_ACTION="verify"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        salvage)           MODE="recover"; RECOVER_ACTION="salvage"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        backups)           MODE="recover"; RECOVER_ACTION="backups"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        backups-prune)     MODE="recover"; RECOVER_ACTION="backups-prune"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        backups-gc)        MODE="recover"; RECOVER_ACTION="backups-gc"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        backups-diff)      MODE="recover"; RECOVER_ACTION="backups-diff"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        verify-all)        MODE="recover"; RECOVER_ACTION="verify-all"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        recover-all)       MODE="recover"; RECOVER_ACTION="recover-all"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        protect-smart)     MODE="recover"; RECOVER_ACTION="protect-smart"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        recover-report)    MODE="recover"; RECOVER_ACTION="recover-report"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        recover-audit-verify) MODE="recover"; RECOVER_ACTION="recover-audit-verify"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        reconstruct)       MODE="recover"; RECOVER_ACTION="reconstruct"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        protect-hard)      MODE="recover"; RECOVER_ACTION="protect-hard"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        encrypt-backup)    MODE="recover"; RECOVER_ACTION="encrypt"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        decrypt-backup)    MODE="recover"; RECOVER_ACTION="decrypt"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        recover-test)      MODE="recover"; RECOVER_ACTION="recover-test"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        protect-watch)     MODE="watch"; shift; WATCH_ARGS=("$@"); set -- ;;
+        protect-schedule)  MODE="schedule"; shift; RECOVER_ARGS=("$@"); set -- ;;
+        recover-server)    MODE="recover-server"; shift ;;
+        --resume)          MODE="resume"; shift; RESUME_NAME="${1:-default}"; [[ $# -gt 0 ]] && shift ;;
+        --provider)        need_value "$1" "${2:-}"; PROVIDER="$2"; shift 2 ;;
+        --session)         need_value "$1" "${2:-}"; OC_SESSION="$2"; shift 2 ;;
+        --no-failover)     FAILOVER=0; shift ;;
+        -m|--model)        need_value "$1" "${2:-}"; MODEL="$2"; shift 2 ;;
+        -p|--prompt)       need_value "$1" "${2:-}"; PROMPT="$2"; shift 2 ;;
+        -s|--system)       need_value "$1" "${2:-}"; SYSTEM="$2"; shift 2 ;;
+        -f|--file)         need_value "$1" "${2:-}"; INPUT_FILE="$2"; shift 2 ;;
+        --output)          need_value "$1" "${2:-}"; OUTPUT_FILE="$2"; shift 2 ;;
+        --max-tokens)      need_value "$1" "${2:-}"; MAX_TOKENS="$2"; shift 2 ;;
+        --temperature)     need_value "$1" "${2:-}"; TEMPERATURE="$2"; shift 2 ;;
+        --top-p)           need_value "$1" "${2:-}"; TOP_P="$2"; shift 2 ;;
+        --port)            need_value "$1" "${2:-}"; [[ "$2" =~ ^[0-9]+$ ]] || die "--port must be a port number"
+                           AI_SERVER_PORT="$2"; shift 2 ;;
+        --agent-max-iter)  need_value "$1" "${2:-}"; AGENT_MAX_ITER="$2"; shift 2 ;;
+        --stream)          STREAM=1; shift ;;
+        --execute)         EXECUTE=1; shift ;;
+        --json)            JSON_OUT=1; shift ;;
+        --dry-run)         DRY_RUN=1; shift ;;
+        --command-only)    COMMAND_ONLY=1; shift ;;
+        -v|--version)      echo "ai $VERSION"; exit 0 ;;
+        -h|--help)         usage; exit 0 ;;
+        --)                shift; EXTRA_PROMPT_WORDS+=("$@"); set -- ;;
+        -*)                die "unknown option: $1 (see ai --help)" ;;
+        *)                 EXTRA_PROMPT_WORDS+=("$1"); shift ;;
     esac
 done
 
+if [[ ${#EXTRA_PROMPT_WORDS[@]} -gt 0 ]]; then
+    joined="$(printf '%s ' "${EXTRA_PROMPT_WORDS[@]}")"
+    PROMPT="${PROMPT:+$PROMPT }${joined% }"
+fi
+
+# Numeric flags must be valid before they reach the model.
+[[ "$MAX_TOKENS" =~ ^[0-9]+$ ]] || die "--max-tokens must be a positive integer"
+[[ "$AGENT_MAX_ITER" =~ ^[0-9]+$ ]] || die "--agent-max-iter must be a positive integer"
+[[ "$TEMPERATURE" =~ ^[0-9]*\.?[0-9]+$ ]] || die "--temperature must be a number"
+[[ "$TOP_P" =~ ^[0-9]*\.?[0-9]+$ ]] || die "--top-p must be a number"
+
+# Attach a file to the prompt.
+if [[ -n "$INPUT_FILE" ]]; then
+    [[ -f "$INPUT_FILE" ]] || die "file not found: $INPUT_FILE"
+    [[ -r "$INPUT_FILE" ]] || die "file not readable: $INPUT_FILE"
+    PROMPT="${PROMPT:+$PROMPT$'\n\n'}"$'\n\n'"[Attached file: $INPUT_FILE]"$'\n'"$(cat "$INPUT_FILE")"
+fi
+
+# ---------------------------------------------------------------------------
+# Command implementations
+# ---------------------------------------------------------------------------
+run_chat() {
+    local history="$1"
+    local name="$SESSION_NAME"
+    local user_input response
+    echo "ai chat — Ctrl+C or Ctrl+D to exit. Session: $name"
+    while true; do
+        printf 'You: '
+        if ! IFS= read -r user_input; then
+            echo
+            break
+        fi
+        user_input="$(printf '%s' "$user_input" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        [[ -z "$user_input" ]] && continue
+        if [[ "$user_input" == "/exit" || "$user_input" == "/quit" ]]; then
+            break
+        fi
+        printf 'AI: '
+        if is_cloud; then
+            response="$(call_engine "$user_input" "$MAX_TOKENS" "$history" "$SYSTEM")"
+            echo "$response"
+        else
+            server_is_ready || start_server_if_needed || true
+            response="$(call_engine "$user_input" "$MAX_TOKENS" "$history" "$SYSTEM")"
+            echo "$response"
+        fi
+        history="${history}User: ${user_input}"$'\n'"Assistant: ${response}"$'\n'
+        printf '%s' "$history" | "$PYTHON" "$HELPER" save "$name" >/dev/null 2>&1 || true
+    done
+    echo "Session saved as '$name' (resume with: ai --resume $name)."
+}
+
+run_agent() {
+    local task="$1" max_iter="$2"
+    local context response cmd output last_cmd="" iter=0 skills_loaded=""
+    [[ -z "$task" ]] && die 'usage: ai agent "task description"'
+    echo "Agent started: $task"
+    echo "-------------------------------------------"
+    context="Task: $task"
+    while [[ "$iter" -lt "$max_iter" ]]; do
+        iter=$((iter + 1))
+        response="$(call_engine "$context" 400 "" "$LINUX_SYSTEM_PROMPT")"
+        # A model that answers immediately usually did nothing: only trust
+        # TASK_COMPLETE when at least one command has already succeeded.
+        if [[ "$response" == *TASK_COMPLETE* ]]; then
+            if [[ "$iter" == "1" ]]; then
+                echo "The model claims the task is already done, but no command ran."
+                echo "Rephrase the task, or run: ai --command-only \"$task\""
+                break
+            fi
+            echo "Task complete."
+            break
+        fi
+        # The model may ask to load a skill instead of proposing a command.
+        if [[ "$response" =~ LOAD_SKILL[[:space:]]+([A-Za-z0-9._-]+) ]]; then
+            skill_name="${BASH_REMATCH[1]}"
+            if [[ " $skills_loaded " == *" $skill_name "* ]]; then
+                # Already loaded: repeating it must not burn an iteration.
+                echo "[$iter] skill '$skill_name' is already loaded; asking for a command"
+                context="${context}"$'\n\n'"Skill '$skill_name' is already loaded above. Reply now with ONE bash command in a \`\`\`bash block, or TASK_COMPLETE."
+                continue
+            fi
+            skill_body="$("$PYTHON" "$HELPER" skills show "$skill_name" 2>/dev/null || true)"
+            if [[ -n "$skill_body" ]]; then
+                echo "[$iter] loaded skill: $skill_name"
+                context="${context}"$'\n\n'"=== SKILL: ${skill_name} ==="$'\n'"${skill_body}"$'\n'"=== END SKILL ==="$'\n\n'"Now reply with ONE bash command in a \`\`\`bash block that starts the check, or TASK_COMPLETE."
+                skills_loaded="$skills_loaded $skill_name"
+            else
+                context="${context}"$'\n\n'"No such skill: $skill_name. Reply with a bash command instead."
+            fi
+            continue
+        fi
+        cmd="$(printf '%s' "$response" | extract_command)"
+        if [[ -z "${cmd//[[:space:]]/}" ]]; then
+            echo "No command proposed; stopping."
+            echo "$response" | head -5
+            break
+        fi
+        echo "[$iter] \$ $cmd"
+        if [[ "$cmd" == "${last_cmd:-}" ]]; then
+            echo "  (the model repeated the same command; stopping)"
+            break
+        fi
+        last_cmd="$cmd"
+        if [[ "$DRY_RUN" == "1" ]]; then
+            echo "  (dry-run: not executed)"
+            output="(not executed: dry-run)"
+        else
+            output="$(bash -c "$cmd" 2>&1 | summarize_output)" || true
+            echo "$output"
+        fi
+        context="${context}"$'\n\n'"[Command: $cmd]"$'\n'"[Output: $output]"
+    done
+    echo "-------------------------------------------"
+    echo "Agent finished after $iter step(s)."
+}
+
 run_linux_agent() {
-    local task="$1"
-    local max_iter="${2:-15}"
-    local context
-    context="$("$PYTHON" - "$LIB_DIR" "$PROMPT" <<'PY'
+    local task="$1" max_iter="$2"
+    local context response cmd output help_text last_cmd="" iter=0
+    [[ -z "$task" ]] && die 'usage: ai linux "task"'
+    context="$("$PYTHON" - "$LIB_DIR" "$task" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 from linux_expert import build_linux_context
-task = sys.argv[2] if len(sys.argv) > 2 else ""
-print(build_linux_context(task))
+print(build_linux_context(sys.argv[2]))
 PY
 )"
-
-    local response cmd output help_text
-    local iter=0
-    echo "Linux Expert Agent started. Task: $task"
+    echo "Linux expert agent: $task"
     echo "-------------------------------------------"
     while [[ "$iter" -lt "$max_iter" ]]; do
-        iter="$((iter + 1))"
-        response="$(call_engine "$context" 12 "" "$LINUX_SYSTEM_PROMPT")"
-        if printf '%s' "$response" | grep -qi "TASK_COMPLETE"; then
+        iter=$((iter + 1))
+        response="$(call_engine "$context" 400 "" "$LINUX_SYSTEM_PROMPT")"
+        # A model that answers immediately usually did nothing: only trust
+        # TASK_COMPLETE when at least one command has already succeeded.
+        if [[ "$response" == *TASK_COMPLETE* ]]; then
+            if [[ "$iter" == "1" ]]; then
+                echo "The model claims the task is already done, but no command ran."
+                echo "Rephrase the task, or run: ai --command-only \"$task\""
+                break
+            fi
             echo "Task complete."
             break
         fi
         cmd="$(printf '%s' "$response" | extract_command)"
         if [[ -z "${cmd//[[:space:]]/}" ]]; then
+            echo "No command proposed; stopping."
             break
         fi
-        echo "[$iter] $ $cmd"
-        output="$(bash -c "$cmd" 2>&1 | summarize_output)" || true
-        echo "$output" | head -40
-        # If the model asked for tool docs, fetch and inject them
-        help_text="$("$PYTHON" "$HELPER" help "$response")"
-        if [[ -n "$help_text" ]]; then
-            echo "--- tool help ---"
-            echo "$help_text" | head -20
-            context="$context
-
-[Tool help]
-$help_text"
+        echo "[$iter] \$ $cmd"
+        if [[ "$cmd" == "${last_cmd:-}" ]]; then
+            echo "  (the model repeated the same command; stopping)"
+            break
         fi
-        context="$context
-
-[Response: $response]
-[Command: $cmd]
-[Output: $output]"
+        last_cmd="$cmd"
+        if [[ "$DRY_RUN" == "1" ]]; then
+            echo "  (dry-run: not executed)"
+            output="(not executed: dry-run)"
+        else
+            output="$(bash -c "$cmd" 2>&1 | summarize_output)" || true
+            echo "$output"
+        fi
+        help_text="$("$PYTHON" "$HELPER" help "$response" 2>/dev/null || true)"
+        [[ -n "$help_text" ]] && context="${context}"$'\n\n'"[Tool help]"$'\n'"$help_text"
+        context="${context}"$'\n\n'"[Command: $cmd]"$'\n'"[Output: $output]"
     done
     echo "-------------------------------------------"
-    echo "Linux Expert Agent finished after $iter step(s)."
+    echo "Linux agent finished after $iter step(s)."
 }
 
-summarize_output() {
-    "$PYTHON" "$HELPER" summarize
+cmd_python_block() {
+    # Run a python snippet from the repo with LIB_DIR on sys.path.
+    "$PYTHON" - "$LIB_DIR" "$@"
 }
 
-if [[ "$MODE" == "chat" ]]; then
-    start_server_if_needed
-    run_chat
-    exit 0
-fi
-
-if [[ "$MODE" == "agent" ]]; then
-    start_server_if_needed
-    run_agent "$PROMPT" "$AGENT_MAX_ITER"
-    exit 0
-fi
-
-if [[ "$MODE" == "linux" ]]; then
-    start_server_if_needed
-    run_linux_agent "$PROMPT" "$AGENT_MAX_ITER"
-    exit 0
-fi
-
-if [[ "$MODE" == "serve" ]]; then
-    exec "$PYTHON" "$SERVER" --model "$MODEL" --port "${AI_SERVER_PORT:-8787}"
-fi
-
-if [[ "$MODE" == "stop" ]]; then
-    "$PYTHON" -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; print('Stopped' if ai_client.shutdown() else 'Server not running')"
-    exit 0
-fi
-
-if [[ "$MODE" == "test" ]]; then
-    # Find the test suite: repo copy first, then installed location.
-    TEST_DIR="$LIB_DIR/tests"
-    if [[ ! -d "$TEST_DIR" && -d "$LIB_DIR/../tests" ]]; then
-        TEST_DIR="$LIB_DIR/../tests"
-    fi
-    if [[ ! -d "$TEST_DIR" ]]; then
-        for candidate in "$PWD/tests" "$PWD/../tests" "$PWD"; do
-            if [[ -d "$candidate" ]]; then TEST_DIR="$candidate"; break; fi
-        done
-    fi
-    "$PYTHON" -m pytest -q "$TEST_DIR"
-    exit $?
-fi
-
-if [[ "$MODE" == "auto" ]]; then
-    "$PYTHON" - "$LIB_DIR" "$PROMPT" "$AUTO_STEPS" "$PROVIDER" "$MODEL" <<'PY'
-import os
-import sys
-sys.path.insert(0, sys.argv[1])
-from autopilot import run_autopilot
-goal = sys.argv[2]
-steps = int(sys.argv[3])
-provider = sys.argv[4]
-model = sys.argv[5]
-
-def on_step(step):
-    status = "OK" if step.ok else "FAIL"
-    print(f"[{step.number}] {status} $ {step.command or step.error}", flush=True)
-    if step.output:
-        print("  " + step.output[:200].replace("\n", "\n  "), flush=True)
-
-if provider == "opencode" or model.startswith("opencode/"):
-    from opencode_provider import generate as gen
-    generate = lambda p, system="": gen(p, model=model, system=system)
-else:
-    from ai_engine import batch_generate
-    generate = lambda p, system="": batch_generate(model, p, 80, 0.8, 0.95)
-
-result = run_autopilot(goal, generate, max_steps=steps, on_step=on_step, checkpoint_file=os.environ.get('AI_CHECKPOINT_FILE'), provider=provider, model=model)
-print("\n" + result.summary)
-PY
-    exit 0
-fi
-
-if [[ "$MODE" == "mcp" ]]; then
-    "$PYTHON" - "$LIB_DIR" "$MCP_ACTION" "$MCP_SERVER" "$MCP_TOOL" "$MCP_ARGS" <<'PY'
+case "$MODE" in
+    chat)
+        start_server_if_needed || true
+        run_chat ""
+        ;;
+    resume)
+        HISTORY="$("$PYTHON" "$HELPER" load "$RESUME_NAME")"
+        if [[ -n "$HISTORY" ]]; then
+            echo "Resumed session '$RESUME_NAME'."
+        else
+            echo "Session '$RESUME_NAME' not found — starting a new one."
+        fi
+        start_server_if_needed || true
+        run_chat "$HISTORY"
+        ;;
+    agent)
+        start_server_if_needed || true
+        run_agent "$PROMPT" "$AGENT_MAX_ITER"
+        ;;
+    linux)
+        start_server_if_needed || true
+        run_linux_agent "$PROMPT" "$AGENT_MAX_ITER"
+        ;;
+    skills)
+        if [[ -z "$SKILLS_ACTION" ]]; then
+            "$PYTHON" "$HELPER" skills list
+            exit $?
+        fi
+        if [[ "$SKILLS_ACTION" == "run" || "$SKILLS_ACTION" == "use" ]]; then
+            # Load the skill and hand it to the model together with the task.
+            name="${SKILLS_ARGS[0]:-}"
+            [[ -z "$name" ]] && die 'usage: ai skills run <name> "task"'
+            body="$("$PYTHON" "$HELPER" skills show "$name")" || exit 1
+            rest_task="${SKILLS_ARGS[*]:1}"
+            if [[ -z "${rest_task//[[:space:]]/}" ]]; then
+                echo "Loaded skill '$name' (no task given, nothing to do)."
+                echo "Usage: ai skills run $name \"what should I do?\""
+                exit 0
+            fi
+            start_server_if_needed || true
+            if is_cloud; then
+                call_engine "${body}"$'\n\n'"Task: ${rest_task}" "$MAX_TOKENS" "" "$SYSTEM"
+            else
+                call_engine "${body}"$'\n\n'"Task: ${rest_task}" "$MAX_TOKENS" "" "$SYSTEM"
+            fi
+            exit $?
+        fi
+        "$PYTHON" "$HELPER" skills "$SKILLS_ACTION" "${SKILLS_ARGS[@]}"
+        exit $?
+        ;;
+    serve)
+        exec "$PYTHON" "$SERVER" --model "$MODEL" --port "${AI_SERVER_PORT:-8787}"
+        ;;
+    stop)
+        "$PYTHON" -c "import sys; sys.path.insert(0, '$LIB_DIR'); import ai_client; print('Stopped' if ai_client.shutdown() else 'Server not running')"
+        ;;
+    cache)
+        if [[ "$CACHE_ACTION" == "clear" ]]; then
+            curl -fsS -X POST "$(server_url)/cache/clear" 2>/dev/null || echo "Server not running"
+        else
+            curl -fsS "$(server_url)/cache" 2>/dev/null || echo "Server not running"
+        fi
+        ;;
+    test)
+        TEST_DIR="$LIB_DIR/tests"
+        [[ -d "$TEST_DIR" ]] || TEST_DIR="$PWD/tests"
+        [[ -d "$TEST_DIR" ]] || die "test directory not found"
+        "$PYTHON" -m pytest -q "$TEST_DIR"
+        ;;
+    doctor)
+        "$PYTHON" - "$LIB_DIR" "$JSON_OUT" <<'PY'
 import json, sys
-sys.path.insert(0, sys.argv[1])
-import mcp_client as mcp
-action, server, tool, args_raw = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
-if action in ("list", "ls"):
-    servers = mcp.list_servers()
-    if not servers:
-        print("No MCP servers configured.")
-        print(f"Config: {mcp.MCP_CONFIG}")
-        print('Example: {"servers":{"fs":{"command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","/root"]}}}')
-    for name in servers:
-        print(f"\n[{name}]")
-        try:
-            client = mcp.get_client(name)
-            client.initialize()
-            tools = client.list_tools()
-            for t in tools:
-                desc = str(t.get("description", ""))[:60]
-                print(f"  {t.get('name')}: {desc}")
-        except Exception as exc:  # noqa: BLE001
-            print(f"  error: {exc}")
-elif action == "add":
-    name = server
-    if not name:
-        print("Usage: ai mcp add <name> <command> [args...] or <name> --url <url>")
-        sys.exit(1)
-    if args_raw == "--url":
-        print("Configured:", mcp.add_server(name, url=tool))
-    else:
-        print("Configured:", mcp.add_server(name, command=tool, args=[a for a in args_raw.split() if a]))
-elif action == "call":
-    if not server or not tool:
-        print("Usage: ai mcp call <server> <tool> '{\"arg\":\"value\"}'")
-        sys.exit(1)
-    try:
-        args = json.loads(args_raw) if args_raw else {}
-    except ValueError:
-        print("Error: arguments must be valid JSON")
-        sys.exit(1)
-    try:
-        client = mcp.get_client(server)
-        client.initialize()
-        result = client.call_tool(tool, args)
-        for item in result.get("content", []):
-            print(item.get("text", ""))
-    except Exception as exc:  # noqa: BLE001
-        print(f"Error: {exc}")
-        sys.exit(1)
-else:
-    print("Usage: ai mcp [list|add|call] ...")
-PY
-    exit 0
-fi
-
-if [[ "$MODE" == "swarm" ]]; then
-    "$PYTHON" - "$LIB_DIR" "$PROMPT" "$SWARM_TASKS" <<'PY'
-import sys
-sys.path.insert(0, sys.argv[1])
-from swarm import run_swarm
-from opencode_provider import generate as oc_generate
-result = run_swarm(
-    sys.argv[2],
-    lambda p: oc_generate(p, model="opencode/hy4-flash-free"),
-    max_tasks=int(sys.argv[3]),
-    workers=int(sys.argv[3]),
-)
-if result.get("error") and "limit" in result["error"].lower():
-    from rate_limit import reset_in_seconds
-    hrs = reset_in_seconds() // 3600
-    print(f"[swarm] Free models hit limit (~{hrs}h left). Using local model.", file=sys.stderr)
-    from ai_engine import batch_generate
-    result = run_swarm(
-        sys.argv[2],
-        lambda p: batch_generate("Qwen/Qwen2.5-0.5B-Instruct", p, 80, 0.8, 0.95),
-        max_tasks=int(sys.argv[3]),
-        workers=2,
-    )
-print(result.get("error") or result.get("summary", ""))
-PY
-    exit 0
-fi
-
-if [[ "$MODE" == "prompt" ]]; then
-    "$PYTHON" - "$LIB_DIR" "$PROMPT_ACTION" "$PROMPT_NAME" "${PROMPT_ARGS[@]}" <<'PY'
-import sys
-sys.path.insert(0, sys.argv[1])
-from prompts import delete_prompt, list_prompts, load_prompt, render, save_prompt
-action, name = sys.argv[2], sys.argv[3]
-args = sys.argv[4:]
-if action in ("list", "ls"):
-    items = list_prompts()
-    if not items:
-        print("No saved prompts.")
-    for item in items:
-        print(f"  {item['name']}: {item['template'][:80]}")
-elif action == "save":
-    if not name:
-        print("Usage: ai prompt save <name> <template>")
-    else:
-        print("Saved:", save_prompt(name, " ".join(args)))
-elif action == "show":
-    text = load_prompt(name)
-    print(text if text is not None else f"Prompt '{name}' not found")
-elif action in ("delete", "rm"):
-    print("Deleted:" if delete_prompt(name) else "Not found:", name)
-elif action == "run":
-    text = load_prompt(name)
-    if text is None:
-        print(f"Prompt '{name}' not found")
-        sys.exit(1)
-    variables = {}
-    for arg in args:
-        if "=" in arg:
-            k, v = arg.split("=", 1)
-            variables[k] = v
-    print(render(text, variables))
-else:
-    print("Usage: ai prompt [list|save|show|delete|run] [name] [args...]")
-PY
-    exit 0
-fi
-
-# Append attached file content to the prompt.
-if [[ -n "$INPUT_FILE" ]]; then
-    if [[ -f "$INPUT_FILE" ]]; then
-        PROMPT="${PROMPT:-}"$'\n\n'"[Attached file: $INPUT_FILE]"$'\n'"$(cat "$INPUT_FILE")"
-    else
-        echo "Error: file not found: $INPUT_FILE" >&2
-        exit 2
-    fi
-fi
-
-if [[ "$MODE" == "reconstruct" ]]; then
-    [[ -z "$RECON_SRC" ]] && { echo "Usage: ai reconstruct <src> [dst] [ai]" >&2; exit 2; }
-    if [[ -n "$RECON_DST" ]]; then "$PYTHON" "$HELPER" reconstruct "$RECON_SRC" "$RECON_DST" "$RECON_AI"; else "$PYTHON" "$HELPER" reconstruct "$RECON_SRC"; fi; exit 0
-fi
-if [[ "$MODE" == "recover-server" ]]; then
-    exec "$PYTHON" "$LIB_DIR/recover_mcp_server.py"
-fi
-
-if [[ "$MODE" == "protect-smart" ]]; then
-    "$PYTHON" "$HELPER" protect-smart "$PROTECT_SMART"; exit 0
-fi
-
-if [[ "$MODE" == "protect-hard" ]]; then
-    if [[ -n "${PROTECT_HARD_KEEP:-}" ]]; then "$PYTHON" "$HELPER" protect-hard "$PROTECT_HARD" "$PROTECT_HARD_KEEP"; else "$PYTHON" "$HELPER" protect-hard "$PROTECT_HARD"; fi
-    exit 0
-fi
-if [[ "$MODE" == "protect-watch" ]]; then
-    "$PYTHON" - "$LIB_DIR" "$WATCH_PATH" "$WATCH_INTERVAL" "$WATCH_KEEP" "$WATCH_PASSWORD" "$WATCH_ENCRYPTED_DIR" "$WATCH_PASSWORD_ENV" <<'PY'
-import sys
-sys.path.insert(0, sys.argv[1])
-import recover_advanced as ra
-path, interval, keep, password, encrypted_dir, password_env = sys.argv[2], float(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6], sys.argv[7]
-print(f"Watching {path} (interval={interval}s keep={keep}; hardlink + retention" + (" + encryption" if password or __import__('os').environ.get(password_env) else "") + "; Ctrl+C to stop)...", flush=True)
-try:
-    ra.watch(path, interval=interval, once=False, keep=keep, encrypt_password=password or None, encrypted_dir=encrypted_dir or None, password_env=password_env)
-except KeyboardInterrupt:
-    print("Stopped.")
-PY
-    exit 0
-fi
-if [[ "$MODE" == "protect-schedule" ]]; then
-    # Emits a cron schedule; protect-watch is also a self-scheduling poller.
-    printf '%s %s protect-watch %s\n' "$PROTECT_SCHEDULE_CRON" "$0" "$(printf '%q' "$PROTECT_SCHEDULE_PATH")"
-    exit 0
-fi
-if [[ "$MODE" == "encrypt-backup" ]]; then
-    "$PYTHON" "$HELPER" encrypt "$ENC_SRC" "$ENC_PW" "$ENC_DST"; exit 0
-fi
-if [[ "$MODE" == "decrypt-backup" ]]; then
-    "$PYTHON" "$HELPER" decrypt "$DEC_SRC" "$DEC_PW" "$DEC_DST"; exit 0
-fi
-if [[ "$MODE" == "recover-test" ]]; then
-    RECOVER_TEST_STATUS=0
-    if [[ "${RECOVER_TEST_FULL:-0}" == "1" ]]; then
-        "$PYTHON" "$HELPER" recover-test --full "$RECOVER_TEST_DIR" || RECOVER_TEST_STATUS=$?
-    else
-        "$PYTHON" "$HELPER" recover-test "$RECOVER_TEST_DIR" || RECOVER_TEST_STATUS=$?
-    fi
-    exit "$RECOVER_TEST_STATUS"
-fi
-
-if [[ "$MODE" == "backups-prune" ]]; then
-    "$PYTHON" "$HELPER" backups-prune "$BACKUPS_PRUNE_PATH" "$BACKUPS_KEEP"; exit 0
-fi
-if [[ "$MODE" == "backups-gc" ]]; then
-    "$PYTHON" "$HELPER" backups-gc "${BACKUPS_GC_ROOT:-}" "$BACKUPS_KEEP"; exit 0
-fi
-if [[ "$MODE" == "backups-diff" ]]; then
-    [[ -z "$BACKUPS_DIFF_PATH" ]] && { echo "Usage: ai backups-diff <path> [left] [right]" >&2; exit 2; }
-    "$PYTHON" "$HELPER" backups-diff "$BACKUPS_DIFF_PATH" "${BACKUPS_LEFT:-}" "$BACKUPS_RIGHT"; exit 0
-fi
-if [[ "$MODE" == "recover-audit-verify" ]]; then
-    if [[ -n "${RECOVER_AUDIT_PATH:-}" ]]; then "$PYTHON" "$HELPER" recover-audit-verify "$RECOVER_AUDIT_PATH"; else "$PYTHON" "$HELPER" recover-audit-verify; fi
-    exit $?
-fi
-
-if [[ "$MODE" == "recover-report" ]]; then
-    "$PYTHON" "$HELPER" recover-report "${RECOVER_REPORT_PATH:-}" "${RECOVER_REPORT_LIMIT:-}"; exit 0
-fi
-
-if [[ "$MODE" == "verify-all" ]]; then
-    "$PYTHON" "$HELPER" verify-all "$VERIFY_ALL_PATH"; exit 0
-fi
-if [[ "$MODE" == "recover-all" ]]; then
-    "$PYTHON" "$HELPER" recover-all "$RECOVER_ALL_PATH"; exit 0
-fi
-
-if [[ "$MODE" == "protect" ]]; then
-    [[ -z "$PROTECT_PATH" ]] && { echo "Usage: ai protect <path> [--keep N]" >&2; exit 2; }
-    if [[ -n "${PROTECT_KEEP:-}" ]]; then "$PYTHON" "$HELPER" protect "$PROTECT_PATH" "$PROTECT_KEEP"; else "$PYTHON" "$HELPER" protect "$PROTECT_PATH"; fi
-    exit 0
-fi
-if [[ "$MODE" == "recover" ]]; then
-    [[ -z "$RECOVER_PATH" ]] && { echo "Usage: ai recover <path> [version]" >&2; exit 2; }
-    if [[ -n "$RECOVER_VERSION" ]]; then "$PYTHON" "$HELPER" recover "$RECOVER_PATH" "$RECOVER_VERSION"; else "$PYTHON" "$HELPER" recover "$RECOVER_PATH"; fi
-    exit 0
-fi
-if [[ "$MODE" == "verify" ]]; then
-    [[ -z "$VERIFY_PATH" ]] && { echo "Usage: ai verify <path>" >&2; exit 2; }
-    "$PYTHON" "$HELPER" verify "$VERIFY_PATH"; exit 0
-fi
-if [[ "$MODE" == "salvage" ]]; then
-    [[ -z "$SALVAGE_SRC" || -z "$SALVAGE_DST" ]] && { echo "Usage: ai salvage <src> <dst>" >&2; exit 2; }
-    "$PYTHON" "$HELPER" salvage "$SALVAGE_SRC" "$SALVAGE_DST"; exit 0
-fi
-if [[ "$MODE" == "backups" ]]; then
-    "$PYTHON" "$HELPER" backups "$BACKUPS_PATH"; exit 0
-fi
-
-if [[ "$MODE" == "grant" ]]; then
-    [[ -z "$GRANT_PATH" ]] && { echo "Usage: ai grant <path> [read|write|all]" >&2; exit 2; }
-    "$PYTHON" "$HELPER" perms grant "$GRANT_PATH" "$GRANT_KIND"; exit 0
-fi
-if [[ "$MODE" == "revoke" ]]; then
-    [[ -z "$REVOKE_PATH" ]] && { echo "Usage: ai revoke <path>" >&2; exit 2; }
-    "$PYTHON" "$HELPER" perms revoke "$REVOKE_PATH"; exit 0
-fi
-if [[ "$MODE" == "grant-system" ]]; then
-    "$PYTHON" "$HELPER" perms system; exit 0
-fi
-if [[ "$MODE" == "perms" ]]; then
-    "$PYTHON" "$HELPER" perms "$PERMS_ACTION" "$PERMS_PATH" "$PERMS_KIND"; exit 0
-fi
-
-if [[ "$MODE" == "plugins" ]]; then
-    if [[ "${PLUGIN_ACTION:-list}" == "run" ]]; then
-        "$PYTHON" "$HELPER" plugins run "$PLUGIN_NAME" "${PLUGIN_ARGS[@]}"
-    else
-        "$PYTHON" "$HELPER" plugins list
-    fi
-    exit 0
-fi
-
-if [[ "$MODE" == "any" ]]; then
-    "$PYTHON" "$HELPER" route "$PROMPT"
-    exit 0
-fi
-
-if [[ "$MODE" == "usage" ]]; then
-    "$PYTHON" "$HELPER" usage
-    exit 0
-fi
-
-if [[ "$MODE" == "memory" ]]; then
-    if [[ -n "$MEMORY_TEXT" ]]; then
-        "$PYTHON" "$HELPER" memory "$MEMORY_ACTION" "$MEMORY_TEXT"
-    else
-        "$PYTHON" "$HELPER" memory "$MEMORY_ACTION"
-    fi
-    exit 0
-fi
-
-if [[ "$MODE" == "explain" ]]; then
-    if [[ -z "$EXPLAIN_TARGET" ]]; then
-        echo "Usage: ai explain <command>" >&2; exit 2
-    fi
-    "$PYTHON" "$HELPER" explain "$EXPLAIN_TARGET"
-    exit 0
-fi
-
-if [[ "$MODE" == "config" ]]; then
-    if [[ -n "$CONFIG_VALUE" ]]; then
-        "$PYTHON" "$HELPER" config "$CONFIG_ACTION" "$CONFIG_KEY" "$CONFIG_VALUE"
-    elif [[ -n "$CONFIG_KEY" ]]; then
-        "$PYTHON" "$HELPER" config "$CONFIG_ACTION" "$CONFIG_KEY"
-    else
-        "$PYTHON" "$HELPER" config "$CONFIG_ACTION"
-    fi
-    exit 0
-fi
-
-if [[ "$MODE" == "init" ]]; then
-    "$PYTHON" - "$LIB_DIR" <<'PY'
-import sys
-sys.path.insert(0, sys.argv[1])
-from wizard import run_wizard
-run_wizard()
-PY
-    exit 0
-fi
-
-if [[ "$MODE" == "models" ]]; then
-    "$PYTHON" - "$LIB_DIR" <<'PY'
-import sys
-sys.path.insert(0, sys.argv[1])
-from opencode_provider import is_available, list_models
-print("OpenCode free models (cost: $0):")
-print("-" * 40)
-for m in list_models():
-    print(f"  {m}")
-print("-" * 40)
-print("CLI available:", "yes" if is_available() else "no")
-print("\nUse: ai -m <model> --provider opencode \"prompt\"")
-
-from blockrun_provider import list_models as br_models
-print("\nBlockRun free models (cost: $0, no key):")
-print("-" * 40)
-for m in br_models():
-    print(f"  blockrun/{m}")
-print("-" * 40)
-print("\nUse: ai -m blockrun/<model> --provider blockrun \"prompt\"")
-PY
-    exit 0
-fi
-
-if [[ "$MODE" == "doctor" ]]; then
-    if [[ "${1:-}" == "--json" || "${JSON:-0}" == "1" ]]; then
-        "$PYTHON" - "$LIB_DIR" <<'PY'
-import json, sys
-sys.path.insert(0, sys.argv[1])
-from doctor import run_doctor
-print(json.dumps(run_doctor(), indent=2, ensure_ascii=False))
-PY
-    else
-        "$PYTHON" - "$LIB_DIR" <<'PY'
-import sys
 sys.path.insert(0, sys.argv[1])
 from doctor import run_doctor, format_report
-print(format_report(run_doctor()))
+report = run_doctor()
+if sys.argv[2] == "1":
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+else:
+    print(format_report(report))
 PY
-    fi
-    exit 0
-fi
-
-if [[ "$MODE" == "session" ]]; then
-    "$PYTHON" - "$LIB_DIR" "$SESSION_ACTION" "$SESSION_NAME" <<'PY'
+        ;;
+    models)
+        "$PYTHON" - "$LIB_DIR" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
-from session import list_sessions, load_session, delete_session
+from blockrun_provider import list_models as br_models
+from opencode_provider import FREE_MODELS, is_available
+
+print("OpenCode free models (cost: $0, needs the opencode CLI)")
+print("-" * 52)
+for m in FREE_MODELS:
+    print(f"  {m}")
+print("-" * 52)
+print("opencode CLI installed:", "yes" if is_available() else "no")
+print('Usage: ai -m opencode/big-pickle "your question"')
+print()
+print("BlockRun free models (cost: $0, no key)")
+print("-" * 52)
+for m in br_models():
+    print(f"  blockrun/{m}")
+print("-" * 52)
+print('Usage: ai -m blockrun/nvidia/nemotron-3.5-lightning "your question"')
+PY
+        ;;
+    usage)
+        "$PYTHON" "$HELPER" usage
+        ;;
+    explain)
+        [[ -z "$PROMPT" ]] && die 'usage: ai explain "some command"'
+        "$PYTHON" "$HELPER" explain "$PROMPT"
+        ;;
+    config)
+        "$PYTHON" "$HELPER" config "$CONFIG_ACTION" "${CONFIG_ARGS[@]+"${CONFIG_ARGS[@]}"}"
+        ;;
+    session)
+        "$PYTHON" - "$LIB_DIR" "$SESSION_ACTION" "$SESSION_NAME" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from session import delete_session, list_sessions, load_session
+
 action, name = sys.argv[2], sys.argv[3]
 if action in ("list", "ls"):
     items = list_sessions()
-    if not items:
-        print("No saved sessions.")
+    print("No saved sessions." if not items else "")
     for item in items:
         print(f"  {item['name']}  turns={item['turns']}  {item['updated']}")
 elif action == "show":
@@ -1091,25 +747,102 @@ elif action in ("delete", "rm"):
 else:
     print("Usage: ai session [list|show|delete] [name]")
 PY
-    exit 0
-fi
-
-if [[ "$MODE" == "resume_autopilot" ]]; then
-    "$PYTHON" - "$LIB_DIR" "${RESUME_CHECKPOINT:-}" "${RESUME_STEPS:-12}" "$PROVIDER" "$MODEL" <<'PY'
-import os
+        ;;
+    prompt)
+        "$PYTHON" - "$LIB_DIR" "$PROMPT_ACTION" "${PROMPT_ARGS[@]+"${PROMPT_ARGS[@]}"}" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
-from autopilot import run_autopilot
-from recover_advanced import load_checkpoint
+from prompts import delete_prompt, list_prompts, load_prompt, render, save_prompt
 
-checkpoint_file = sys.argv[2] or os.environ.get('AI_CHECKPOINT_FILE') or os.path.expanduser('~/.ai-cli/checkpoint.json')
-extra_steps = int(sys.argv[3] or '12')
-provider = sys.argv[4]
-model = sys.argv[5]
-saved = load_checkpoint(name='autopilot', checkpoint_file=checkpoint_file)
-if not saved:
-    print(f"No autopilot checkpoint found: {checkpoint_file}", file=sys.stderr)
-    sys.exit(2)
+action = sys.argv[2]
+args = sys.argv[3:]
+if action in ("list", "ls"):
+    items = list_prompts()
+    print("No saved prompts." if not items else "")
+    for item in items:
+        print(f"  {item['name']}: {item['template'][:80]}")
+elif action == "save":
+    if len(args) < 2:
+        print("Usage: ai prompt save <name> <template>", file=sys.stderr)
+        sys.exit(1)
+    print("Saved:", save_prompt(args[0], " ".join(args[1:])))
+elif action == "show":
+    text = load_prompt(args[0] if args else "")
+    print(text if text is not None else "Prompt not found")
+elif action in ("delete", "rm"):
+    print("Deleted:" if delete_prompt(args[0] if args else "") else "Not found")
+elif action == "run":
+    text = load_prompt(args[0] if args else "")
+    if text is None:
+        print("Prompt not found", file=sys.stderr)
+        sys.exit(1)
+    variables = dict(a.split("=", 1) for a in args[1:] if "=" in a)
+    print(render(text, variables))
+else:
+    print("Usage: ai prompt [list|save|show|delete|run] [name] [args...]")
+PY
+        ;;
+    memory)
+        "$PYTHON" "$HELPER" memory "${MEMORY_ARGS[@]+"${MEMORY_ARGS[@]}"}"
+        ;;
+    plugins)
+        "$PYTHON" "$HELPER" plugins "${PLUGIN_ARGS[@]+"${PLUGIN_ARGS[@]}"}"
+        ;;
+    perms)
+        "$PYTHON" "$HELPER" perms "${GRANT_ARGS[@]+"${GRANT_ARGS[@]}"}"
+        ;;
+    recover)
+        "$PYTHON" "$HELPER" "$RECOVER_ACTION" "${RECOVER_ARGS[@]+"${RECOVER_ARGS[@]}"}"
+        ;;
+    recover-server)
+        exec "$PYTHON" "$LIB_DIR/recover_mcp_server.py"
+        ;;
+    schedule)
+        printf '%s %s protect-watch %s\n' "${2:-* * * * *}" "$0" "$(printf '%q' "${1:-.}")"
+        ;;
+    watch)
+        "$PYTHON" - "$LIB_DIR" "${WATCH_ARGS[@]+"${WATCH_ARGS[@]}"}" <<'PY'
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import recover_advanced as ra
+
+args = sys.argv[2:]
+path, interval, keep = ".", 1.0, 10
+password, encrypted_dir = "", ""
+i = 0
+while i < len(args):
+    a = args[i]
+    if a == "--interval" and i + 1 < len(args):
+        interval = float(args[i + 1]); i += 2
+    elif a == "--keep" and i + 1 < len(args):
+        keep = int(args[i + 1]); i += 2
+    elif a == "--encrypt-password" and i + 1 < len(args):
+        password = args[i + 1]; i += 2
+    elif a == "--encrypted-dir" and i + 1 < len(args):
+        encrypted_dir = args[i + 1]; i += 2
+    elif a.startswith("--"):
+        print(f"Unknown option: {a}", file=sys.stderr); sys.exit(2)
+    else:
+        path = a; i += 1
+
+password = password or os.environ.get("AI_WATCH_PASSWORD", "")
+print(f"Watching {path} (every {interval}s, keeping {keep} snapshots). Ctrl+C to stop.", flush=True)
+try:
+    ra.watch(path, interval=interval, once=False, keep=keep,
+             encrypt_password=password or None, encrypted_dir=encrypted_dir or None)
+except KeyboardInterrupt:
+    print("Stopped.")
+PY
+        ;;
+    auto)
+        [[ -z "$PROMPT" ]] && die 'usage: ai auto "task" [steps]'
+        is_cloud || start_server_if_needed || true
+        "$PYTHON" - "$LIB_DIR" "$PROMPT" "$AUTO_STEPS" "$PROVIDER" "$MODEL" <<'PY'
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from autopilot import run_autopilot
+
+goal, steps, provider, model = sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
 
 def on_step(step):
     status = "OK" if step.ok else "FAIL"
@@ -1117,178 +850,218 @@ def on_step(step):
     if step.output:
         print("  " + step.output[:200].replace("\n", "\n  "), flush=True)
 
-provider = saved.get('provider', provider) or provider
-model = saved.get('model', model) or model
 if provider == "opencode" or model.startswith("opencode/"):
     from opencode_provider import generate as gen
     generate = lambda p, system="": gen(p, model=model, system=system)
 else:
-    from ai_engine import batch_generate
-    generate = lambda p, system="": batch_generate(model, p, 80, 0.8, 0.95)
+    from ai_helper import _handle_generate
+    def generate(p, system=""):
+        from ai_client import generate as client_generate, is_ready
+        if is_ready():
+            return client_generate({"prompt": p, "system": system, "max_new_tokens": 400})
+        from ai_engine import batch_generate
+        return batch_generate(model, p, 400, 0.3, 0.95)
 
 result = run_autopilot(
-    saved.get('goal', ''),
-    generate,
-    max_steps=extra_steps,
-    timeout=int(saved.get('timeout', 120) or 120),
-    on_step=on_step,
-    checkpoint_file=checkpoint_file,
-    resume=True,
-    extra_steps=extra_steps,
-    provider=provider,
-    model=model,
+    goal, generate, max_steps=steps, on_step=on_step,
+    checkpoint_file=os.environ.get("AI_CHECKPOINT_FILE"),
+    provider=provider, model=model,
 )
 print("\n" + result.summary)
 sys.exit(0 if result.done else 1)
 PY
-    exit 0
-fi
-
-if [[ "$MODE" == "resume" ]]; then
-    RESUME_HISTORY="$("$PYTHON" - "$LIB_DIR" "$RESUME_NAME" <<'PY'
+        ;;
+    swarm)
+        [[ -z "$PROMPT" ]] && die 'usage: ai swarm "task" [n]'
+        "$PYTHON" - "$LIB_DIR" "$PROMPT" "$SWARM_TASKS" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
-from session import load_session
-data = load_session(sys.argv[2])
-print(data["history"] if data else "")
+from swarm import run_swarm
+from opencode_provider import generate as oc_generate, is_available
+
+topic, n = sys.argv[2], int(sys.argv[3])
+if is_available():
+    result = run_swarm(topic, lambda p: oc_generate(p, model="opencode/hy4-flash-free"),
+                       max_tasks=n, workers=n)
+    if result.get("error") and "limit" in str(result["error"]).lower():
+        from ai_client import generate as client_generate, is_ready
+        if is_ready():
+            result = run_swarm(topic, lambda p: client_generate({"prompt": p, "max_new_tokens": 400}),
+                               max_tasks=n, workers=1)
+else:
+    from ai_client import generate as client_generate, is_ready
+    if not is_ready():
+        print("Swarm needs either the opencode CLI or a running local server (ai serve).", file=sys.stderr)
+        sys.exit(1)
+    result = run_swarm(topic, lambda p: client_generate({"prompt": p, "max_new_tokens": 400}),
+                       max_tasks=n, workers=1)
+print(result.get("error") or result.get("summary", ""))
 PY
-)"
-    if [[ -n "$RESUME_HISTORY" ]]; then
-        echo "Resumed session '$RESUME_NAME'."
-        echo "$RESUME_HISTORY"
-    else
-        echo "Session '$RESUME_NAME' not found — starting fresh."
-    fi
-    MODE="chat"
-    HISTORY_INIT="$RESUME_HISTORY"
-fi
-
-if [[ "$MODE" == "bench" ]]; then
-    "$PYTHON" - "$LIB_DIR" "$BENCH_TOKENS" <<'PY'
-import sys
+        ;;
+    mcp)
+        "$PYTHON" - "$LIB_DIR" "$MCP_ACTION" "${MCP_ARGS[@]+"${MCP_ARGS[@]}"}" <<'PY'
+import json, sys
 sys.path.insert(0, sys.argv[1])
-from bench import run_benchmark, format_result, recent
-entry = run_benchmark(max_new_tokens=int(sys.argv[2]))
-print(format_result(entry))
-print("\nRecent runs:")
-for item in recent(5):
-    print("  " + format_result(item))
-PY
-    exit 0
-fi
+import mcp_client as mcp
 
-if [[ "$MODE" == "shell" ]]; then
-    "$PYTHON" - "$LIB_DIR" "$SHELL_TYPE" "$SHELL_PATH" <<'PY'
-import sys
-sys.path.insert(0, sys.argv[1])
-from shell_integration import generate_shell_file
-path = generate_shell_file(sys.argv[2], sys.argv[3])
-print(f"Generated: {path}")
-print(f"Add to your shell config: source {path}")
-PY
-    exit 0
-fi
-
-if [[ "$MODE" == "kb" ]]; then
-    "$PYTHON" - "$LIB_DIR" "$KB_ACTION" "$KB_PATH" <<'PY'
-import sys
-sys.path.insert(0, sys.argv[1])
-from linux_kb import build_help_index, load_help_index, command_count
 action = sys.argv[2]
-path = sys.argv[3]
+args = sys.argv[3:]
+
+if action in ("list", "ls"):
+    servers = mcp.list_servers()
+    if not servers:
+        print("No MCP servers configured.")
+        print(f"Config: {mcp.MCP_CONFIG}")
+        print('Example: ai mcp add fs npx -y @modelcontextprotocol/server-filesystem /root')
+    for name in servers:
+        print(f"\n[{name}]")
+        try:
+            client = mcp.get_client(name)
+            client.initialize()
+            for tool in client.list_tools():
+                print(f"  {tool.get('name')}: {str(tool.get('description', ''))[:60]}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"  error: {exc}")
+elif action == "add":
+    if len(args) < 2:
+        print("Usage: ai mcp add <name> --url <url> | ai mcp add <name> <command> [args...]", file=sys.stderr)
+        sys.exit(2)
+    name, rest = args[0], args[1:]
+    if rest[0] == "--url":
+        if len(rest) < 2:
+            print("Error: --url needs a value", file=sys.stderr); sys.exit(2)
+        print("Configured:", mcp.add_server(name, url=rest[1]))
+    else:
+        print("Configured:", mcp.add_server(name, command=rest[0], args=rest[1:]))
+elif action == "call":
+    if len(args) < 2:
+        print("Usage: ai mcp call <server> <tool> [json]", file=sys.stderr)
+        sys.exit(2)
+    try:
+        payload = json.loads(args[2]) if len(args) > 2 and args[2] else {}
+    except ValueError:
+        print("Error: arguments must be valid JSON", file=sys.stderr)
+        sys.exit(2)
+    try:
+        client = mcp.get_client(args[0])
+        client.initialize()
+        for item in client.call_tool(args[1], payload).get("content", []):
+            print(item.get("text", ""))
+    except Exception as exc:  # noqa: BLE001
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+else:
+    print("Usage: ai mcp [list|add|call] ...", file=sys.stderr)
+    sys.exit(2)
+PY
+        ;;
+    kb)
+        "$PYTHON" - "$LIB_DIR" "$KB_ACTION" "$KB_PATH" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from linux_kb import build_help_index, command_count, load_help_index
+
+action, path = sys.argv[2], sys.argv[3]
 if action == "build":
     print(f"Building help index for {command_count()} commands ...")
     print("Saved to:", build_help_index(path))
 elif action == "show":
     data = load_help_index(path)
     print(f"Indexed commands: {len(data)}")
-    for name in list(data)[:20]:
+    for name in list(data):
         print(f"  {name}: {data[name]['purpose']}")
 else:
     print("Usage: ai kb build | ai kb show")
 PY
-    exit 0
-fi
+        ;;
+    shell)
+        "$PYTHON" - "$LIB_DIR" "$SHELL_TYPE" "${SHELL_PATH:-$HOME/.ai-cli.sh}" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from shell_integration import generate_shell_file
 
-if [[ "$MODE" == "cache" ]]; then
-    url="${AI_SERVER_URL:-http://127.0.0.1:${AI_SERVER_PORT:-8787}}"
-    if [[ "$CACHE_ACTION" == "clear" ]]; then
-        if command -v curl >/dev/null 2>&1; then
-            curl -fsS -X POST "$url/cache/clear" || echo "Server not running"
-        else
-            "$PYTHON" -c "import sys,urllib.request; sys.path.insert(0, '$LIB_DIR'); import ai_client; urllib.request.urlopen(ai_client.server_url()+'/cache/clear', data=b'{}')" || echo "Server not running"
+path = generate_shell_file(sys.argv[2], sys.argv[3])
+print(path)
+PY
+        echo "Add this to your shell config:" >&2
+        echo "  source ${SHELL_PATH:-$HOME/.ai-cli.sh}" >&2
+        ;;
+    bench)
+        "$PYTHON" - "$LIB_DIR" "$BENCH_TOKENS" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from bench import format_result, recent, run_benchmark
+
+entry = run_benchmark(max_new_tokens=int(sys.argv[2]))
+print(format_result(entry))
+print("\nRecent runs:")
+for item in recent(5):
+    print("  " + format_result(item))
+PY
+        ;;
+    init)
+        "$PYTHON" - "$LIB_DIR" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from wizard import run_wizard
+run_wizard()
+PY
+        ;;
+    generate)
+        # Read the prompt from stdin only when nothing else supplied one.
+        if [[ -z "$PROMPT" && "$STDIN_IS_TTY" == "0" ]]; then
+            STDIN_DATA="$(cat)"
+            # A TTY-less stdin with no data must not block the model call.
+            PROMPT="$STDIN_DATA"
         fi
-    elif command -v curl >/dev/null 2>&1; then
-        curl -fsS "$url/cache" || echo "Server not running"
-    else
-        "$PYTHON" -c "import sys,urllib.request; sys.path.insert(0, '$LIB_DIR'); import ai_client; print(urllib.request.urlopen(ai_client.server_url()+'/cache').read().decode())" || echo "Server not running"
-    fi
-    exit 0
-fi
+        [[ -z "${PROMPT//[[:space:]]/}" ]] && die 'no prompt given. Usage: ai "your question" (or: ai --help)'
 
-if [[ -z "$PROMPT" ]]; then
-    PROMPT="$(cat)"
-fi
+        if [[ "$COMMAND_ONLY" == "1" ]]; then
+            call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM" 1
+            exit 0
+        fi
 
-if [[ -z "$PROMPT" ]]; then
-    echo "Error: no prompt provided. Usage: ai \"your prompt\"" >&2
-    exit 2
-fi
-
-mapfile -t ENGINE_ARGS < <(engine_base_args)
-ENGINE_ARGS+=(--prompt "$PROMPT")
-if [[ -n "$SYSTEM" ]]; then
-    ENGINE_ARGS+=(--system "$SYSTEM")
-fi
-
-if [[ "$COMMAND_ONLY" == "1" ]]; then
-    call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM" 1
-    exit 0
-fi
-
-if [[ "$EXECUTE" == "1" ]]; then
-    response="$(call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM" 1)"
-    if [[ -n "$response" ]]; then
-        if [[ "$DRY_RUN" == "1" ]]; then
-            printf '%s\n' "$response"
-        else
+        if [[ "$EXECUTE" == "1" ]]; then
+            response="$(call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM" 1)"
+            if [[ -z "$response" ]]; then
+                die "the model did not produce a command"
+            fi
+            if [[ "$DRY_RUN" == "1" ]]; then
+                echo "Would run: $response"
+                exit 0
+            fi
+            echo "+ $response" >&2
             bash -c "$response"
+            exit $?
         fi
-    fi
-    exit 0
-fi
 
-# BlockRun free cloud models (no key, no wallet).
-if [[ "$PROVIDER" == "blockrun" || "$MODEL" == blockrun/* ]]; then
-    call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM"
-    exit 0
-fi
+        if is_cloud; then
+            if [[ "$JSON_OUT" == "1" ]]; then
+                # Wrap the cloud answer in the same envelope as the local engine.
+                "$PYTHON" "$HELPER" cloud-json "$(effective_model)" "$PROMPT" "$MAX_TOKENS" \
+                    "$SYSTEM" "$COMMAND_ONLY" "$TEMPERATURE" "$TOP_P" "$OC_SESSION" "$FAILOVER"
+                exit 0
+            fi
+            call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM"
+            exit 0
+        fi
 
-# OpenCode models (explicit --provider or auto-detected from model id).
-if [[ "$PROVIDER" == "opencode" || "$MODEL" == opencode/* ]]; then
-    if ! call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM"; then
-        echo "Error: AI provider request failed." >&2
-        exit 1
-    fi
-    exit 0
-fi
-
-if [[ "$JSON" == "1" ]]; then
-    ENGINE_ARGS+=(--json)
-    exec "$PYTHON" "$ENGINE" "${ENGINE_ARGS[@]}"
-fi
-
-if [[ "$STREAM" == "1" ]]; then
-    ENGINE_ARGS+=(--stream)
-    exec "$PYTHON" "$ENGINE" "${ENGINE_ARGS[@]}"
-fi
-
-# OpenCode models are auto-detected from the model id (no --provider needed).
-
-# Fast path: use the persistent server when available.
-if server_is_running; then
-    call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM"
-    exit 0
-fi
-
-exec "$PYTHON" "$ENGINE" "${ENGINE_ARGS[@]}"
+        # Local: prefer the warm server, fall back to a one-shot engine run.
+        if [[ "$STREAM" == "1" || "$JSON_OUT" == "1" ]]; then
+            if server_is_ready; then
+                call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM"
+            else
+                run_once "$PROMPT"
+            fi
+            exit 0
+        fi
+        if server_is_ready; then
+            call_engine "$PROMPT" "$MAX_TOKENS" "" "$SYSTEM"
+        else
+            run_once "$PROMPT"
+        fi
+        ;;
+    *)
+        die "internal error: unknown mode '$MODE'"
+        ;;
+esac

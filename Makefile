@@ -5,7 +5,8 @@ install:
 
 check:
 	bash -n ai
-	python3 -m py_compile ai_engine.py ai_utils.py
+	bash -n run
+	python3 -m py_compile *.py
 
 test: check
 	python3 -m pip install -q pytest

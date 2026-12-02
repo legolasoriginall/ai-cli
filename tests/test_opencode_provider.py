@@ -32,7 +32,7 @@ def test_extract_text_empty():
 
 def test_is_opencode_model():
     assert oc.is_opencode_model("opencode/big-pickle") is True
-    assert oc.is_opencode_model("Qwen/Qwen2.5-0.5B-Instruct") is False
+    assert oc.is_opencode_model("Qwen/Qwen2.5-1.5B-Instruct") is False
 
 
 def test_free_models_list():

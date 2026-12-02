@@ -6,6 +6,13 @@ installing torch / transformers.
 
 import re
 
+# Lines that introduce an explanation instead of a command.
+_PROSE_PREFIXES = (
+    "certainly", "sure", "here", "the ", "this ", "note", "explanation",
+    "to ", "you ", "i ", "we ", "first", "then", "run", "use ", "output",
+    "it ", "in ", "if ",
+)
+
 
 def build_full_prompt(prompt: str, history: str = "") -> str:
     """Combine a prompt with optional conversation history."""
@@ -14,31 +21,72 @@ def build_full_prompt(prompt: str, history: str = "") -> str:
     return prompt
 
 
+def history_messages(history: str) -> list:
+    """Turn a saved "User:/Assistant:" transcript into chat messages.
+
+    Anything that does not match a known role marker is ignored, so a corrupt
+    session file degrades to "no history" instead of a broken prompt.
+    """
+    messages = []
+    if not history or not history.strip():
+        return messages
+    role = None
+    buffer = []
+    for line in history.splitlines():
+        lowered = line.lower()
+        if lowered.startswith("user:"):
+            if role == "assistant" and buffer:
+                messages.append({"role": "assistant", "content": "\n".join(buffer).strip()})
+            elif role == "user" and buffer:
+                messages.append({"role": "user", "content": "\n".join(buffer).strip()})
+            role, buffer = "user", [line.split(":", 1)[1].strip()]
+        elif lowered.startswith("assistant:"):
+            if role == "user" and buffer:
+                messages.append({"role": "user", "content": "\n".join(buffer).strip()})
+            role, buffer = "assistant", [line.split(":", 1)[1].strip()]
+        elif role is not None:
+            buffer.append(line)
+    if role and buffer:
+        messages.append({"role": role, "content": "\n".join(buffer).strip()})
+    return [m for m in messages if m["content"]]
+
+
 def extract_bash_command(text: str) -> str:
     """Extract a single bash command from model output.
 
-    Order: fenced block -> line starting with '$ ' -> shortest plausible
-    command line -> last non-empty line.
+    Order: fenced block -> line starting with '$ ' -> plausible command line
+    -> last non-empty line. Never returns the surrounding prose.
     """
-    match = re.search(r"```(?:bash)?[ \t]*\r?\n(.*?)```", text, re.DOTALL)
+    if not text:
+        return ""
+    match = re.search(r"```(?:bash|sh|shell|zsh)?[ \t]*\r?\n?(.*?)```", text, re.DOTALL)
     if match:
-        return match.group(1).strip()
+        block = match.group(1).strip()
+        # Drop trailing shell prompt markers that models like to add.
+        return "\n".join(
+            line[2:] if line.startswith("$ ") else line for line in block.splitlines()
+        ).strip()
 
     lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
     if not lines:
-        return text.strip()
+        return ""
 
-    # Prefer a line explicitly marked as a command.
     for line in lines:
         if line.startswith("$ "):
             return line[2:].strip()
 
-    # Prefer a short line that looks like an actual command.
     for line in lines:
-        first = line.split()[0] if line.split() else ""
-        if re.fullmatch(r"[a-zA-Z0-9_./-]+", first) and len(line) < 300:
-            if not line.lower().startswith(("certainly", "here", "the ", "this ", "note", "explanation")):
-                return line
+        tokens = line.split()
+        first = tokens[0] if tokens else ""
+        if not re.fullmatch(r"[a-zA-Z0-9_./-]+", first):
+            continue
+        if line.lower().startswith(_PROSE_PREFIXES):
+            continue
+        # A shell command rarely contains sentence punctuation.
+        if line.count(".") > 2 or line.endswith(("?", "!")):
+            continue
+        if len(line) < 300:
+            return line
 
     return lines[-1].strip()
 
@@ -50,6 +98,20 @@ def command_only_prompt(task: str) -> str:
         "(no explanation, no markdown, no quotes around it) "
         "that accomplishes this task: " + task
     )
+
+
+def command_only_messages() -> list:
+    """Chat-style guard rails for `--command-only` mode."""
+    return [
+        {
+            "role": "system",
+            "content": (
+                "You convert a task into ONE bash command. Reply with a single "
+                "```bash fenced block and nothing else. No explanation, no "
+                "comments unless the command needs one."
+            ),
+        }
+    ]
 
 
 def wrap_system_prompt(system: str, prompt: str) -> str:
@@ -68,7 +130,6 @@ def truncate_history(history: str, max_chars: int = 8000, keep_last_turns: int =
     if len(history) <= max_chars:
         return history
     lines = history.splitlines(keepends=True)
-    # Keep recent lines, then trim leading text until it fits.
     trimmed = "".join(lines[-(keep_last_turns * 2 + 8):])
     if len(trimmed) > max_chars:
         trimmed = trimmed[-max_chars:]
@@ -76,10 +137,10 @@ def truncate_history(history: str, max_chars: int = 8000, keep_last_turns: int =
 
 
 def compose_prompt(prompt: str, system: str = "", history: str = "", command_only: bool = False) -> str:
-    """Compose the final prompt from all parts without duplicating role markers.
+    """Compose a flat prompt from all parts without duplicating role markers.
 
-    Order: System -> conversation history -> current user turn -> Assistant.
-    This is the single source of truth used by both the engine and the server.
+    Kept for code that still wants a single string; the engine renders real
+    chat messages via `apply_chat_template` instead.
     """
     if command_only:
         prompt = command_only_prompt(prompt)

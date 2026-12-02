@@ -1,0 +1,208 @@
+"""Tests for the skills subsystem (loader, catalogue, install, CLI)."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import skills as sk  # noqa: E402
+
+
+SAMPLE = """---
+name: sample-skill
+description: A sample skill used by the tests.
+when_to_use: sample; testing
+metadata:
+  requires:
+    bins: [sh]
+    os: [linux]
+---
+
+# Sample
+
+Run {AI_BIN} from {SKILL_DIR}.
+"""
+
+
+def make_skill(tmp_path, body=SAMPLE, dirname="sample-skill"):
+    path = tmp_path / dirname
+    path.mkdir(parents=True)
+    (path / "SKILL.md").write_text(body, encoding="utf-8")
+    return path
+
+
+def test_front_matter_parsing(tmp_path):
+    skill = sk.load_skill(make_skill(tmp_path))
+    assert skill.name == "sample-skill"
+    assert skill.description.startswith("A sample skill")
+    assert skill.when_to_use == "sample; testing"
+    assert skill.metadata["requires"]["bins"] == ["sh"]
+    assert skill.metadata["requires"]["os"] == ["linux"]
+    assert skill.body.startswith("# Sample")
+    assert skill.problems == []
+
+
+def test_missing_front_matter_still_loads(tmp_path):
+    path = tmp_path / "plain"
+    path.mkdir()
+    (path / "SKILL.md").write_text("# Just text\n", encoding="utf-8")
+    skill = sk.load_skill(path)
+    assert skill.name == "plain"
+    assert skill.description == ""
+    assert "no description" in skill.problems[0]
+
+
+def test_invalid_name_is_replaced_by_dirname(tmp_path):
+    bad = SAMPLE.replace("name: sample-skill", "name: 'bad name with spaces'")
+    skill = sk.load_skill(make_skill(tmp_path, bad, "dir-name"))
+    assert skill.name == "dir-name"
+
+
+def test_render_substitutes_variables(tmp_path):
+    skill = sk.load_skill(make_skill(tmp_path))
+    rendered = skill.render()
+    assert "{SKILL_DIR}" not in rendered
+    assert "{AI_BIN}" not in rendered
+    assert str(skill.path) in rendered
+
+
+def test_render_truncates_long_bodies(tmp_path):
+    body = SAMPLE + ("x" * (sk.MAX_BODY_CHARS * 2))
+    skill = sk.load_skill(make_skill(tmp_path, body))
+    rendered = skill.render()
+    assert len(rendered) < sk.MAX_BODY_CHARS + 200
+    assert "truncated" in rendered
+
+
+def test_block_list_requirements(tmp_path):
+    body = SAMPLE.replace("    bins: [sh]", "    bins:\n      - sh\n      - ss")
+    skill = sk.load_skill(make_skill(tmp_path, body))
+    assert skill.metadata["requires"]["bins"] == ["sh", "ss"]
+    # Deeper nesting must not leak into the sibling key.
+    assert skill.metadata["requires"]["os"] == ["linux"]
+
+
+def test_ai_binary_is_never_reported_missing(monkeypatch):
+    """Skills requiring `ai` must work when the launcher is off PATH."""
+    monkeypatch.delenv("AI_BIN", raising=False)
+    skill = sk.Skill(
+        name="x", description="d", body="b", path=Path("/tmp/x"),
+        metadata={"requires": {"bins": ["ai"]}},
+    )
+    assert skill.constraints() == []
+
+
+def test_missing_binary_is_reported():
+    skill = sk.Skill(
+        name="x",
+        description="d",
+        body="b",
+        path=Path("/tmp/x"),
+        metadata={"requires": {"bins": ["definitely-not-a-real-binary-xyz"]}},
+    )
+    assert "missing binary" in skill.constraints()[0]
+
+
+def test_builtin_skills_are_discoverable():
+    found = sk.discover()
+    for expected in (
+        "disk-triage",
+        "service-triage",
+        "log-dig",
+        "network-triage",
+        "package-repair",
+        "backup-restore",
+        "llmfit-advisor",
+    ):
+        assert expected in found, expected
+    for skill in found.values():
+        assert skill.description, f"{skill.name} has no description"
+        assert not skill.problems, f"{skill.name}: {skill.problems}"
+
+
+def test_catalogue_lists_every_skill(monkeypatch):
+    monkeypatch.delenv("AI_SKILLS_OFF", raising=False)
+    cat = sk.catalogue()
+    assert "disk-triage" in cat
+    assert "LOAD_SKILL" in cat
+
+
+def test_catalogue_can_be_disabled(monkeypatch):
+    monkeypatch.setenv("AI_SKILLS_OFF", "1")
+    assert sk.catalogue() == ""
+
+
+def test_matching_ranks_relevant_first():
+    hits = sk.matching("disk is full, no space left")
+    assert hits and hits[0].name == "disk-triage"
+    assert sk.matching("") == []
+
+
+def test_env_dir_has_priority(tmp_path, monkeypatch):
+    make_skill(tmp_path, SAMPLE.replace("A sample skill used by the tests.", "From env dir."))
+    monkeypatch.setenv("AI_SKILLS_DIR", str(tmp_path))
+    assert sk.get("sample-skill").description == "From env dir."
+    assert sk.skill_dirs()[0] == tmp_path
+
+
+def test_install_and_uninstall(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_SKILLS_DIR", "")
+    monkeypatch.setattr(sk, "USER_DIR", tmp_path / "user")
+    source = make_skill(tmp_path / "src")
+    dest = sk.install(source)
+    assert (dest / "SKILL.md").is_file()
+    with pytest.raises(FileExistsError):
+        sk.install(source)
+    assert sk.install(source, force=True) == dest
+    assert sk.uninstall("sample-skill") is True
+    assert not dest.exists()
+
+
+def test_install_rejects_dir_without_skill_md(tmp_path, monkeypatch):
+    monkeypatch.setattr(sk, "USER_DIR", tmp_path / "user")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(ValueError):
+        sk.install(empty)
+
+
+def test_builtin_skill_cannot_be_removed():
+    with pytest.raises(PermissionError):
+        sk.uninstall("disk-triage")
+
+
+def test_helper_cli_list_and_show():
+    env = dict(os.environ, PYTHONPATH=str(ROOT))
+    listed = subprocess.run(
+        [sys.executable, str(ROOT / "ai_helper.py"), "skills", "list"],
+        capture_output=True, text=True, env=env, timeout=60,
+    )
+    assert listed.returncode == 0
+    assert "disk-triage" in listed.stdout
+
+    shown = subprocess.run(
+        [sys.executable, str(ROOT / "ai_helper.py"), "skills", "show", "log-dig"],
+        capture_output=True, text=True, env=env, timeout=60,
+    )
+    assert shown.returncode == 0
+    assert "Log digging" in shown.stdout
+
+    missing = subprocess.run(
+        [sys.executable, str(ROOT / "ai_helper.py"), "skills", "show", "nope"],
+        capture_output=True, text=True, env=env, timeout=60,
+    )
+    assert missing.returncode == 1
+
+
+def test_launcher_skills_lists_without_model():
+    """`ai skills` must work with no model, no server and no network."""
+    result = subprocess.run(
+        [str(ROOT / "ai"), "skills"], capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "service-triage" in result.stdout

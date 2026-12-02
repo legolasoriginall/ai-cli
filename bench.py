@@ -9,7 +9,7 @@ import os
 import time
 from pathlib import Path
 
-from ai_engine import DEFAULT_MODEL, generate_with_pipe, load_pipeline
+from ai_engine import DEFAULT_MODEL, DEFAULT_TEMPERATURE, generate_reply, load_model
 
 BENCH_FILE = Path(
     os.environ.get(
@@ -69,12 +69,12 @@ def run_benchmark(model_id: str = DEFAULT_MODEL, max_new_tokens: int = 64) -> di
         else:
             raise RuntimeError("server not running")
     except Exception:  # noqa: BLE001
-        pipe = load_pipeline(model_id)
-        tokenizer = getattr(pipe, "tokenizer", None)
+        model = load_model(model_id)
+        tokenizer = getattr(model, "tokenizer", None)
         start = time.perf_counter()
-        generated = generate_with_pipe(
-            pipe, PROMPT, max_new_tokens=max_new_tokens,
-            temperature=0.8, top_p=0.95, strip_prompt=True,
+        generated = generate_reply(
+            model, PROMPT, max_new_tokens=max_new_tokens,
+            temperature=DEFAULT_TEMPERATURE, top_p=0.95,
         )
         elapsed = time.perf_counter() - start
         if tokenizer is not None:

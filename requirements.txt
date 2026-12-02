@@ -1,8 +1,18 @@
-# CPU-only build is enforced by install.sh via:
+# Reference requirements for ai-cli.
+#
+# install.sh does NOT install this file directly: `torch==...+cpu` only exists
+# on PyTorch's CPU wheel index, not on PyPI, and pinning it would either fail
+# or pull the multi-GB CUDA build. The installer instead runs:
+#
 #   pip install --index-url https://download.pytorch.org/whl/cpu torch
-# Do NOT install torch directly from the default PyPI index on a phone:
-# it pulls ~4.5 GB of unused NVIDIA CUDA libraries.
---extra-index-url https://download.pytorch.org/whl/cpu
-torch==2.15.0+cpu
+#   pip install transformers huggingface-hub numpy regex tokenizers safetensors
+#
+# Use this file only inside a venv, with the CPU index enabled:
+#   pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
+torch>=2.0.0
 transformers>=4.40.0
 huggingface-hub>=0.20.0
+numpy
+regex
+tokenizers
+safetensors

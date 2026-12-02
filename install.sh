@@ -64,7 +64,25 @@ fi
 # Create or reuse the virtual environment.
 if [[ ! -x "$VENV_DIR/bin/python" ]]; then
     echo "Creating virtual environment at $VENV_DIR ..."
-    python3 -m venv "$VENV_DIR"
+    if ! python3 -m venv "$VENV_DIR" 2>/dev/null; then
+        # A freshly created venv can be broken: Debian strips ensurepip and
+        # pyenv builds without _ssl fail to bootstrap pip.
+        retry_py=""
+        for candidate in /usr/bin/python3 /usr/bin/python3.12 /usr/bin/python3.11 /usr/bin/python3.10; do
+            if [[ -x "$candidate" ]] && "$candidate" -m venv --help >/dev/null 2>&1; then
+                retry_py="$candidate"
+                break
+            fi
+        done
+        if [[ -z "$retry_py" ]]; then
+            echo "Error: python3 -m venv failed and no working interpreter was found." >&2
+            echo "Install python3-venv: apt install python3 python3-venv" >&2
+            exit 1
+        fi
+        echo "Warning: '$(command -v python3)' cannot create a working venv; retrying with $retry_py" >&2
+        rm -rf "$VENV_DIR"
+        "$retry_py" -m venv "$VENV_DIR"
+    fi
 fi
 
 VENV_PY="$VENV_DIR/bin/python"
@@ -87,32 +105,66 @@ deps_ok() {
     "$VENV_PY" -c "import $DEPS" >/dev/null 2>&1
 }
 
+pip_install() {
+    "$VENV_PY" -m pip install --quiet --no-cache-dir --retries 10 --timeout 120 "$@"
+}
+
+# 1) torch from the CPU-only wheel index (~180 MB instead of ~3.3 GB of CUDA).
+# 2) the rest from PyPI. requirements.txt pins `torch==...+cpu`, which PyPI does
+#    not host, so it is only used as documentation — never installed directly.
 attempt=1
 while [[ "$attempt" -le 4 ]]; do
-    if deps_ok; then
-        break
-    fi
+    deps_ok && break
     echo "  installing dependencies (attempt $attempt/4) ..." >&2
-    "$VENV_PY" -m pip install --quiet --no-cache-dir --retries 10 --timeout 120 \
-        --index-url https://download.pytorch.org/whl/cpu torch || true
-    "$VENV_PY" -m pip install --quiet --no-cache-dir --retries 10 --timeout 120 \
-        -r "$SOURCE_DIR/requirements.txt" || true
+    pip_install --index-url https://download.pytorch.org/whl/cpu torch || true
+    pip_install "transformers>=4.40.0" "huggingface-hub>=0.20.0" \
+        "numpy" "regex" "tokenizers" "safetensors" || true
     attempt=$((attempt + 1))
     sleep 3
 done
 
 if ! deps_ok; then
     echo "Error: dependencies failed to install after 4 attempts" >&2
+    echo "Retry manually with:" >&2
+    echo "  $VENV_PY -m pip install --index-url https://download.pytorch.org/whl/cpu torch" >&2
+    echo "  $VENV_PY -m pip install transformers huggingface-hub numpy regex tokenizers safetensors" >&2
     exit 1
 fi
-"$VENV_PY" -m pip check
 
-# Optional slimming: sympy/networkx are only used by torch's scheduler helpers
-# and are never needed for inference. Removing them frees ~93 MB of storage.
-if [[ "${AI_CLI_SLIM:-1}" == "1" ]]; then
+# Optional slimming: sympy/networkx are only needed by torch's symbolic-shape
+# helpers. Older torch+transformers combinations never import them during plain
+# inference, so removing them saves ~60 MB. Newer transformers (>=5) import
+# torch.fx -> torch.distributed.tensor -> symbolic_shapes, which DOES import
+# sympy. Removing blindly therefore breaks `ai serve` with
+# "ModuleNotFoundError: No module named 'sympy'".
+# Strategy: try the slim, then verify the real import path and revert if broken.
+SLIM_NOTE=""
+# Verify the EXACT import path the engine uses. `from transformers import
+# AutoModelForCausalLM` can succeed while `pipeline(...)` still needs sympy,
+# so the check must touch transformers.pipeline too.
+model_import_ok() {
+    "$VENV_PY" - <<'PY' >/dev/null 2>&1
+from transformers import AutoTokenizer, AutoModelForCausalLM, pipeline
+from transformers import TextIteratorStreamer
+PY
+}
+if [[ "${AI_CLI_SLIM:-1}" == "1" ]] && model_import_ok; then
     "$VENV_PY" -m pip uninstall -y -q sympy networkx >/dev/null 2>&1 || true
+    if model_import_ok; then
+        SLIM_NOTE=" (sympy/networkx removed: not needed by this torch build)"
+    else
+        # Roll back: this torch/transformers pair needs them.
+        pip_install sympy networkx >/dev/null 2>&1 || true
+        if model_import_ok; then
+            SLIM_NOTE=" (slimming skipped: this transformers version imports sympy)"
+        else
+            SLIM_NOTE=" (warning: model imports failed after slimming; run 'ai doctor')"
+        fi
+    fi
 fi
-"$VENV_PY" -m pip check
+if ! "$VENV_PY" -m pip check; then
+    echo "Warning: pip reports dependency issues; the CLI may still work." >&2
+fi
 
 # Install the CLI scripts.
 mkdir -p "$PREFIX/bin" "$LIB_DIR"
@@ -121,6 +173,21 @@ for py in "$SOURCE_DIR"/*.py; do
     [[ -f "$py" ]] || continue
     install -m 0644 "$py" "$LIB_DIR/$(basename "$py")"
 done
+# Bundled skills (skills/<name>/SKILL.md + scripts). Without these the model
+# has no skill catalogue and `ai skills list` prints nothing.
+SKILL_COUNT=0
+if [[ -d "$SOURCE_DIR/skills" ]]; then
+    rm -rf "$LIB_DIR/skills"
+    if ! cp -R "$SOURCE_DIR/skills" "$LIB_DIR/skills"; then
+        echo "Error: could not copy bundled skills to $LIB_DIR/skills" >&2
+        exit 1
+    fi
+    find "$LIB_DIR/skills" -type f -name '*.sh' -exec chmod 0755 {} + 2>/dev/null || true
+    SKILL_COUNT=$(find "$LIB_DIR/skills" -mindepth 2 -maxdepth 2 -name SKILL.md 2>/dev/null | wc -l | tr -d ' ')
+    if [[ "$SKILL_COUNT" -eq 0 ]]; then
+        echo "Warning: no SKILL.md found after copying skills" >&2
+    fi
+fi
 install -m 0755 "$SOURCE_DIR/ai" "$PREFIX/bin/ai"
 
 # Point the CLI at the venv interpreter so `python3` in the script resolves
@@ -133,7 +200,8 @@ export AI_PYTHON=$VENV_PY_Q
 export AI_ENGINE=$AI_ENGINE_Q
 EOF
 
-echo "Installed: $PREFIX/bin/ai"
+echo "Installed: $PREFIX/bin/ai${SLIM_NOTE}"
+echo "Skills: $SKILL_COUNT bundled (add your own with: ai skills install <dir>)"
 echo "Virtualenv: $VENV_DIR"
 echo "Try: $PREFIX/bin/ai --help"
 case ":${PATH:-}:" in

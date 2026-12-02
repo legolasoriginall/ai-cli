@@ -30,9 +30,19 @@ jobs:
           python3 -m pip install -q pyflakes
           python3 -m pyflakes *.py tests/*.py
       - name: Unit tests
+        # Tests must pass without torch/transformers: CI installs the package
+        # only, so a heavy import in a test module is a portability bug.
         run: |
           python3 -m pip install -q -e . pytest
           python3 -m pytest -q tests
+
+      - name: CLI smoke test
+        run: |
+          bash ai --version
+          bash ai --help >/dev/null
+          bash ai config show >/dev/null
+          bash ai session list >/dev/null
+          echo "no model installed in CI; generation paths are covered by unit tests"
 
   recover-full:
     needs: check
