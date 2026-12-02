@@ -8,9 +8,11 @@ on:
     - cron: '17 3 * * *'
   workflow_dispatch:
 
+# No cancel-in-progress: cancelling a run half-way through the matrix leaves
+# misleading red/cancelled job badges, and a push is cheap enough to let finish.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
