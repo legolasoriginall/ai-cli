@@ -200,6 +200,15 @@ export AI_PYTHON=$VENV_PY_Q
 export AI_ENGINE=$AI_ENGINE_Q
 EOF
 
+# Final sanity check: the launcher must see the bundled skills.
+if [[ "$SKILL_COUNT" -gt 0 && -x "$VENV_PY" ]]; then
+    FOUND=$("$VENV_PY" "$LIB_DIR/ai_helper.py" skills list 2>/dev/null | awk 'NF' | wc -l | tr -d ' ' || true)
+    if [[ "${FOUND:-0}" -lt "$SKILL_COUNT" ]]; then
+        echo "Warning: only ${FOUND:-0} of $SKILL_COUNT bundled skills are visible." >&2
+        echo "         Run: ai skills dir" >&2
+    fi
+fi
+
 echo "Installed: $PREFIX/bin/ai${SLIM_NOTE}"
 echo "Skills: $SKILL_COUNT bundled (add your own with: ai skills install <dir>)"
 echo "Virtualenv: $VENV_DIR"

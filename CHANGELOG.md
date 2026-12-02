@@ -88,6 +88,20 @@ All notable changes to this project are documented here.
 - HTTP server tests (health, caching, command-only, bad JSON, shutdown).
 - Engine tests for chat templating, greedy vs sampled decoding, and cleanup.
 
+### Packaging (so a fresh clone and `pip install` both work)
+
+- **`pip install .` lost the bundled skills**: the wheel only carried the
+  `.py` modules, so `ai skills list` on an installed copy was empty. The seven
+  skill folders are now declared in `pyproject.toml` (`data-files` →
+  `lib/ai-cli/skills/…`) and `skills.py` also scans that directory.
+  Two regression tests fail if a skill folder is added without being shipped.
+- **`skills` is now importable after install**, so helper scripts and tests
+  can `import skills` instead of relying on the working directory.
+- `MANIFEST.in` ships the docs, `install.sh`, `run` and `requirements.txt` in
+  the sdist.
+- **CI now smoke-tests skills** (`list`, `dir`, `show`, `match`) on a runner
+  with no model, no server and no network.
+
 ## [5.17.0]
 - installer line audit: `HOME` under `set -u`, `pip check`, curl retry, shell-quoted generated env, PATH notice
 

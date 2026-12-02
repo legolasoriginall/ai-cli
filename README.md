@@ -86,6 +86,9 @@ ai skills dir                      # مسیرهای جست‌وجو
 هفت مهارت همراه پروژه می‌آید: `disk-triage`، `service-triage`، `log-dig`،
 `network-triage`، `package-repair`، `backup-restore`، `llmfit-advisor`.
 
+مهارت‌ها هم با `install.sh` نصب می‌شوند و هم با `pip install .` داخل پکیج
+می‌آیند؛ در هر دو حالت `ai skills list` همان هفت مورد را نشان می‌دهد.
+
 در حالت `agent`، مدل با دیدن فهرست مهارت‌ها می‌تواند خودش بنویسد
 `LOAD_SKILL disk-triage` و بعد دستورها را مرحله‌به‌مرحله اجرا کند.
 

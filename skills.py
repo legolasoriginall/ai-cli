@@ -64,6 +64,22 @@ def skill_dirs() -> list[Path]:
             dirs.append(Path(chunk).expanduser())
     dirs.append(USER_DIR)
     dirs.append(BUILTIN_DIR)
+    # Editable installs (`pip install -e .`): data files land in site-packages
+    # under lib/ai-cli/skills, not next to this module.
+    try:
+        import sysconfig
+
+        paths = sysconfig.get_paths()
+        for candidate in (
+            Path(paths.get("data", "")) / "lib" / "ai-cli" / "skills",
+            Path(paths.get("purelib", "")) / "ai_cli_skills",
+            Path(paths.get("purelib", "")) / "ai-cli" / "skills",
+            Path(paths.get("purelib", "")) / "ai" / "skills",
+        ):
+            if candidate.is_dir():
+                dirs.append(candidate)
+    except Exception:
+        pass
     seen: list[Path] = []
     for d in dirs:
         if d not in seen:

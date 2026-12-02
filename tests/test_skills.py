@@ -206,3 +206,34 @@ def test_launcher_skills_lists_without_model():
     )
     assert result.returncode == 0, result.stderr
     assert "service-triage" in result.stdout
+
+
+def test_bundled_skills_exist_and_load():
+    """Every YAML/glob in pyproject.toml must point at a real skill folder.
+
+    This is what breaks silently when a skill is renamed: the wheel keeps
+    installing a path that no longer exists, and `ai skills` shows nothing.
+    """
+    for folder in sorted((ROOT / "skills").iterdir()):
+        if not folder.is_dir():
+            continue
+        skill = sk.load_skill(folder)
+        assert skill is not None, f"{folder.name} has no SKILL.md"
+        assert not skill.problems, f"{folder.name}: {skill.problems}"
+        assert skill.description
+
+
+def test_pyproject_ships_every_skill():
+    """A new skill folder with no data-files entry would vanish on pip install."""
+    import tomllib
+
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    data_files = config["tool"]["setuptools"]["data-files"]
+    declared = set()
+    for target, patterns in data_files.items():
+        assert target.startswith("lib/ai-cli/skills/"), target
+        for pattern in patterns:
+            for match in ROOT.glob(pattern):
+                declared.add(match.parent.name if match.suffix == ".md" and match.name == "SKILL.md" else match.parent.parent.name)
+    on_disk = {p.name for p in (ROOT / "skills").iterdir() if p.is_dir()}
+    assert on_disk - declared == set(), f"not shipped: {sorted(on_disk - declared)}"

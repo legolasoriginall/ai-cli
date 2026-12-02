@@ -1,0 +1,3 @@
+include README.md CHANGELOG.md LICENSE install.sh run requirements.txt
+recursive-include skills *.md *.sh
+recursive-include .github *.yml

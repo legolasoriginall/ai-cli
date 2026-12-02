@@ -21,7 +21,25 @@ test = ["pytest>=7", "pyflakes"]
 # The `ai` command is a bash script installed by install.sh, not a Python entry point.
 
 [tool.setuptools]
-py-modules = ["ai_engine", "ai_utils", "ai_server", "ai_client", "ai_helper", "ai_config", "wizard", "prompts", "swarm", "rate_limit", "mcp_client", "blockrun_provider", "memory", "router", "plugins", "permissions", "recover", "recover_advanced", "recover_mcp_server", "recover_full_test", "recover_ci_summary", "autopilot", "linux_expert", "linux_kb", "bench", "shell_integration", "doctor", "session"]
+py-modules = ["ai_engine", "ai_utils", "ai_server", "ai_client", "ai_helper", "ai_config", "wizard", "prompts", "swarm", "rate_limit", "mcp_client", "blockrun_provider", "memory", "router", "plugins", "permissions", "recover", "recover_advanced", "recover_mcp_server", "recover_full_test", "recover_ci_summary", "autopilot", "linux_expert", "linux_kb", "bench", "shell_integration", "doctor", "session", "skills"]
+
+# Skills ship next to the modules inside the wheel, so the layout is identical
+# whether you run from a git checkout, an editable install or a wheel:
+#   site-packages/skills/disk-triage/SKILL.md
+# `data-files` is not used on purpose: setuptools flattens globs and the copies
+# land outside site-packages where `skills.py` cannot find them.
+
+# The folders under skills/ are data, declared below. They are NOT a package,
+# and the package name must not collide with the skills.py module.
+[tool.setuptools.data-files]
+"lib/ai-cli/skills/disk-triage" = ["skills/disk-triage/SKILL.md"]
+"lib/ai-cli/skills/disk-triage/scripts" = ["skills/disk-triage/scripts/*.sh"]
+"lib/ai-cli/skills/service-triage" = ["skills/service-triage/SKILL.md"]
+"lib/ai-cli/skills/log-dig" = ["skills/log-dig/SKILL.md"]
+"lib/ai-cli/skills/network-triage" = ["skills/network-triage/SKILL.md"]
+"lib/ai-cli/skills/package-repair" = ["skills/package-repair/SKILL.md"]
+"lib/ai-cli/skills/backup-restore" = ["skills/backup-restore/SKILL.md"]
+"lib/ai-cli/skills/llmfit-advisor" = ["skills/llmfit-advisor/SKILL.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

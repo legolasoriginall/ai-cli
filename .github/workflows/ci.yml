@@ -44,6 +44,16 @@ jobs:
           bash ai session list >/dev/null
           echo "no model installed in CI; generation paths are covered by unit tests"
 
+      - name: Skills smoke test
+        # The skills catalogue must work with no model, no server and no network.
+        run: |
+          bash ai skills list >/dev/null
+          bash ai skills dir >/dev/null
+          bash ai skills show disk-triage | head -5
+          bash ai skills match "the disk is full" | grep -q disk-triage
+          test "$(find skills -mindepth 2 -maxdepth 2 -name SKILL.md | wc -l)" -ge 7
+          echo "7+ skills load correctly"
+
   recover-full:
     needs: check
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
