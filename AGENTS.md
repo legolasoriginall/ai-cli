@@ -1,5 +1,23 @@
 # Repository instructions for AI agents
 
+## How to handle every request
+
+- **Language must never decide whether the work gets done.** The user gives
+  tasks in Persian or in English — both are equally valid instructions. Do not
+  ask for clarification, translation, or restatement just because of the
+  language. Reply in the language the user used, but carry out the task fully.
+- **Carry it through to the end.** Finish the whole job in this session:
+  implement, test, verify, document, commit and push. Do not stop at a plan, a
+  partial scaffold, or "let me know if you want me to continue". If something
+  genuinely blocks completion, state the exact blocker and what was already
+  done — never silently leave the work half-finished.
+- **Advance and optimise beyond the literal ask.** A request is the minimum
+  acceptable result, not the ceiling. Look for the adjacent thing that is
+  broken, slow, repetitive or missing, and improve it in the same pass —
+  without inventing luxury features or widening scope into unrelated parts of
+  the repository. Prefer measured improvements (tests, benchmarks, gates)
+  over speculative polish. Say what was improved and why.
+
 ## Workflow: finish → verify → commit → push
 
 After **every** completed task in this repository, do not stop at writing files:
