@@ -5,6 +5,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import pytest
+
 import ai_engine
 from ai_engine import LocalModel, generate_reply
 
@@ -119,9 +121,13 @@ def test_finalize_strips_control_tokens_and_think_blocks():
 
 
 def test_dtype_defaults_to_float32_on_plain_cpu(monkeypatch):
-    monkeypatch.delenv("AI_DTYPE", raising=False)
-    import torch
+    """CI installs no torch; the dtype helper must still be importable and sane.
 
+    torch is imported lazily inside the engine, so a missing torch is a normal
+    environment (containers, CI), never a test failure.
+    """
+    monkeypatch.delenv("AI_DTYPE", raising=False)
+    torch = pytest.importorskip("torch", reason="torch is an optional runtime dep")
     if torch.cuda.is_available():
-        return
+        pytest.skip("CUDA host: the CPU default does not apply")
     assert ai_engine._dtype_from_env() == torch.float32
