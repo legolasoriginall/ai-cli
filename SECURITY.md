@@ -71,7 +71,7 @@ The model output crosses a trust boundary. Everything after it is a *guard*, not
 ### Attack surface
 
 - **External:** model endpoints (cloud providers), MCP HTTP servers, `ai-server` HTTP API
-- **Internal:** shell command execution, plugin directory, MCP stdio servers
+- **Internal:** shell command execution, plugin directory, MCP stdio servers, outbound scan targets (`ai pentest`)
 - **Data:** `~/.ai-cli/` (audit, permissions, checkpoints), `~/.cache/ai-cli/` (token, PID), `~/.local/share/ai-cli/` (sessions, MCP config)
 
 ---
@@ -228,6 +228,44 @@ MCP server definitions are frequently copy-pasted from a README, so this is a re
 | I-01 | `run_command()` uses `shell=True` by design — it is the product's purpose. All guarding is heuristic. | Keep the OS user unprivileged; consider a container profile for `ai auto`. |
 | I-02 | MCP `stdio` servers spawn arbitrary commands from config. | Same trust model as plugins; validate before first use. |
 | I-03 | `recover.py` backups are stored unencrypted by default. | Optional — use `ai encrypt-backup` for sensitive paths; documented. |
+| I-04 | `ai pentest` sends traffic to a third party by design. The scope file is the only authorisation; it is a file, not a signature. | Treat `~/.ai-cli/pentest-scope.json` as a privileged file (0600). Review it in code review when it changes. |
+
+---
+
+### 3.1 `ai pentest` — a target-authorised, not command-authorised, surface
+
+Every other control in this document is a function of *what a command does*.
+A scanner breaks that model: the same `curl` is benign or criminal depending on
+whose host it reaches. So `pentest.py` adds a second axis — *what may be
+touched* — and checks it before the first packet.
+
+| Control | Implementation | Why it is not optional |
+|---|---|---|
+| Absent scope denies | `check_scope(host, None)` → `False` | Reading a missing file as "allow" would make the default state unrestricted. |
+| Cloud metadata is never in scope | `NEVER_TOUCH` checked before the scope loop | `169.254.169.254` returns IAM credentials; a wrong scope entry must not be able to authorise it. |
+| Over-wide scopes are inert | `_reasonable_scope()` — `/16` v4, `/48` v6, applied at `init` **and** at read | The file is plain JSON and can be hand-edited or written by an older version. A check only at write time is a check that can be skipped. |
+| `authorised_by` required | `init_scope()` raises `ValueError` | It is the answer to "why was this host scanned". |
+| No scan bypass | no `--yes`, no `--force` for `run`; `--force` only replaces the scope file | A bypass flag would make every other control advisory. |
+| Scope file is `chmod 600` | `Scope.save()` | The file lists internal ranges and the authorising person. |
+| Refusal precedes I/O | `run()` raises `ScopeError` before `probe_ports()` | Pinned by `test_run_refuses_out_of_scope_before_opening_a_socket`, which asserts no connect was attempted. |
+| Range cap | `expand_targets()` refuses more than 256 hosts | A mistyped `/8` is 16 million addresses; the cap turns a typo into an error instead of an incident. |
+| Per-host re-check | `_scan_host()` calls `check_scope()` again | An authorised range may contain addresses the user did not mean to touch. |
+| No redirect following | `_fetch_raw()` returns 30x as data | A redirect into a private address is reported, not chased. |
+| Evidence redaction | `pentest_report.redact()` before any renderer | Reports are attached to tickets and pasted into chat; they must not become a secret store. |
+
+**Advanced probes (`--advanced`) stay read-only.** Two of them are *active but
+harmless*: CORS sends `Origin: https://example.invalid`, and the open-redirect
+probe sends a benign `?redirect=` sentinel. Neither contains an exploit payload
+nor changes state; headers alone cannot prove how a server behaves. The skill
+requires the model to describe these accurately — calling the whole pass
+"passive" would mislead the person authorising the test.
+
+Residual risk, stated plainly: the engine is non-destructive (GET and OPTIONS
+only, no exploitation), but a port scan is still traffic. On a monitored
+network it can trip an IDS, and against production it can consume connection
+slots. `--concurrency` and `--delay` reduce this but cannot remove it. The skill
+tells the model to ask about the maintenance window first; that is guidance,
+not enforcement.
 
 ---
 

@@ -20,6 +20,7 @@ ai skills install ./my-skill     # نصب در ~/.ai-cli/skills/
 | `package-repair` | apt/dnf/pacman خراب، lock، NO_PUBKEY |
 | `backup-restore` | اسنپ‌شات و برگشت قبل از تغییر پرخطر |
 | `llmfit-advisor` | انتخاب مدل محلی متناسب با سخت‌افزار |
+| `pentest` | تست نفوذ مجاز و غیرمخرب، محدود به scope |
 
 قالب `SKILL.md`:
 

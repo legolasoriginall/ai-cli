@@ -19,6 +19,7 @@ Commands:
     load <name>          -> print saved session history
     help <response>      -> detect & print tool help
     compose <json>       -> compose prompt from parts, print result
+    pentest <sub>        -> scope-gated, non-destructive security assessment
 
 NOTE: this module deliberately avoids importing torch/transformers (~14s cold
 start). All chat/agent bookkeeping therefore costs only ~0.2s per call.
@@ -511,6 +512,324 @@ def _handle_skills(args: list) -> int:
     return 2
 
 
+PENTEST_USAGE = (
+    "usage: ai pentest <command>\n\n"
+    "  init --host <h> [--host <h>] --by <who> [--ports p,p] [--note t] [--force]\n"
+    "        write the authorisation scope (~/.ai-cli/pentest-scope.json)\n"
+    "  scope show          print the current scope\n"
+    "  targets <cidr>      list the hosts a target expands to (no packets sent)\n"
+    "  run <target>        first-pass assessment of one host\n"
+    "  scan <cidr>         assess every in-scope host in a range\n"
+    "  report <file.json>  re-render a saved JSON report\n"
+    "  diff <old.json> <new.json>   what was fixed / added / changed\n"
+    "  hints <target>      deeper scans to run yourself (nmap/nuclei/nikto)\n"
+    "  skill               print the pentest playbook for the model\n\n"
+    "run/scan options:\n"
+    "  --advanced          cookies, CORS, CSP, HSTS, methods, backups, DNS, TLS crypto\n"
+    "  --format F          text | json | markdown | html | sarif\n"
+    "  --output FILE       save the report instead of printing it\n"
+    "  --ports 80,443      ports to scan\n"
+    "  --concurrency N     parallel connects (1-64, default 16)\n"
+    "  --delay S           pause between scan phases, for polite scanning\n"
+    "  --audit             log the scan to ~/.ai-cli/audit.jsonl\n"
+    "  --verbose           show evidence and fixes\n\n"
+    "Only systems you own or have written permission to test. Out-of-scope\n"
+    "targets are refused before any packet is sent."
+)
+
+
+def _flag_value(args: list, flag: str, default: str = "") -> str:
+    """Value after ``flag``, or ``default``. First occurrence wins."""
+    if flag in args:
+        index = args.index(flag)
+        if index + 1 < len(args):
+            return args[index + 1]
+    return default
+
+
+def _flag_values(args: list, flag: str) -> list[str]:
+    return [args[i + 1] for i, token in enumerate(args) if token == flag and i + 1 < len(args)]
+
+
+def _parse_ports(raw: str) -> list[int]:
+    return [int(p) for p in raw.split(",") if p.strip().isdigit()] if raw else []
+
+
+def _pentest_init(rest: list) -> int:
+    import pentest as pt
+
+    hosts = _flag_values(rest, "--host") or _flag_values(rest, "--target")
+    try:
+        scope = pt.init_scope(
+            hosts=hosts,
+            authorised_by=_flag_value(rest, "--by") or _flag_value(rest, "--authorised-by"),
+            ports=_parse_ports(_flag_value(rest, "--ports")),
+            note=_flag_value(rest, "--note"),
+            force="--force" in rest,
+        )
+    except FileExistsError as exc:
+        print(f"Error: {exc}\nUse --force to replace it deliberately.", file=sys.stderr)
+        return 1
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    print(f"Scope written to {pt.SCOPE_FILE}")
+    print(f"  hosts: {', '.join(scope.hosts)}")
+    print(f"  ports: {', '.join(str(p) for p in scope.ports) or 'default set'}")
+    print(f"  authorised by: {scope.authorised_by}")
+    print("\nNow: ai pentest run " + scope.hosts[0])
+    return 0
+
+
+def _pentest_scope(rest: list) -> int:
+    import pentest as pt
+
+    scope = pt.Scope.load()
+    if scope is None:
+        print(f"No scope file at {pt.SCOPE_FILE}")
+        print("Nothing may be scanned until one exists: "
+              "ai pentest init --host <h> --by <who>")
+        return 1
+    print(f"file:          {pt.SCOPE_FILE}")
+    print(f"hosts:         {', '.join(scope.hosts)}")
+    print(f"ports:         {', '.join(str(p) for p in scope.ports) or 'default set'}")
+    print(f"authorised by: {scope.authorised_by or '(missing)'}")
+    print(f"created:       {scope.created}")
+    if scope.note:
+        print(f"note:          {scope.note}")
+    if not scope.authorised_by:
+        print("\nWarning: no authorisation recorded. Re-run init with --by.")
+    return 0
+
+
+_PENTEST_VALUE_FLAGS = ("--ports", "--timeout", "--format", "--output", "--concurrency", "--delay")
+
+
+def _target_from_args(rest: list) -> str:
+    skip = {_flag_value(rest, flag) for flag in _PENTEST_VALUE_FLAGS}
+    positional = [a for a in rest if not a.startswith("-") and a and a not in skip]
+    return positional[0] if positional else ""
+
+
+def _pentest_scan_args(rest: list) -> dict:
+    """Translate CLI flags into run() keyword arguments."""
+    try:
+        timeout = float(_flag_value(rest, "--timeout", "2"))
+    except ValueError:
+        timeout = 2.0
+    try:
+        concurrency = int(_flag_value(rest, "--concurrency", "16"))
+    except ValueError:
+        concurrency = 16
+    try:
+        delay = float(_flag_value(rest, "--delay", "0"))
+    except ValueError:
+        delay = 0.0
+    return {
+        "ports": _parse_ports(_flag_value(rest, "--ports")) or None,
+        "timeout": timeout,
+        "concurrency": concurrency,
+        "delay": delay,
+        "advanced": "--advanced" in rest,
+        "audit": "--audit" in rest,
+        "progress": lambda msg: print(f"  ... {msg}", file=sys.stderr),
+    }
+
+
+def _refuse_message(exc: Exception, target: str) -> int:
+    print(f"REFUSED: {exc}", file=sys.stderr)
+    host, _ = __import__("pentest").resolve_target(target)
+    print("\nWrite the authorisation first:", file=sys.stderr)
+    print(f"  ai pentest init --host {host} --by 'Your Name (why you may test this)'",
+          file=sys.stderr)
+    return 3
+
+
+def _format_report(report, fmt: str, verbose: bool) -> str:
+    import pentest as pt
+
+    if fmt == "json":
+        return pt.render_json(report)
+    if fmt == "markdown" or fmt == "md":
+        return pt.render_markdown(report)
+    if fmt == "html":
+        return pt.render_html(report)
+    if fmt == "sarif":
+        return pt.render_sarif(report)
+    return pt.render(report, verbose=verbose)
+
+
+def _pentest_run(rest: list, many: bool = False) -> int:
+    import pentest as pt
+
+    target = _target_from_args(rest)
+    if not target:
+        verb = "scan" if many else "run"
+        print(f"usage: ai pentest {verb} <target> [--advanced] [--format F] [--output F]",
+              file=sys.stderr)
+        return 2
+    fmt = _flag_value(rest, "--format", "text")
+    if fmt == "json" and "--json" in rest:
+        fmt = "json"
+    if "--json" in rest and fmt == "text":
+        fmt = "json"
+    try:
+        if many:
+            reports = pt.run_many(target, **_pentest_scan_args(rest))
+        else:
+            reports = [pt.run(target, **_pentest_scan_args(rest))]
+    except pt.ScopeError as exc:
+        return _refuse_message(exc, target)
+    except KeyboardInterrupt:
+        print("\ninterrupted", file=sys.stderr)
+        return 130
+
+    output = _flag_value(rest, "--output")
+    for report in reports:
+        text = _format_report(report, fmt, "--verbose" in rest)
+        if output:
+            from pathlib import Path
+
+            path = Path(output)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+            print(f"Saved {fmt} report to {path}")
+        else:
+            print(text)
+            if not report.findings and fmt == "text":
+                print()
+                print(pt.external_scanner_hint(pt.resolve_target(report.target)[0]))
+    return 0 if all(r.worst in ("none", "info", "low", "medium") for r in reports) else 1
+
+
+def _pentest_report(rest: list) -> int:
+    """Re-render a saved JSON report without rescanning the host."""
+    import json
+    from pathlib import Path
+
+    import pentest as pt
+
+    if not rest:
+        print("usage: ai pentest report <file.json> [--format html|markdown|sarif|text]",
+              file=sys.stderr)
+        return 2
+    try:
+        data = json.loads(Path(rest[0]).read_text(encoding="utf-8"))
+        report = pt.report_from_dict(data)
+    except (OSError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    print(_format_report(report, _flag_value(rest, "--format", "markdown"), False))
+    return 0
+
+
+def _pentest_diff(rest: list) -> int:
+    import json
+    from pathlib import Path
+
+    import pentest as pt
+
+    if len(rest) < 2:
+        print("usage: ai pentest diff <before.json> <after.json> [--format text|json|markdown]",
+              file=sys.stderr)
+        return 2
+    try:
+        before = pt.report_from_dict(json.loads(Path(rest[0]).read_text(encoding="utf-8")))
+        after = pt.report_from_dict(json.loads(Path(rest[1]).read_text(encoding="utf-8")))
+    except (OSError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    result = pt.diff_reports(before, after)
+    fmt = _flag_value(rest, "--format", "text")
+    if fmt == "markdown":
+        print(f"# Re-test diff: {result['before']} → {result['after']}\n")
+        print(f"Risk: {result['before_risk']} → {result['after_risk']}\n")
+        print(f"## Fixed ({len(result['removed'])})\n")
+        print("\n".join(f"- {f.line()}" for f in result["removed"]) or "- (none)")
+        print(f"\n## New ({len(result['added'])})\n")
+        print("\n".join(f"- {f.line()}" for f in result["added"]) or "- (none)")
+    else:
+        print(pt.render_diff(result, fmt))
+    # Exit 0 means the re-test improved or held; new findings are a 1.
+    return 1 if result["added"] else 0
+
+
+def _pentest_targets(rest: list) -> int:
+    """Show what a target expands to — sends no packets, but still checks scope."""
+    import pentest as pt
+
+    if not rest:
+        print("usage: ai pentest targets <cidr|range|host>", file=sys.stderr)
+        return 2
+    try:
+        hosts = pt.expand_targets(rest[0], pt.Scope.load())
+    except pt.ScopeError as exc:
+        return _refuse_message(exc, rest[0])
+    print(f"{len(hosts)} in-scope host(s):")
+    for host, _scheme in hosts:
+        print(f"  {host}")
+    return 0
+
+
+def _pentest_hints(rest: list) -> int:
+    import pentest as pt
+
+    if not rest:
+        print("usage: ai pentest hints <target>", file=sys.stderr)
+        return 2
+    host, _ = pt.resolve_target(rest[0])
+    allowed, reason = pt.check_scope(host, pt.Scope.load())
+    if not allowed:
+        print(f"REFUSED: {reason}", file=sys.stderr)
+        return 3
+    print(pt.external_scanner_hint(host))
+    return 0
+
+
+def _pentest_skill() -> int:
+    import skills as sk
+
+    skill = sk.get("pentest")
+    if not skill:
+        print("pentest skill not found", file=sys.stderr)
+        return 1
+    print(skill.render())
+    return 0
+
+
+def cmd_pentest(argv: list) -> int:
+    """ai pentest <init|scope|run|hints|skill> [args]
+
+    The scope gate lives in pentest.py and is not bypassable from here: there
+    is no --force for a scan, no --yes, and no way to pass a target that the
+    scope file does not cover. That is the whole point of the command.
+    """
+    sub = argv[0] if argv else "help"
+    rest = argv[1:]
+
+    if sub in ("help", "-h", "--help"):
+        print(PENTEST_USAGE)
+        return 0
+    if sub == "init":
+        return _pentest_init(rest)
+    if sub == "scope":
+        return _pentest_scope(rest)
+    if sub in ("run", "scan"):
+        return _pentest_run(rest, many=(sub == "scan"))
+    if sub == "targets":
+        return _pentest_targets(rest)
+    if sub == "report":
+        return _pentest_report(rest)
+    if sub == "diff":
+        return _pentest_diff(rest)
+    if sub == "hints":
+        return _pentest_hints(rest)
+    if sub == "skill":
+        return _pentest_skill()
+    print(f"unknown pentest subcommand: {sub} (try: ai pentest help)", file=sys.stderr)
+    return 2
+
+
 def main(argv=None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
@@ -655,6 +974,9 @@ def main(argv=None) -> int:
 
     if command == "plugins":
         return cmd_plugins(rest)
+
+    if command == "pentest":
+        return cmd_pentest(rest)
 
     if command == "perms":
         return cmd_perms(rest)

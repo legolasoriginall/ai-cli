@@ -114,6 +114,7 @@ KB_PATH="$HOME/.local/share/ai-cli/help_index.json"
 CACHE_ACTION="stats"
 SKILLS_ACTION=""
 SKILLS_ARGS=()
+PENTEST_ARGS=()
 BENCH_TOKENS="64"
 SHELL_TYPE="bash"
 SHELL_PATH=""
@@ -197,6 +198,7 @@ SERVER (one model load, many requests)
 
 EXTRAS
   ai skills [list|show|run|match]   Task playbooks the model can load
+  ai pentest <init|scope|run|hints>  Authorised, non-destructive security scan
   ai kb build|show                  Offline help index for 110+ commands
   ai bench [tokens]                 Measure real tokens/second
   ai shell [bash|zsh|fish]          Print a shell integration snippet
@@ -435,6 +437,7 @@ while [[ $# -gt 0 ]]; do
                            PROMPT_ARGS=("$@"); set -- ;;
         memory)            MODE="memory"; shift; MEMORY_ARGS=("$@"); set -- ;;
         plugins)           MODE="plugins"; shift; PLUGIN_ARGS=("$@"); set -- ;;
+        pentest)           MODE="pentest"; shift; PENTEST_ARGS=("$@"); set -- ;;
         mcp)               MODE="mcp"; shift; MCP_ACTION="${1:-list}"; [[ $# -gt 0 ]] && shift
                            MCP_ARGS=("$@"); set -- ;;
         perms)             MODE="perms"; shift; GRANT_ARGS=("list" "$@"); set -- ;;
@@ -917,6 +920,9 @@ PY
         ;;
     plugins)
         "$PYTHON" "$HELPER" plugins "${PLUGIN_ARGS[@]+"${PLUGIN_ARGS[@]}"}"
+        ;;
+    pentest)
+        "$PYTHON" "$HELPER" pentest "${PENTEST_ARGS[@]+"${PENTEST_ARGS[@]}"}"
         ;;
     perms)
         "$PYTHON" "$HELPER" perms "${GRANT_ARGS[@]+"${GRANT_ARGS[@]}"}"

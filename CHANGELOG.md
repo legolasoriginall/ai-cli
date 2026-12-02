@@ -4,6 +4,105 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+- **`ai pentest` — a scope-gated, non-destructive penetration test.** Every
+  other module in this repo is guarded by *what a command does*. A scanner
+  cannot be: `curl` is harmless against your own staging box and a crime
+  against someone else's, so a pentest also has to be guarded by *what it
+  touches*. The scope check runs first, on every request, before a socket is
+  opened:
+
+  - **No scope file means nothing is scanned.** Absence is read as *unknown*,
+    not *allow*.
+  - **`169.254.169.254` and `metadata.google.internal` are refused even when
+    the scope file authorises them.** The one host that hands over cloud
+    credentials is checked before the scope is consulted, so a tired scope
+    entry cannot expose it.
+  - **A scope wider than `/16` (`/48` for IPv6) is rejected.** A hand-written
+    `0.0.0.0/0` would otherwise authorise the entire internet — the exact
+    mistake a scope guard exists to prevent. It is rejected at `init` *and*
+    ignored at read time, because the file is plain JSON.
+  - **`authorised_by` is mandatory.** It is the record produced when someone
+    asks why that host was scanned.
+  - **`--force` replaces the scope file; it never bypasses a scan.** There is
+    no `--yes` and no flag that widens authorisation.
+  - **The scope file is `chmod 600`** and is not silently overwritten.
+
+  What it checks in a first pass: TCP port exposure (with database, Docker
+  API, Redis and admin ports ranked as findings in themselves), the sensitive
+  path list (`.git/config`, `.env`, `backup.sql`, `actuator/env`,
+  `phpinfo.php`, `.ssh/id_rsa`), missing security headers on HTML, redirects
+  into the metadata endpoint or private ranges (SSRF), obsolete TLS versions,
+  certificate expiry and verification, and server banner disclosure.
+
+  Two details worth naming because they decide whether the output is usable:
+  - **Soft-404s are not findings.** A catch-all route that returns 200 with the
+    index page makes every path look exposed, so each sensitive path is
+    validated against the artefact's shape — `.env` must contain `KEY=VALUE`,
+    a `.sql` must contain a dump header, a `.zip` must start with `PK`. A 200
+    HTML page for `.ssh/id_rsa` is discarded.
+  - **Every finding carries the command that reproduces it.** A finding the
+    owner cannot verify is a false positive until proven otherwise, and the
+    report says so rather than asking for trust.
+
+  The engine is non-destructive by construction: GET requests only, no
+  exploitation, no writes, no brute force. `ai pentest hints <target>` prints
+  the nmap/nuclei/nikto/testssl commands for the depth this module deliberately
+  does not attempt — inventing a worse version of those tools would be a bug,
+  not a feature.
+- **`pentest` skill.** Teaches the model the gate first: ask for authorisation,
+  write the scope, never widen a target, never escalate a finding into an
+  exploit, and end with a re-test. It also tells the model to stop and offer
+  the loopback self-test when the user cannot name who authorised the test.
+- **`ai pentest init|scope|run|hints|skill`.** `run` exits 3 on a refusal so a
+  script can tell "out of scope" apart from "nothing found" (exit 0) and
+  "findings present" (exit 1).
+
+### Advanced pentest: depth probes, concurrent scanning, and re-test diffing
+
+- **`--advanced` probes**, all still read-only: cookie flags (including
+  repeated `Set-Cookie` headers, which a dict silently drops), weak CSP
+  (`unsafe-inline`/`unsafe-eval`/wildcard sources), short HSTS `max-age`,
+  dangerous HTTP methods advertised by OPTIONS, CORS that reflects an origin
+  together with credentials, open redirects via a benign sentinel, source
+  backups (`config.php.bak`, `.swp`, editor swaps), debug endpoints (Flask
+  console, Go pprof, Spring Boot actuator), missing SPF/DMARC, dangling CNAMEs
+  (subdomain takeover), and TLS keys under 2048 bits or signed with SHA-1.
+
+  Two checks send a value the site did not provide — `Origin:
+  https://example.invalid` and a `?redirect=` sentinel. They contain no exploit
+  payload and change no state; they exist because response headers alone cannot
+  prove how a server behaves. The skill now requires the model to describe them
+  honestly instead of calling the whole pass "passive".
+- **Concurrent, bounded port scanning.** A 37-port pass used to take a minute
+  on a filtered host. It now uses 16 workers by default, clamped to 1-64, and
+  `--concurrency` plus `--delay` let a production scan stay polite.
+- **Multi-host targets.** `ai pentest targets <cidr>` shows the expansion
+  without sending anything; `ai pentest scan <cidr>` scans each in-scope host
+  and produces one attributable report per host. Two limits stop a typo
+  becoming an incident: ranges wider than **256 hosts** are refused, and every
+  expanded host is scope-checked individually (`_scan_host` re-checks as
+  defence in depth).
+- **`ai pentest diff <before.json> <after.json>`** reports fixed, new and
+  severity-changed findings separately with the risk delta. Finding identity
+  deliberately excludes evidence, so a changed byte count or timestamp does
+  not look like a new issue — but a severity change is detected as a change,
+  not as remove-plus-add.
+- **New report formats:** Markdown (ticket-ready), a self-contained HTML page,
+  and SARIF 2.1.0 for code-scanning and SIEM ingestion. `ai pentest report
+  <file.json>` re-renders a saved scan offline. Every renderer redacts
+  credential-shaped values from evidence before writing them — a report gets
+  attached to tickets and pasted into chat, so it must not become a secret
+  store.
+- **Risk score (0-100)** with named drivers and an explicit note that it is a
+  re-test trend indicator, not a CVSS score.
+- **`--audit`** writes the scan, its scope reason and the authorising person to
+  the same private `~/.ai-cli/audit.jsonl` log as shell commands.
+- **`ai pentest hints`** now includes `sslscan` and `dnsrecon` alongside
+  nmap/nuclei/nikto.
+
+### Fixed
+
 ### Fixed
 - **`ai skills match` now finds the skill the user is describing.** The matcher
   counted shared words against one flattened haystack, which failed in both

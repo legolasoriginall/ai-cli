@@ -108,14 +108,58 @@ ai skills remove my-skill          # حذف مهارت نصب‌شده
 ai skills dir                      # مسیرهای جست‌وجو
 ```
 
-هفت مهارت همراه پروژه می‌آید: `disk-triage`، `service-triage`، `log-dig`،
-`network-triage`، `package-repair`، `backup-restore`، `llmfit-advisor`.
+هشت مهارت همراه پروژه می‌آید: `disk-triage`، `service-triage`، `log-dig`،
+`network-triage`، `package-repair`، `backup-restore`، `llmfit-advisor`، `pentest`.
 
 مهارت‌ها هم با `install.sh` نصب می‌شوند و هم با `pip install .` داخل پکیج
-می‌آیند؛ در هر دو حالت `ai skills list` همان هفت مورد را نشان می‌دهد.
+می‌آیند؛ در هر دو حالت `ai skills list` همان هشت مورد را نشان می‌دهد.
 
 در حالت `agent`، مدل با دیدن فهرست مهارت‌ها می‌تواند خودش بنویسد
 `LOAD_SKILL disk-triage` و بعد دستورها را مرحله‌به‌مرحله اجرا کند.
+
+### تست نفوذ (pentest)
+
+یک اسکنر واقعی، غیرمخرب و **محدود به scope** که داخل خود ابزار است. برخلاف
+دستورهای دیگر، این یکی فقط با *«دستور چه کاری میکند»* محافظت نمیشود؛ باید با
+*«چه چیزی را لمس میکند»* هم محدود شود، چون `curl` روی سرور خودتان بیخطر و روی
+سرور دیگری جرم است.
+
+```bash
+ai pentest init --host 10.0.0.0/24 --by "علی رضایی، مدیر سیستم (تیکت ۴۱۲)" \
+                --note "فقط staging"
+ai pentest targets 10.0.0.0/28       # expand without sending packets
+ai pentest run 10.0.0.7 --advanced
+ai pentest scan 10.0.0.0/28 --advanced --concurrency 8 --delay 0.5 --audit
+ai pentest run 10.0.0.7 --format markdown --output report.md
+ai pentest run 10.0.0.7 --format sarif --output report.sarif
+ai pentest diff before.json after.json
+```
+
+**گیت scope** قبل از ارسال هر بسته اجرا میشود و دور زدن ندارد:
+
+- بدون فایل scope هیچ چیز اسکن نمیشود (نه «allow»، بلکه «unknown»).
+- `169.254.169.254` و متادیتای ابری حتی اگر در scope باشند رد میشوند.
+- scope پهنتر از `/16` (و `/48` برای IPv6) رد میشود؛ `0.0.0.0/0` یعنی
+  «کل اینترنت» و این مجوز نیست، اشتباه تایپی است.
+- یک هدف گسترش‌یافته بیش از ۲۵۶ هاست رد میشود — حتی اگر scope آن را پوشش دهد.
+- هر هاست جداگانه دوباره چک میشود؛ یک رنج مجاز به معنای مجوز بیقید و شرط نیست.
+- `authorised_by` اجباری است و فایل با مجوز `600` ذخیره میشود.
+- `--force` فقط فایل scope را بازنویسی میکند، هرگز اسکن را نمیشکند.
+
+**اسکن پایه:** پورتهای پرخطر، مسیرهای حساس (`.git`، `.env`، `backup.sql`)،
+هدرهای امنیتی، ریدایرکت به متادیتا/شبکه خصوصی، نسخه TLS، انقضای گواهی و بنر
+سرور. اسکن پورت با ۱۶ اتصال همزمان (قابل تنظیم) انجام میشود.
+
+**اسکن `--advanced`** (همچنان فقط خواندنی): کوکیها، تحلیل CSP، HSTS، متدهای
+HTTP، CORS، open redirect با مقدار بیضرر، فایلهای پشتیبان، endpointهای دیباگ،
+SPF/DMARC، CNAME معلق (subdomain takeover)،کلید ضعیف و امضای SHA-1.
+
+**گزارشها:** متن، JSON، Markdown، HTML مستقل و SARIF 2.1.0. تمام خروجیها قبل از
+نوشتن، مقادیر شبیه رمز عبور را پاک میکنند. هر گزارش دارای امتیاز ریسک ۰-۱۰۰ است
+(فقط روند re-test، نه CVSS). `ai pentest diff` موارد «رفعشده / جدید / تغییر
+شدت» را جداگانه نشان میدهد.
+
+> فقط سیستمهایی را تست کنید که مالک آن هستید یا اجازه کتبی دارید.
 
 ### ساخت مهارت خودتان
 
@@ -377,6 +421,9 @@ linux_expert.py     شناسایی سیستم + راهنمای ابزارها
 linux_kb.py         پایگاه دانش ۱۱۰+ دستور
 skills.py           بارگذاری مهارت‌ها (فرانت‌متر، فهرست، نصب)
 skills/             مهارت‌های همراه: SKILL.md + scripts/
+pentest.py          تست نفوذ غیرمخرب با گیت scope
+pentest_probes.py   پروبهای پیشرفته (CORS, CSP, DNS, TLS crypto)
+pentest_report.py   امتیاز ریسک، Markdown/HTML/SARIF، diff
 autopilot.py        حالت `ai auto` با checkpoint
 recover*.py         نسخه‌برداری و بازیابی
 tests/              تست‌های واحد + تست‌های واقعی لانچر
