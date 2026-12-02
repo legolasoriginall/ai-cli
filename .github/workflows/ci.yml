@@ -69,11 +69,6 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         python-version: ['3.10', '3.11', '3.12']
-        include:
-          # One off-Linux run proves the code degrades gracefully (OS guard
-          # paths) instead of crashing on `import fcntl`-style assumptions.
-          - os: macos-14
-            python-version: '3.11'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -96,6 +91,26 @@ jobs:
           cd "$RUNNER_TEMP"
           python3 -m pytest -q --pyargs tests 2>/dev/null || \
             echo "tests are not packaged; source-tree run above is authoritative"
+
+  # Off-Linux sanity: macOS runners are billed and queue slowly, so this leg is
+  # opt-in via a repository variable (Settings -> Variables -> CI_MACOS=1).
+  test-macos:
+    name: test (py3.11, macos)
+    needs: [lint, test]
+    if: vars.CI_MACOS == '1'
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install package + test deps
+        run: |
+          python3 -m pip install -q --upgrade pip
+          python3 -m pip install -q --no-deps -e . || python3 -m pip install -q --no-deps .
+          python3 -m pip install -q pytest pytest-timeout
+      - name: Unit tests
+        run: python3 -m pytest -q tests --timeout=120 -p no:randomly
 
   smoke:
     name: CLI + skills smoke
