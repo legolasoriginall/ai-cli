@@ -124,6 +124,8 @@ INPUT_FILE=""
 SESSION_NAME="default"
 RESUME_NAME="default"
 CODE_RESUME=""
+CODE_SHORT=0
+CODE_FMT=""
 OC_SESSION=""
 AUTO_STEPS="12"
 SWARM_TASKS="4"
@@ -183,6 +185,8 @@ USAGE
   ai [code]                         Claude Code-style coding agent (REPL)
   ai code "task" | ai run "task"    Run one coding task, then exit
   ai code --resume [name]           Resume a saved coding session
+  ai code --short                   Compact tool prompt (weaker/free models)
+  ai code --json|--ndjson           Machine-readable events for CI/scripts
   ai chat                           Interactive chat (history is saved)
   ai agent "task"                   ReAct-style agent (runs bash, reads output)
   ai linux "task"                   Linux expert agent (probes the host first)
@@ -414,6 +418,11 @@ while [[ $# -gt 0 ]]; do
                            while [[ $# -gt 0 ]]; do
                                case "$1" in
                                    --resume) need_value "$1" "${2:-}"; CODE_RESUME="$2"; shift 2 ;;
+                                   --short)  CODE_SHORT=1; shift ;;
+                                   --json)   CODE_FMT=json; shift ;;
+                                   --ndjson) CODE_FMT=ndjson; shift ;;
+                                   -m|--model) need_value "$1" "${2:-}"; MODEL="$2"; shift 2 ;;
+                                   --yes|-y) AUTO_YES=1; shift ;;
                                    *) PROMPT="$*"; break ;;
                                esac
                            done ;;
@@ -543,7 +552,9 @@ while [[ $# -gt 0 ]]; do
         --agent-max-iter)  need_value "$1" "${2:-}"; AGENT_MAX_ITER="$2"; shift 2 ;;
         --stream)          STREAM=1; shift ;;
         --execute)         EXECUTE=1; shift ;;
-        --json)            JSON_OUT=1; shift ;;
+        --json)            JSON_OUT=1; CODE_FMT="${CODE_FMT:-json}"; shift ;;
+        --ndjson)          CODE_FMT=ndjson; shift ;;
+        --short)           CODE_SHORT=1; shift ;;
         --dry-run)         DRY_RUN=1; shift ;;
         --command-only)    COMMAND_ONLY=1; shift ;;
         -v|--version)      echo "ai $VERSION"; exit 0 ;;
@@ -775,13 +786,16 @@ case "$MODE" in
         # one and lets the helper's free-provider failover handle the rest —
         # never block the REPL on a 10-minute local model load (lite installs).
         "$PYTHON" - "$LIB_DIR" "$HELPER" "$PYTHON" "$MODEL" "$PROVIDER" \
-            "$AUTO_YES" "$AGENT_MAX_ITER" "$PROMPT" "$CODE_RESUME" <<'PY'
+            "$AUTO_YES" "$AGENT_MAX_ITER" "$PROMPT" "$CODE_RESUME" \
+            "$CODE_SHORT" "$CODE_FMT" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 import code_agent
 
 lib, helper, python, model, provider, yes, max_iter, task = sys.argv[1:9]
-resume = sys.argv[10] if len(sys.argv) > 10 else ""
+resume = sys.argv[9] if len(sys.argv) > 9 else ""
+short = len(sys.argv) > 10 and sys.argv[10] == "1"
+fmt = sys.argv[11] if len(sys.argv) > 11 else ""
 generate = code_agent.build_generator(helper, python)
 raise SystemExit(code_agent.run_code_agent(
     generate,
@@ -791,6 +805,8 @@ raise SystemExit(code_agent.run_code_agent(
     yes=yes == "1",
     max_iter=int(max_iter) if max_iter.isdigit() else 12,
     resume=resume,
+    short=short,
+    fmt=fmt,
 ))
 PY
         ;;

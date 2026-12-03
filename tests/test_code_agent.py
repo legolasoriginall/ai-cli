@@ -5,6 +5,7 @@ file tools run against a temporary project directory.
 """
 
 import io
+import json
 
 import pytest
 
@@ -233,3 +234,125 @@ def test_resume_loads_saved_session(tmp_path, monkeypatch):
         task="continue", output=lambda s: buf.write(str(s) + "\n"),
     )
     assert "final answer" in buf.getvalue()
+
+
+def test_grep_tool_finds_matches_and_skips_caches(tmp_path):
+    (tmp_path / "a.py").write_text("zero\nneedle here\n", encoding="utf-8")
+    (tmp_path / "b.txt").write_text("nothing\n", encoding="utf-8")
+    hidden = tmp_path / ".git"
+    hidden.mkdir()
+    (hidden / "config").write_text("needle hidden\n", encoding="utf-8")
+    out = code_agent.tool_grep(make_state(tmp_path), "needle")
+    assert "a.py:2: needle here" in out
+    assert ".git" not in out
+    assert "nothing" not in out
+
+
+def test_grep_tool_rejects_absolute_path_outside_project(tmp_path):
+    outside = tmp_path.parent / "outside-grep.txt"
+    outside.write_text("secret needle\n", encoding="utf-8")
+    state = make_state(tmp_path)
+    out = code_agent.execute(state, code_agent.ToolCall("grep", f"needle\n---\n{outside}"))
+    assert out.startswith("error: outside project")
+    outside.unlink()
+
+
+def test_short_prompt_is_used_when_requested(tmp_path):
+    assert len(code_agent.CODE_SYSTEM_SHORT) < len(code_agent.CODE_SYSTEM)
+    assert "```bash" in code_agent.CODE_SYSTEM_SHORT
+    assert "```grep" not in code_agent.CODE_SYSTEM_SHORT
+    seen = {}
+
+    def generate(payload):
+        seen.update(payload)
+        return "done"
+
+    code_agent.run_turn(make_state(tmp_path, short=True), generate, "task", lambda s: None, 2)
+    assert seen["system"] == code_agent.CODE_SYSTEM_SHORT
+    default = {}
+    code_agent.ask(
+        make_state(tmp_path),
+        lambda payload: default.update(payload) or "x",
+        "p", "",
+    )
+    assert default["system"] == code_agent.CODE_SYSTEM
+
+
+def test_slash_short_toggles_state(tmp_path):
+    state = make_state(tmp_path)
+    messages = []
+    code_agent.apply_slash("/short", state, messages.append)
+    assert state.short is True
+    assert any("Compact prompt: on" in m for m in messages)
+    code_agent.apply_slash("/short", state, messages.append)
+    assert state.short is False
+
+
+def test_slash_skills_lists_and_loads_context(tmp_path, monkeypatch):
+    import types
+
+    import skills as skills_mod
+
+    monkeypatch.setattr(
+        skills_mod, "catalogue",
+        lambda: "Available skills (say LOAD_SKILL <name> to load one):\n- demo: does things",
+    )
+    monkeypatch.setattr(
+        skills_mod, "get",
+        lambda name: types.SimpleNamespace(name="demo", body="DO THE THING"),
+    )
+    state = make_state(tmp_path)
+    messages = []
+    code_agent.apply_slash("/skills", state, messages.append)
+    assert any("demo" in m for m in messages)
+    code_agent.apply_slash("/skills demo", state, messages.append)
+    assert "DO THE THING" in state.context
+
+
+def test_slash_memory_adds_and_recalls(tmp_path, monkeypatch):
+    import memory as memory_mod
+
+    monkeypatch.setattr(memory_mod, "MEMORY_FILE", tmp_path / "mem.json")
+    state = make_state(tmp_path)
+    messages = []
+    code_agent.apply_slash("/memory add pytest convention", state, messages.append)
+    assert any("#1" in m for m in messages)
+    code_agent.apply_slash("/memory pytest", state, messages.append)
+    assert "pytest convention" in state.context
+
+
+def test_json_format_emits_one_valid_document(tmp_path):
+    (tmp_path / "a.txt").write_text("hello", encoding="utf-8")
+    step = {"n": 0}
+
+    def generate(payload):
+        step["n"] += 1
+        if step["n"] == 1:
+            return "```read\na.txt\n```"
+        return "Changed: nothing\nVerified: read a.txt\nRemaining: none"
+
+    buf = io.StringIO()
+    rc = code_agent.run_code_agent(
+        generate, task="look", model="m", provider="p", fmt="json",
+        output=lambda s: buf.write(s + "\n"),
+    )
+    data = json.loads(buf.getvalue())
+    assert rc == 0
+    assert [e["type"] for e in data["events"]] == ["tool", "final"]
+    assert data["events"][0]["tool"] == "read"
+    assert "Verified: read a.txt" in data["events"][1]["text"]
+
+
+def test_ndjson_format_streams_one_event_per_line(tmp_path):
+    def generate(payload):
+        raise RuntimeError("boom")
+
+    buf = io.StringIO()
+    rc = code_agent.run_code_agent(
+        generate, task="fail", model="m", provider="p", fmt="ndjson",
+        output=lambda s: buf.write(s + "\n"),
+    )
+    assert rc == 1
+    lines = [line for line in buf.getvalue().splitlines() if line.strip()]
+    assert len(lines) == 1
+    assert json.loads(lines[0]) == {"type": "error", "error": "boom"}

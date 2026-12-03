@@ -16,8 +16,17 @@ All notable changes to this project are documented here.
   (`/yes` opts in), file edits are backed up with `recover.protect` before
   writing, and paths outside the project require `ai grant <path> [kind]`.
 - Slash commands: `/help`, `/model`, `/provider`, `/cwd`, `/yes`, `/grant`,
-  `/diff` (git diff review), `/compact`, `/clear`, `/resume`, `/exit`. History
-  is saved to a session on exit.
+  `/diff` (git diff review), `/compact`, `/skills`, `/memory`, `/short`, `/clear`,
+  `/resume`, `/exit`. Skills and memories are injected into the model context.
+  History is saved to a session on exit.
+- Added a `grep` tool: regex search across the project, skipping caches, venvs
+  and large files, with the same path/permission gate as every other tool.
+- `--short` swaps in a much smaller system prompt (read/write/bash only) for
+  weaker free models; `/short` toggles it inside the REPL.
+- `--json` / `--ndjson` for `ai code`: tool, final and error events as one
+  JSON document or a stream of JSON lines, with human output suppressed.
+- Fixed an off-by-one in the launcher that prevented `ai code --resume` from
+  ever reaching the agent.
 - Inspired by AlphaCode: the agent now runs relevant tests after edits and
   ends with a Changed / Verified / Remaining report; `ai run "task"` and
   `ai code --resume [name]` mirror its one-shot and resume workflow.

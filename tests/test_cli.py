@@ -406,3 +406,32 @@ def test_empty_piped_stdin_still_errors_not_repl():
     result = run_ai(stdin="")
     assert result.returncode == 2
     assert "no prompt" in result.stderr
+
+
+def test_help_lists_code_agent_output_modes():
+    result = run_ai("--help")
+    assert result.returncode == 0
+    assert "--short" in result.stdout
+    assert "--json|--ndjson" in result.stdout
+
+
+def test_code_short_ndjson_emits_machine_readable_events():
+    result = run_ai("code", "--short", "--ndjson", "say hi")
+    assert result.returncode in (0, 1)
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    assert lines, result.stderr
+    events = [json.loads(line) for line in lines]
+    assert any(event["type"] in ("error", "final") for event in events)
+
+
+def test_code_resume_flag_reaches_agent(tmp_path):
+    (tmp_path / "resume-test.json").write_text(
+        json.dumps({"history": "User: old\n", "metadata": {}}), encoding="utf-8"
+    )
+    result = run_ai(
+        "code", "--resume", "resume-test", "--ndjson", "continue",
+        env={"AI_SESSION_DIR": str(tmp_path)},
+    )
+    assert "No saved session named" not in result.stdout
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    assert lines and all(json.loads(line)["type"] in ("error", "final") for line in lines)

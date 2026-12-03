@@ -1,8 +1,9 @@
 """Claude Code-style interactive coding agent for ai-cli.
 
 `ai code` opens a REPL where you describe a task in plain language and the
-model inspects the project with small tool calls (read, list, bash, write,
-edit). Every tool result is fed back to the model, so it can correct itself.
+model inspects the project with small tool calls (read, list, grep, bash,
+write, edit). Every tool result is fed back to the model, so it can correct
+itself.
 
 Design rules kept deliberately tight:
   - no torch import (works with the lite installer and free cloud models);
@@ -12,11 +13,14 @@ Design rules kept deliberately tight:
   - secrets are never printed back by this module.
 
 The model produces fenced blocks; see CODE_SYSTEM for the exact protocol.
+`--short` swaps in a much smaller protocol for weaker free models, and
+`--json` / `--ndjson` expose the same loop as machine-readable events.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -38,6 +42,11 @@ relative/path/to/file.py
 ```
 ```list
 relative/directory
+```
+```grep
+regex pattern
+---
+relative/path/or/directory   (optional, defaults to .)
 ```
 ```bash
 python3 -m pytest -q
@@ -75,6 +84,26 @@ Rules:
 - Plain prose with no tool block is treated as your final answer.
 """
 
+# Compact protocol for small/free models: only read, write and bash.
+CODE_SYSTEM_SHORT = """Coding assistant. Use fenced tool blocks:
+```read
+relative/path
+```
+```bash
+command
+```
+```write
+relative/path
+---
+full new file content
+```
+Relative paths only. Read a file before writing it. Never print secrets.
+Plain prose = final answer. End with:
+Changed: ...
+Verified: ...
+Remaining: ...
+"""
+
 HELP = """Commands:
   /help                 show this list
   /model <id>           change model for this session
@@ -84,15 +113,23 @@ HELP = """Commands:
   /grant <path> [kind]  allow read|write outside the project
   /diff                 review changes (git diff --stat, then git diff)
   /compact              shrink the conversation to the last few turns
-  /clear                clear the conversation history
+  /clear                clear history and loaded context
+  /skills [name]        list skills, or load one into the model context
+  /memory [query]       recall facts; "add <text>" stores a new one
+  /short                toggle the compact prompt (weak/free models)
   /resume <name>        load a saved session
   /exit                 save and quit (Ctrl+D works too)
 """
 
-TOOL_KINDS = {"read", "list", "bash", "write", "edit"}
+TOOL_KINDS = {"read", "list", "grep", "bash", "write", "edit"}
 _BLOCK = re.compile(r"```([A-Za-z]+)[ \t]*\r?\n(.*?)```", re.DOTALL)
 MAX_OUTPUT = 4000
 MAX_LINES = 300
+MAX_FILE_BYTES = 1_000_000
+SKIP_DIRS = {
+    ".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".venv",
+    "venv", "node_modules", "build", "dist", ".tox",
+}
 
 
 @dataclass
@@ -109,6 +146,30 @@ class State:
     yes: bool = False
     session: str = "code"
     history: str = ""
+    context: str = ""
+    short: bool = False
+
+
+class Emitter:
+    """Collect (and optionally stream) machine-readable agent events."""
+
+    def __init__(self, fmt: str, output):
+        self.fmt = fmt
+        self.output = output
+        self.events: list[dict] = []
+        self.had_error = False
+
+    def emit(self, kind: str, **data) -> None:
+        event = {"type": kind, **data}
+        self.events.append(event)
+        if kind == "error":
+            self.had_error = True
+        if self.fmt == "ndjson":
+            self.output(json.dumps(event, ensure_ascii=False))
+
+    def finish(self) -> None:
+        if self.fmt == "json":
+            self.output(json.dumps({"events": self.events}, ensure_ascii=False))
 
 
 def parse_tool_calls(text: str) -> tuple[str, list[ToolCall]]:
@@ -173,6 +234,53 @@ def tool_list(state: State, body: str) -> str:
     return "\n".join(f"{'d' if e.is_dir() else 'f'}  {e.name}" for e in entries[:MAX_LINES])
 
 
+def iter_files(path: Path):
+    """Walk a file or directory, skipping caches, venvs and huge files."""
+    if path.is_file():
+        yield path
+        return
+    for root, dirs, files in os.walk(path):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+        for name in files:
+            if name.startswith("."):
+                continue
+            candidate = Path(root) / name
+            try:
+                if candidate.stat().st_size <= MAX_FILE_BYTES:
+                    yield candidate
+            except OSError:
+                continue
+
+
+def tool_grep(state: State, body: str) -> str:
+    pattern = first_line(body)
+    if not pattern:
+        raise ValueError("grep needs a pattern on the first line")
+    try:
+        regex = re.compile(pattern)
+    except re.error as exc:
+        raise ValueError(f"invalid regex: {exc}") from exc
+    path = resolve_path(state, rest_after_header(body) or ".", "read")
+    if not path.exists():
+        raise ValueError(f"not found: {path}")
+    matches: list[str] = []
+    for file in iter_files(path):
+        try:
+            lines = file.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for number, line in enumerate(lines, 1):
+            if regex.search(line):
+                try:
+                    shown = file.relative_to(state.cwd)
+                except ValueError:
+                    shown = file
+                matches.append(f"{shown}:{number}: {line.strip()}")
+                if len(matches) >= MAX_LINES:
+                    return "\n".join(matches)[:MAX_OUTPUT]
+    return "\n".join(matches)[:MAX_OUTPUT] or "(no matches)"
+
+
 def tool_bash(state: State, command: str) -> str:
     command = command.strip()
     decision = evaluate(command, assume_yes=state.yes)
@@ -215,6 +323,8 @@ def execute(state: State, call: ToolCall) -> str:
             return tool_bash(state, call.body)
         if call.kind == "list":
             return tool_list(state, call.body)
+        if call.kind == "grep":
+            return tool_grep(state, call.body)
         if call.kind == "read":
             return tool_read(state, call.body)
         if call.kind == "write":
@@ -227,7 +337,10 @@ def execute(state: State, call: ToolCall) -> str:
 
 
 def show_call(output, call: ToolCall) -> None:
-    label = {"read": "Read", "list": "List", "bash": "Bash", "write": "Write", "edit": "Edit"}
+    label = {
+        "read": "Read", "list": "List", "grep": "Grep",
+        "bash": "Bash", "write": "Write", "edit": "Edit",
+    }
     detail = call.body.splitlines()[0] if call.body and call.kind != "bash" else call.body.strip()
     output(f"  {label.get(call.kind, call.kind)}({detail[:100]})")
 
@@ -240,10 +353,10 @@ def show_result(output, text: str) -> None:
         output(f"    ... {len(lines) - 40} more lines")
 
 
-def ask(state: State, generate, prompt: str, system: str) -> str:
+def ask(state: State, generate, prompt: str, system: str = "") -> str:
     payload = {
         "prompt": prompt,
-        "system": system,
+        "system": system or (CODE_SYSTEM_SHORT if state.short else CODE_SYSTEM),
         "history": "",
         "command_only": False,
         "max_new_tokens": 600,
@@ -278,18 +391,29 @@ def compact_history(history: str, keep: int = 2000) -> str:
     return f"[... {len(history) - keep} earlier characters compacted ...]\n" + history[-keep:]
 
 
-def run_turn(state: State, generate, goal: str, output, max_iter: int) -> None:
+def call_target(call: ToolCall) -> str:
+    return call.body.strip() if call.kind == "bash" else first_line(call.body)
+
+
+def run_turn(state: State, generate, goal: str, output, max_iter: int, emit=None) -> None:
     """One agentic turn: alternate model replies and tool results."""
-    context = f"Project directory: {state.cwd}\nTask: {goal}"
+    context = f"Project directory: {state.cwd}\n"
+    if state.context:
+        context += state.context + "\n"
+    context += f"Task: {goal}"
     for _ in range(max_iter):
         try:
-            reply = ask(state, generate, context, CODE_SYSTEM)
+            reply = ask(state, generate, context)
         except Exception as exc:  # noqa: BLE001 - report model errors, do not crash the REPL
+            if emit:
+                emit("error", error=str(exc))
             output(f"  model error: {exc}")
             return
         prose, calls = parse_tool_calls(reply)
         if not calls:
             output("\n" + (prose or "(no answer)"))
+            if emit:
+                emit("final", text=prose)
             state.history += f"User: {goal}\nAssistant: {prose}\n"
             return
         context += f"\n\nAssistant: {reply}"
@@ -297,16 +421,55 @@ def run_turn(state: State, generate, goal: str, output, max_iter: int) -> None:
             show_call(output, call)
             result = execute(state, call)
             show_result(output, result)
+            if emit:
+                emit("tool", tool=call.kind, target=call_target(call), result=result)
             context += f"\n[{call.kind} result]\n{result[:MAX_OUTPUT]}"
 
 
-def apply_slash(line: str, state: State, output) -> str:
-    """Handle a slash command. Returns 'exit' to quit, 'ok' when handled."""
-    parts = line.split()
-    cmd = parts[0].lower() if parts else ""
-    arg = parts[1] if len(parts) > 1 else ""
-    if cmd in ("/exit", "/quit"):
-        return "exit"
+def show_skills(arg: str, state: State, output) -> None:
+    try:
+        import skills
+    except ImportError:
+        output("  Skills module is unavailable in this install.")
+        return
+    if not arg:
+        catalogue = skills.catalogue()
+        text = catalogue.replace("\n", "\n  ") if catalogue else "No skills installed."
+        output("  " + text)
+        return
+    skill = skills.get(arg)
+    if not skill:
+        output(f"  No skill named '{arg}'.")
+        return
+    body = skill.body[:4000]
+    state.context += f"\n[skill: {skill.name}]\n{body}\n"
+    output(f"  Loaded skill '{skill.name}' into context ({len(body)} chars).")
+
+
+def show_memory(arg: str, state: State, output) -> None:
+    try:
+        import memory
+    except ImportError:
+        output("  Memory module is unavailable in this install.")
+        return
+    if arg.startswith("add "):
+        entry = memory.add(arg[4:])
+        output(f"  Memory #{entry['id']} saved.")
+        return
+    items = memory.search(arg) if arg else memory.list_memories()[-8:]
+    if not items:
+        output("  No matching memories." if arg else "  No memories stored.")
+        return
+    for item in items:
+        output(f"  #{item['id']} [{item['kind']}] {item['text'][:160]}")
+    context = memory.format_context(arg)
+    if context:
+        state.context += "\n" + context
+
+
+def slash_view(cmd: str, rest: str, state: State, output) -> bool:
+    """Handle read-only / informational slash commands."""
+    arg = rest.split()[0] if rest.split() else ""
     if cmd == "/help":
         output(HELP)
     elif cmd == "/diff":
@@ -317,8 +480,32 @@ def apply_slash(line: str, state: State, output) -> str:
         output(f"  Compacted history: {before} -> {len(state.history)} chars.")
     elif cmd == "/clear":
         state.history = ""
-        output("  History cleared.")
-    elif cmd == "/model" and arg:
+        state.context = ""
+        output("  History and context cleared.")
+    elif cmd == "/short":
+        state.short = not state.short
+        output(f"  Compact prompt: {'on' if state.short else 'off'}")
+    elif cmd == "/skills":
+        show_skills(arg, state, output)
+    elif cmd == "/memory":
+        show_memory(rest, state, output)
+    else:
+        return False
+    return True
+
+
+def apply_slash(line: str, state: State, output) -> str:
+    """Handle a slash command. Returns 'exit' to quit, 'ok' when handled."""
+    parts = line.split()
+    cmd = parts[0].lower() if parts else ""
+    arg = parts[1] if len(parts) > 1 else ""
+    split = line.split(maxsplit=1)
+    rest = split[1] if len(split) > 1 else ""
+    if cmd in ("/exit", "/quit"):
+        return "exit"
+    if slash_view(cmd, rest, state, output):
+        return "ok"
+    if cmd == "/model" and arg:
         state.model = arg
         output(f"  Model: {arg}")
     elif cmd == "/provider" and arg:
@@ -356,6 +543,7 @@ def banner(state: State) -> None:
         "╭─ ai code ───────────────────────────────────\n"
         f"│ model  {state.model}\n"
         f"│ dir    {state.cwd}\n"
+        f"│ prompt {'short' if state.short else 'full'}\n"
         "│ /help for commands  ·  /exit to quit\n"
         "╰─────────────────────────────────────────────"
     )
@@ -385,10 +573,28 @@ def load_resume(state: State, resume: str, output) -> None:
         output(f"  No saved session named '{resume}' — starting fresh.")
         return
     state.history = data.get("history", "")
+    state.context = data.get("metadata", {}).get("context", "")
     state.session = resume
     meta = data.get("metadata", {})
     if meta.get("model"):
         state.model = meta["model"]
+
+
+def repl(state: State, generate, output, max_iter: int, read, emit) -> None:
+    """Interactive loop; shared by plain and machine-readable modes."""
+    while True:
+        try:
+            line = read("❯ ").strip()
+        except (EOFError, KeyboardInterrupt):
+            output("")
+            break
+        if not line:
+            continue
+        if line.startswith("/"):
+            if apply_slash(line, state, output) == "exit":
+                break
+            continue
+        run_turn(state, generate, line, output, max_iter, emit)
 
 
 def run_code_agent(
@@ -404,32 +610,31 @@ def run_code_agent(
     interactive: bool | None = None,
     cwd: Path | None = None,
     resume: str = "",
+    short: bool = False,
+    fmt: str = "",
 ) -> int:
     """Entry point. One-shot with a task or piped stdin; REPL on a TTY."""
-    state = State(model=model, provider=provider, cwd=Path(cwd or Path.cwd()), yes=yes)
+    state = State(model=model, provider=provider, cwd=Path(cwd or Path.cwd()), yes=yes, short=short)
     load_resume(state, resume, output)
+    emitter = Emitter(fmt, output)
+    sink = (lambda _s: None) if fmt else output
     if task:
-        run_turn(state, generate, task, output, max_iter)
-        return 0
+        run_turn(state, generate, task, sink, max_iter, emitter.emit)
+        emitter.finish()
+        return 1 if emitter.had_error else 0
     is_tty = sys.stdin.isatty() if interactive is None else interactive
     if not is_tty:
-        run_turn(state, generate, sys.stdin.read().strip(), output, max_iter)
-        return 0
-    banner(state)
-    read = input_fn or input
-    while True:
-        try:
-            line = read("❯ ").strip()
-        except (EOFError, KeyboardInterrupt):
-            output("")
-            break
-        if not line:
-            continue
-        if line.startswith("/"):
-            if apply_slash(line, state, output) == "exit":
-                break
-            continue
-        run_turn(state, generate, line, output, max_iter)
-    path = save_session(state.session, state.history, {"model": state.model, "cwd": str(state.cwd)})
-    output(f"Session saved: {path} (resume with: ai code /resume {state.session})")
-    return 0
+        run_turn(state, generate, sys.stdin.read().strip(), sink, max_iter, emitter.emit)
+        emitter.finish()
+        return 1 if emitter.had_error else 0
+    if not fmt:
+        banner(state)
+    repl(state, generate, sink, max_iter, input_fn or input, emitter.emit)
+    path = save_session(
+        state.session, state.history,
+        {"model": state.model, "cwd": str(state.cwd), "context": state.context},
+    )
+    emitter.emit("session", path=str(path))
+    sink(f"Session saved: {path} (resume with: ai code /resume {state.session})")
+    emitter.finish()
+    return 1 if emitter.had_error else 0
