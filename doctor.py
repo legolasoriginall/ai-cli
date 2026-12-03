@@ -100,9 +100,11 @@ def check_knowledge() -> dict:
         os.environ.get("AI_KB_PATH", "~/.local/share/ai-cli/help_index.json")
     )
     index = linux_kb.load_help_index(path)
+    installed, _total = linux_kb.index_counts(index)
     info = {
         "index_path": path,
         "indexed": len(index),
+        "installed": installed,
         "catalogue": linux_kb.command_count(),
     }
     try:
@@ -162,7 +164,10 @@ def _format_knowledge(knowledge: dict) -> list:
     state = f"{indexed}/{catalogue} commands indexed"
     if not indexed:
         state = "no help index — run `ai kb build`"
-    lines = ["Knowledge:", f"  help index {state}", f"  path       {knowledge.get('index_path')}"]
+    lines = ["Knowledge:", f"  help index {state}"]
+    if indexed and knowledge.get("installed") is not None:
+        lines.append(f"  installed  {knowledge['installed']} of {catalogue} present in PATH")
+    lines.append(f"  path       {knowledge.get('index_path')}")
     if knowledge.get("skills") is not None:
         lines.append(f"  skills     {knowledge['skills']} available")
     if knowledge.get("guides"):

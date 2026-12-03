@@ -42,3 +42,18 @@ def test_knowledge_lists_guides_and_skills():
     info = doctor.check_knowledge()
     assert info["guides"] and info["guides"] > 20
     assert info["skills"] is None or info["skills"] >= 0
+
+
+def test_knowledge_counts_commands_installed_here(tmp_path, monkeypatch):
+    """An index built elsewhere can list commands this machine does not have."""
+    import linux_kb
+
+    target = tmp_path / "index.json"
+    linux_kb.build_help_index(str(target))
+    monkeypatch.setenv("AI_KB_PATH", str(target))
+    info = doctor.check_knowledge()
+    assert 0 < info["installed"] <= info["catalogue"]
+    report = doctor.format_report({"python": doctor.check_python(), "modules": {},
+                                   "server": {"running": False, "url": "x"},
+                                   "knowledge": info})
+    assert "present in PATH" in report

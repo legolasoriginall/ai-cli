@@ -13,9 +13,9 @@ All notable changes to this project are documented here.
 - **The help index only shells out for installed commands.** `ai kb build`
   checked the PATH first, so 92 missing binaries no longer cost a shell start
   each; a build dropped from 0.37s to 0.24s here. Missing commands keep their
-  catalogue entry and are marked `installed: false`, and both `kb build` and
-  `kb show` print `Installed here: N of 232` so an empty `help` field is not
-  mistaken for a bug.
+  catalogue entry and are marked `installed: false`; `kb build`, `kb show` and
+  `ai doctor` all print `Installed here: N of 232` so an empty `help` field is
+  not mistaken for a bug.
 - **A CSP with `strict-dynamic` no longer hides its other weaknesses.** The
   guard filtered *every* problem away when `unsafe-inline` was absent, so
   `'unsafe-eval'` or a wildcard source produced no finding at all. Only the
