@@ -588,3 +588,78 @@ def test_parse_tool_calls_accepts_underscored_tool_names():
     assert [call.kind for call in calls] == ["session_search"]
     assert calls[0].body == "wifi bug"
     assert "service_ping" in prose
+
+
+def test_websearch_parses_ddg_html_and_unwraps_redirect(tmp_path, monkeypatch):
+    page = (
+        '<div class="result results_links">'
+        '<a rel="nofollow" class="result__a" '
+        'href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fdocs&amp;rut=abc">'
+        'Example &amp; Docs</a>'
+        '</div>'
+    )
+    monkeypatch.setattr(code_agent, "fetch_text", lambda url, timeout=10: page)
+    out = code_agent.execute(
+        make_state(tmp_path), code_agent.ToolCall("websearch", "example docs")
+    )
+    assert "Example & Docs" in out
+    assert "https://example.com/docs" in out
+
+
+def test_websearch_falls_back_to_instant_answer(tmp_path, monkeypatch):
+    payload = json.dumps({
+        "Heading": "Example",
+        "AbstractText": "A short answer.",
+        "AbstractURL": "https://example.org/a",
+    })
+
+    def fake_fetch(url, timeout=10):
+        if "api.duckduckgo.com" in url:
+            return payload
+        raise ValueError("blocked")
+
+    monkeypatch.setattr(code_agent, "fetch_text", fake_fetch)
+    out = code_agent.tool_websearch(make_state(tmp_path), "example")
+    assert "A short answer." in out
+    assert "https://example.org/a" in out
+
+
+def test_websearch_rejects_empty_query_and_private_fetch(tmp_path):
+    out = code_agent.execute(
+        make_state(tmp_path), code_agent.ToolCall("websearch", "")
+    )
+    assert out.startswith("error: websearch needs a query")
+    try:
+        code_agent.fetch_text("http://127.0.0.1/")
+    except ValueError as exc:
+        assert "blocked" in str(exc)
+    else:
+        raise AssertionError("private URL was not blocked")
+
+
+def test_slash_websearch_loads_context(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        code_agent, "fetch_text",
+        lambda url, timeout=10: '<a class="result__a" href="https://example.com/x">Hit</a>',
+    )
+    state = make_state(tmp_path)
+    messages = []
+    code_agent.apply_slash("/websearch example", state, messages.append)
+    assert "Hit" in state.context
+
+
+def test_code_system_lists_websearch_block():
+    assert "```websearch" in code_agent.CODE_SYSTEM
+
+
+def test_websearch_parses_single_quoted_lite_markup(tmp_path, monkeypatch):
+    page = (
+        "<a href='//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example%2Fx' "
+        "class='result-link'>A title</a>"
+        "<td class='result-snippet'>A snippet</td>"
+    )
+    monkeypatch.setattr(code_agent, "fetch_text", lambda url, timeout=10: page)
+    out = code_agent.tool_websearch(make_state(tmp_path), "a title")
+    assert "A title" in out
+    assert "https://a.example/x" in out
+    assert "A snippet" in out

@@ -19,6 +19,7 @@ The model produces fenced blocks; see CODE_SYSTEM for the exact protocol.
 
 from __future__ import annotations
 
+import html as html_lib
 import ipaddress
 import json
 import os
@@ -79,6 +80,9 @@ server tool {"arg": "value"}
 ```
 ```session_search
 earlier bug fix
+```
+```websearch
+python argparse best practices
 ```
 ```webfetch
 https://example.com/docs
@@ -160,6 +164,7 @@ HELP = """Commands:
   /sessions             list saved coding sessions
   /session-search <q>   search past sessions, load hits into context
   /mcp                  list configured MCP servers and their tools
+  /websearch <query>    search the public web, load hits into context
   /plugins              list installed plugins
   /poke                 ask the model to continue the last task
   /compact              shrink the conversation to the last few turns
@@ -172,14 +177,18 @@ HELP = """Commands:
 """
 
 TOOL_KINDS = {
-    "read", "list", "grep", "bash", "batch", "webfetch", "todo",
-    "write", "edit", "multiedit", "mcp", "session_search",
+    "read", "list", "grep", "bash", "batch", "webfetch", "websearch",
+    "todo", "write", "edit", "multiedit", "mcp", "session_search",
 }
 _BLOCK = re.compile(r"```([A-Za-z_][A-Za-z0-9_]*)[ \t]*\r?\n(.*?)```", re.DOTALL)
 MAX_OUTPUT = 4000
 MAX_LINES = 300
 MAX_FILE_BYTES = 1_000_000
 MAX_FETCH = 200_000
+MAX_QUERY = 200
+WEBSEARCH_HTML = "https://lite.duckduckgo.com/lite/?q={query}"
+WEBSEARCH_HTML_ALT = "https://html.duckduckgo.com/html/?q={query}"
+WEBSEARCH_API = "https://api.duckduckgo.com/?q={query}&format=json&no_html=1&skip_disambig=1"
 SKIP_DIRS = {
     ".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".venv",
     "venv", "node_modules", "build", "dist", ".tox",
@@ -373,21 +382,109 @@ class GuardedRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def tool_webfetch(state: State, body: str) -> str:
-    url = first_line(body).strip()
+def fetch_text(url: str, timeout: int = 10) -> str:
+    """Fetch a validated public URL and return decoded text."""
     if not safe_url(url):
         raise ValueError("blocked or invalid URL (public http(s) only, no credentials)")
     try:
         opener = urllib.request.build_opener(GuardedRedirect())
-        with opener.open(url, timeout=10) as response:
+        request = urllib.request.Request(
+            url, headers={"User-Agent": "ai-cli code agent/1.0"}
+        )
+        with opener.open(request, timeout=timeout) as response:
             data = response.read(MAX_FETCH)
             charset = response.headers.get_content_charset() or "utf-8"
     except (urllib.error.URLError, OSError, ValueError) as exc:
         raise ValueError(f"fetch failed: {exc}") from exc
-    text = data.decode(charset, errors="replace")
+    return data.decode(charset, errors="replace")
+
+
+def clean_html(fragment: str) -> str:
+    text = re.sub(r"<[^>]+>", " ", fragment or "")
+    return re.sub(r"\s+", " ", html_lib.unescape(text)).strip()
+
+
+def tool_webfetch(state: State, body: str) -> str:
+    text = fetch_text(first_line(body).strip())
     text = re.sub(r"(?is)<(script|style).*?</\1>", " ", text)
-    text = re.sub(r"<[^>]+>", " ", text)
-    return re.sub(r"\s+", " ", text).strip()[:MAX_OUTPUT] or "(empty page)"
+    return clean_html(text)[:MAX_OUTPUT] or "(empty page)"
+
+
+def decode_ddg_url(url: str) -> str:
+    """Unwrap DuckDuckGo's /l/?uddg= redirects into the real target."""
+    raw = html_lib.unescape(url)
+    target = urllib.parse.parse_qs(urllib.parse.urlsplit(raw).query).get("uddg", [""])[0]
+    if target:
+        return target
+    return f"https:{raw}" if raw.startswith("//") else raw
+
+
+def snippet_after(text: str, pos: int) -> str:
+    match = re.search(r"result-snippet[^>]*>(.*?)</td>", text[pos:pos + 1000], re.S | re.I)
+    return clean_html(match.group(1))[:200] if match else ""
+
+
+def parse_ddg_html(text: str, limit: int = 5) -> list[str]:
+    """Pull title/URL/snippet triples out of a DuckDuckGo result page."""
+    results = []
+    for match in re.finditer(r"<a\b([^>]*)>(.*?)</a>", text or "", re.S | re.I):
+        attrs, inner = match.group(1), match.group(2)
+        klass = re.search(r"class\s*=\s*['\"]([^'\"]*)['\"]", attrs, re.I)
+        href = re.search(r"href\s*=\s*['\"]([^'\"]*)['\"]", attrs, re.I)
+        if not (klass and href and re.search(r"result__a|result-link", klass.group(1))):
+            continue
+        title = clean_html(inner)
+        if not title:
+            continue
+        line = f"- {title}\n  {decode_ddg_url(href.group(1))}"
+        snippet = snippet_after(text, match.end())
+        if snippet:
+            line += f"\n  {snippet}"
+        results.append(line)
+        if len(results) >= limit:
+            break
+    return results
+
+
+def parse_ddg_answer(text: str, limit: int = 3) -> list[str]:
+    """Fallback parser for DuckDuckGo's keyless Instant Answer JSON."""
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return []
+    results = []
+    if data.get("AbstractText"):
+        results.append(
+            f"- {data.get('Heading', 'Answer')}\n  {data['AbstractText'][:300]}\n"
+            f"  {data.get('AbstractURL', '')}"
+        )
+    for topic in (data.get("RelatedTopics") or [])[:limit]:
+        if topic.get("Text") and topic.get("FirstURL"):
+            results.append(f"- {topic['Text'][:300]}\n  {topic['FirstURL']}")
+        if len(results) >= limit:
+            break
+    return results
+
+
+def tool_websearch(state: State, body: str) -> str:
+    query = (body or "").strip()
+    if not query:
+        raise ValueError("websearch needs a query")
+    if len(query) > MAX_QUERY:
+        raise ValueError(f"query too long (max {MAX_QUERY} chars)")
+    encoded = urllib.parse.quote(query)
+    for url, parser in (
+        (WEBSEARCH_HTML.format(query=encoded), parse_ddg_html),
+        (WEBSEARCH_HTML_ALT.format(query=encoded), parse_ddg_html),
+        (WEBSEARCH_API.format(query=encoded), parse_ddg_answer),
+    ):
+        try:
+            results = parser(fetch_text(url, timeout=12))
+        except ValueError:
+            continue
+        if results:
+            return "\n".join(results)[:MAX_OUTPUT]
+    return "(no web results; check network or try a different query)"
 
 
 def tool_todo(state: State, body: str) -> str:
@@ -519,6 +616,8 @@ def execute(state: State, call: ToolCall) -> str:
             return tool_grep(state, call.body)
         if call.kind == "webfetch":
             return tool_webfetch(state, call.body)
+        if call.kind == "websearch":
+            return tool_websearch(state, call.body)
         if call.kind == "todo":
             return tool_todo(state, call.body)
         if call.kind == "read":
@@ -534,7 +633,8 @@ def execute(state: State, call: ToolCall) -> str:
 
 def show_call(output, call: ToolCall) -> None:
     label = {
-        "read": "Read", "list": "List", "grep": "Grep", "webfetch": "Fetch",
+        "read": "Read", "list": "List", "grep": "Grep",
+        "webfetch": "Fetch", "websearch": "WebSearch",
         "todo": "Todo", "bash": "Bash", "batch": "Batch", "write": "Write",
         "edit": "Edit", "multiedit": "MultiEdit", "mcp": "MCP",
         "session_search": "SessionSearch",
@@ -722,6 +822,19 @@ def slash_session_search(rest: str, state: State, output) -> None:
     state.context += f"\n[session search: {rest.strip()}]\n{result[:MAX_OUTPUT]}\n"
 
 
+def slash_websearch(rest: str, state: State, output) -> None:
+    if not rest.strip():
+        output("  Usage: /websearch <query>")
+        return
+    try:
+        result = tool_websearch(state, rest.strip())
+    except ValueError as exc:
+        output(f"  error: {exc}")
+        return
+    show_result(output, result)
+    state.context += f"\n[web search: {rest.strip()}]\n{result[:MAX_OUTPUT]}\n"
+
+
 def slash_view(cmd: str, rest: str, state: State, output) -> bool:
     """Handle read-only / informational slash commands."""
     arg = rest.split()[0] if rest.split() else ""
@@ -760,6 +873,8 @@ def slash_view(cmd: str, rest: str, state: State, output) -> bool:
         slash_session_search(rest, state, output)
     elif cmd == "/mcp":
         cli_tool(state, output, "ai mcp list")
+    elif cmd == "/websearch":
+        slash_websearch(rest, state, output)
     elif cmd == "/plugins":
         cli_tool(state, output, "ai plugins list", inject=False)
     else:

@@ -29,7 +29,7 @@ ai --execute --dry-run "نمایش مصرف دیسک /var"
   ...خلاصهٔ مدل
 ```
 
-ابزارها: `read`، `list`، `grep` (جستجوی regex درونپروژه)، `bash`، `batch`، `webfetch`، `session_search`، `mcp`، `write`، `edit`، `multiedit`، `todo`. هر تغییر فایل قبل از نوشتن
+ابزارها: `read`، `list`، `grep` (جستجوی regex درونپروژه)، `bash`، `batch`، `webfetch`، `websearch`، `session_search`، `mcp`، `write`، `edit`، `multiedit`، `todo`. هر تغییر فایل قبل از نوشتن
 backup میگیرد (`ai recover <path>`). دستورات خطرناک قبل از اجرا تأیید میخواهند
 (`/yes` آنها را تأیید خودکار میکند). مسیرهای خارج از پوشهٔ پروژه نیاز به
 `ai grant <path> [read|write]` دارند.
@@ -60,6 +60,11 @@ context میکند، ابزار `todo` چکلیست مراحل را نگه می�
 دستورات موجود `ai` را از داخل REPL و از همان گیت امنیتی اجرا میکنند. ابزار
 `webfetch` صفحات عمومی را میخواند و با بررسی IP، مانع هدفهای لوکال/خصوصی و
 redirect به آنها میشود (SSRF heuristic).
+
+ابزار `websearch` بدون کلید API جستجوی عمومی میکند (endpoint رایگان DuckDuckGo،
+با fallback به Instant Answer) و نتایج را همانند `/websearch` وارد context مدل
+میکند. تمام درخواستها از همان `safe_url` میگذرند: فقط http(s) عمومی، بدون
+credential، و مسدودکردن IP لوکال/خصوصی حتی بعد از redirect.
 
 ابزار `mcp` سرورهای پیکربندیشدهٔ MCP را از همان مسیر امن `ai mcp call` فراخوانی
 میکند (`/mcp` فهرست آنها را نشان میدهد)، `session_search` در جلسههای قدیمی جستجو

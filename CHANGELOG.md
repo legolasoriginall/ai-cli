@@ -44,6 +44,11 @@ All notable changes to this project are documented here.
   (several gated commands in order) and `multiedit` (several backed-up edits).
 - Added `/mcp`, `/session-search`, and `/plugins` slash commands alongside the
   existing `/sessions` and `/doctor` shortcuts.
+- Added a keyless `websearch` tool and `/websearch` command: DuckDuckGo HTML
+  results with an Instant Answer fallback, routed through the same SSRF guard
+  as `webfetch`.
+- Added `code_agent` to `py-modules` so wheel installs ship the coding agent
+  too (the installer already copied `*.py`).
 - Inspired by AlphaCode: the agent now runs relevant tests after edits and
   ends with a Changed / Verified / Remaining report; `ai run "task"` and
   `ai code --resume [name]` mirror its one-shot and resume workflow.
