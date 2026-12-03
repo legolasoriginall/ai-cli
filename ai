@@ -139,6 +139,7 @@ PENTEST_ARGS=()
 FREE_ARGS=()
 TOOLS_ARGS=()
 WIFI_ARGS=()
+SYSDIAG_ARGS=()
 BENCH_TOKENS="64"
 SHELL_TYPE="bash"
 SHELL_PATH=""
@@ -230,6 +231,15 @@ SETUP & DIAGNOSTICS
   ai config show|get|set|path       Persistent ~/.ai-cli.json
   ai doctor [--json]                Health report
   ai models                         List free cloud models
+  ai sysinfo [--json]               System overview: CPU, memory, disk, load
+  ai netdiag [--json] [host] [port]  DNS, port, ping, external IP, interfaces
+  ai logwatch <file> [--errors] [--grep P] [--lines N]  Read-only log inspection
+  ai pkgdiag [--json]               dpkg, pip, apt upgrades pending
+  ai gitdiag [--json] [path]        Git repo status, branch, remotes, last commit
+  ai servicediag [--json]           Systemd services and failed units
+  ai perfdiag [--json]              Load, memory, top processes, vmstat, iostat
+  ai userdiag [--json]              Users, sudo access
+  ai crontabdiag [--json]           Root crontab and /etc/cron.d
   ai tools [query]                  Search the Linux command catalogue (232 tools)
   ai tool <name>                    Expert guidance, gotchas and safe example
   ai do "task" [--yes] [--free]     Alias of ai auto: really plan, run and verify
@@ -483,6 +493,16 @@ while [[ $# -gt 0 ]]; do
         stop)              MODE="stop"; shift ;;
         cache)             MODE="cache"; shift; [[ -n "${1:-}" ]] && CACHE_ACTION="$1" && shift ;;
         bench)             MODE="bench"; shift; [[ -n "${1:-}" ]] && BENCH_TOKENS="$1" && shift ;;
+        sysinfo)            MODE="sysinfo"; SYSDIAG_ARGS=("$@"); set -- ;;
+        netdiag)            MODE="netdiag"; SYSDIAG_ARGS=("$@"); set -- ;;
+        logwatch)           MODE="logwatch"; SYSDIAG_ARGS=("$@"); set -- ;;
+        pkgdiag)            MODE="pkgdiag"; SYSDIAG_ARGS=("$@"); set -- ;;
+        gitdiag)            MODE="gitdiag"; SYSDIAG_ARGS=("$@"); set -- ;;
+        servicediag)        MODE="servicediag"; SYSDIAG_ARGS=("$@"); set -- ;;
+        perfdiag)           MODE="perfdiag"; SYSDIAG_ARGS=("$@"); set -- ;;
+        userdiag)           MODE="userdiag"; SYSDIAG_ARGS=("$@"); set -- ;;
+        crontabdiag)        MODE="crontabdiag"; SYSDIAG_ARGS=("$@"); set -- ;;
+        sysdiag)            MODE="sysdiag"; SYSDIAG_ARGS=("$@"); set -- ;;
         shell)             MODE="shell"; shift; [[ -n "${1:-}" ]] && SHELL_TYPE="$1" && shift ;;
         kb)                MODE="kb"; shift; [[ -n "${1:-}" ]] && KB_ACTION="$1" && shift
                            [[ -n "${1:-}" ]] && KB_PATH="$1" && shift ;;
@@ -968,6 +988,36 @@ for m in br_models():
 print("-" * 52)
 print('Usage: ai -m blockrun/nvidia/nemotron-3.5-lightning "your question"')
 PY
+        ;;
+    sysinfo)
+        "$PYTHON" "$HELPER" sysinfo "${SYSDIAG_ARGS[@]+"${SYSDIAG_ARGS[@]}"}"
+        ;;
+    netdiag)
+        "$PYTHON" "$HELPER" netdiag "${SYSDIAG_ARGS[@]+"${SYSDIAG_ARGS[@]}"}"
+        ;;
+    logwatch)
+        "$PYTHON" "$HELPER" logwatch "${SYSDIAG_ARGS[@]+"${SYSDIAG_ARGS[@]}"}"
+        ;;
+    pkgdiag)
+        "$PYTHON" "$HELPER" pkgdiag "${SYSDIAG_ARGS[@]+"${SYSDIAG_ARGS[@]}"}"
+        ;;
+    gitdiag)
+        "$PYTHON" "$HELPER" gitdiag "${SYSDIAG_ARGS[@]+"${SYSDIAG_ARGS[@]}"}"
+        ;;
+    servicediag)
+        "$PYTHON" "$HELPER" servicediag "${SYSDIAG_ARGS[@]+"${SYSDIAG_ARGS[@]}"}"
+        ;;
+    perfdiag)
+        "$PYTHON" "$HELPER" perfdiag "${SYSDIAG_ARGS[@]+"${SYSDIAG_ARGS[@]}"}"
+        ;;
+    userdiag)
+        "$PYTHON" "$HELPER" userdiag "${SYSDIAG_ARGS[@]+"${SYSDIAG_ARGS[@]}"}"
+        ;;
+    crontabdiag)
+        "$PYTHON" "$HELPER" crontabdiag "${SYSDIAG_ARGS[@]+"${SYSDIAG_ARGS[@]}"}"
+        ;;
+    sysdiag)
+        "$PYTHON" "$HELPER" sysdiag "${SYSDIAG_ARGS[@]+"${SYSDIAG_ARGS[@]}"}"
         ;;
     free)
         "$PYTHON" "$HELPER" free "${FREE_ARGS[@]+"${FREE_ARGS[@]}"}"

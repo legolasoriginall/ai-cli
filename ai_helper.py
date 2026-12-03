@@ -35,7 +35,10 @@ from ai_client import generate, is_ready, is_running
 from ai_utils import compose_prompt, extract_bash_command
 from linux_expert import summarize_output
 from session import load_session, save_session
-from sysdiag import cmd_logwatch, cmd_netdiag, cmd_sysinfo
+from sysdiag import (
+    cmd_crontabdiag, cmd_gitdiag, cmd_logwatch, cmd_netdiag, cmd_perfdiag,
+    cmd_pkgdiag, cmd_servicediag, cmd_sysinfo, cmd_userdiag,
+)
 
 # Keys accepted in a JSON generate payload.
 PAYLOAD_KEYS = (
@@ -1545,6 +1548,24 @@ def main(argv=None) -> int:
 
     if command == "logwatch":
         return cmd_logwatch(rest)
+
+    if command == "pkgdiag":
+        return cmd_pkgdiag(rest)
+
+    if command == "gitdiag":
+        return cmd_gitdiag(rest)
+
+    if command == "servicediag":
+        return cmd_servicediag(rest)
+
+    if command == "perfdiag":
+        return cmd_perfdiag(rest)
+
+    if command == "userdiag":
+        return cmd_userdiag(rest)
+
+    if command == "crontabdiag":
+        return cmd_crontabdiag(rest)
 
     print(f"Unknown command: {command}", file=sys.stderr)
     return 2

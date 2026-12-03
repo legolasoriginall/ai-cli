@@ -44,8 +44,9 @@ GRANDFATHERED_LONG_FUNCTIONS = {
     # is the MCP/plugin dispatch blocks, which are candidates for the next pass.
     "autopilot.py::run_autopilot": 315,
     "recover_full_test.py::recover_full_test": 288,
-    "ai_helper.py::main": 196,
-    # Grew from 187 to 196 when adding sysinfo/netdiag/logwatch dispatch
+    "ai_helper.py::main": 214,
+    # Grew from 196 to 214 when adding sysinfo/netdiag/logwatch/pkgdiag/
+    # gitdiag/servicediag/perfdiag/userdiag/crontabdiag/sysdiag dispatch
     # lines in the sysdiag feature pass. One-line dispatch per new command.
     "autopilot.py::_dangerous_form": 101,
     "recover_ci_summary.py::main": 99,
