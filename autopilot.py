@@ -1266,16 +1266,19 @@ def _blocked_step(
     return context
 
 
-def _run_and_audit_shell(command: str, timeout: int, session: str, i: int) -> tuple[str, int]:
-    """Run a shell command and record it in the audit log."""
+def _run_and_audit_shell(
+    command: str, timeout: int, session: str, i: int, meta_extra: dict | None = None
+) -> tuple[str, int]:
+    """Run a shell command and record it in the audit log.
+
+    ``meta_extra`` is merged into the audit meta (used by self-heal to tag
+    its fix steps).
+    """
     output, code = run_command(command, timeout)
-    audit.record(
-        "shell",
-        command,
-        ok=(code == 0),
-        session=session,
-        meta={"step": i, "exit": code, "output": output[:500]},
-    )
+    meta = {"step": i, "exit": code, "output": output[:500]}
+    if meta_extra:
+        meta.update(meta_extra)
+    audit.record("shell", command, ok=(code == 0), session=session, meta=meta)
     return output, code
 
 
@@ -1416,9 +1419,9 @@ def _attempt_self_heal(
         else:
             audit.record("allow", proposal.command, session="selfheal",
                          meta={"reason": proposal.reason, "original": command, "step": i})
-            fix_output, fix_code = run_command(proposal.command, timeout)
-            audit.record("shell", proposal.command, ok=(fix_code == 0), session=session,
-                         meta={"step": i, "exit": fix_code, "selfheal": True, "output": fix_output[:500]})
+            fix_output, fix_code = _run_and_audit_shell(
+                proposal.command, timeout, session, i, meta_extra={"selfheal": True}
+            )
             step = Step(i, command=proposal.command, output=fix_output, ok=(fix_code == 0))
             result.steps.append(step)
             if on_step:
