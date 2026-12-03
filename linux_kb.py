@@ -147,6 +147,15 @@ COMMANDS = [
     ("uptime", "shell", "show system uptime/load", "-p", "uptime", "uptime load average"),
 ]
 
+# The extended catalogue is merged here so callers keep one API. Duplicate
+# names are dropped rather than overriding the original curated entry.
+try:
+    from linux_kb_extra import EXTRA_COMMANDS as _EXTRA_COMMANDS
+except ImportError:  # pragma: no cover - the extra file ships with the package
+    _EXTRA_COMMANDS = []
+_seen = {entry[0] for entry in COMMANDS}
+COMMANDS += [entry for entry in _EXTRA_COMMANDS if entry[0] not in _seen]
+
 CATEGORY_LABELS = {
     "files": "Files & directories",
     "text": "Text processing",
@@ -161,6 +170,8 @@ CATEGORY_LABELS = {
     "system": "Kernel & system",
     "container": "Containers & VMs",
     "shell": "Shell utilities",
+    "wifi": "Wireless & RF",
+    "security": "Security & crypto",
 }
 
 

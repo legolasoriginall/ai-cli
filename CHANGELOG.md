@@ -4,6 +4,48 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Linux expertise, real execution, and authorised WiFi assessment
+
+- **Catalogue expanded from 110 to 232 commands.** `linux_kb_extra.py` adds
+  tools across disks, networking, SELinux, LVM, containers, wireless and
+  security, merged into the single existing `linux_kb` API with no duplicates.
+- **`linux_guides.py`** adds 32 expert guides (use case, gotchas, safety,
+  related tools, a safe example) and 7 task playbooks for the jobs people
+  actually ask about: disk full, service down, port in use, permission denied,
+  slow host, network unreachable, wifi problems. `ai linux` now injects the
+  relevant guidance into the agent context, so the model is told what bites
+  people about a tool, not only that the tool exists.
+- **`ai tools [query]` and `ai tool <name>`** make that knowledge reachable
+  without guessing: a catalogue browser and a per-tool expert guide.
+- **`ai do "task"`** is an explicit alias for `ai auto`, the "go and actually
+  do the work" path: plan → execute → verify. Dangerous steps still require
+  `--yes`, every command passes the shared permission gate, and success is
+  only reported after the verification step passes.
+
+- **`ai wifi` — passive, scope-gated WiFi configuration assessment.** A WiFi
+  tool is different from a port scanner: a deauth frame disconnects real
+  people. This module therefore implements only passive scanning
+  (`iw dev <if> scan`), parsing of what the AP already broadcasts, auditing
+  the *configuration* of an in-scope network (open/WEP/WPA/WPA2/WPA3, WPS,
+  802.11w/PMF, hidden SSID), and hints for deeper manual checks.
+  - **No deauth, no injection, no PMKID extraction, no key recovery.** These
+    are explicitly refused by `ai wifi active` with the reason and the
+    authorisation boundary, rather than being implemented badly.
+  - **Written scope before any audit.** Missing scope denies, entries match
+    exactly (a scope of `guest` does not authorise `corpguest`), wildcards are
+    supported, the file is `chmod 600`, and out-of-scope networks are refused.
+  - **Passive scan parses in-process and caches results**, so `audit` and
+    `hints` work offline against the last scan or a saved `iw` output file.
+  - `scan --from FILE` accepts saved output, which makes the whole workflow
+    testable without root or a radio.
+
+### Tests
+
+- 40 new tests: 13 for the expanded catalogue and guidance, 19 for WiFi scope
+  and audit semantics (including that scan uses an argv list with no shell and
+  that active attacks are refused), and 9 new launcher-level CLI tests.
+
+
 ### Free AI: automatic discovery and use
 
 - **`ai free`** discovers every registered keyless provider at runtime instead

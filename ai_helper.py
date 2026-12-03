@@ -164,6 +164,252 @@ def _free_failover(payload: dict, local_error: Exception) -> int:
     return 1
 
 
+WIFI_USAGE = (
+    "usage: ai wifi <command>\n\n"
+    "  init --ssid <name> [--ssid <name>] --by <who> [--bssid <mac>]\n"
+    "       [--iface <if>] [--note t] [--force]   write the WiFi authorisation\n"
+    "  scope show              print the current scope\n"
+    "  scan [--iface if]       PASSIVE scan; caches parsed networks\n"
+    "  scan --from FILE        parse a saved `iw dev scan` output offline\n"
+    "  audit <ssid|bssid>      audit one in-scope access point [--format md|json]\n"
+    "  report <file.json>      re-render a saved audit offline\n"
+    "  hints <ssid|bssid>      deeper MANUAL checks for an in-scope network\n"
+    "  active <action>         explain why active attacks are not implemented\n\n"
+    "Passive and scope-gated. Deauth, injection, PMKID capture and key recovery\n"
+    "are deliberately absent. Only assess networks you own or are authorised to test."
+)
+
+
+def _wifi_init(rest: list) -> int:
+    import wifi_pentest as wp
+
+    networks = _flag_values(rest, "--ssid") + _flag_values(rest, "--bssid")
+    try:
+        scope = wp.init_scope(
+            networks=networks,
+            authorised_by=_flag_value(rest, "--by") or _flag_value(rest, "--authorised-by"),
+            interfaces=_flag_values(rest, "--iface"),
+            note=_flag_value(rest, "--note"),
+            force="--force" in rest,
+        )
+    except FileExistsError as exc:
+        print(f"Error: {exc}\nUse --force to replace it deliberately.", file=sys.stderr)
+        return 1
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    print(f"WiFi scope written to {wp.SCOPE_FILE}")
+    print(f"  networks: {', '.join(scope.networks)}")
+    print(f"  authorised by: {scope.authorised_by}")
+    print("\nNext: ai wifi scan")
+    return 0
+
+
+def _wifi_scope(rest: list) -> int:
+    import wifi_pentest as wp
+
+    scope = wp.Scope.load()
+    if scope is None:
+        print(f"No WiFi scope at {wp.SCOPE_FILE}")
+        print("Nothing may be audited: ai wifi init --ssid <name> --by <who>")
+        return 1
+    print(f"file:          {wp.SCOPE_FILE}")
+    print(f"networks:      {', '.join(scope.networks)}")
+    print(f"interfaces:    {', '.join(scope.interfaces) or '(auto-detect)'}")
+    print(f"authorised by: {scope.authorised_by or '(missing)'}")
+    print(f"created:       {scope.created}")
+    if scope.note:
+        print(f"note:          {scope.note}")
+    return 0
+
+
+def _wifi_scan(rest: list) -> int:
+    import wifi_pentest as wp
+
+    source = _flag_value(rest, "--from")
+    if source:
+        from pathlib import Path
+
+        try:
+            text = Path(source).read_text(encoding="utf-8")
+        except OSError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        networks = (wp.parse_iwlist(text) if "ESSID:" in text else wp.parse_iw(text))
+    else:
+        try:
+            text = wp.passive_scan(
+                _flag_value(rest, "--iface"), timeout=int(_flag_value(rest, "--timeout", "25"))
+            )
+        except (RuntimeError, ValueError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        networks = wp.parse_iw(text)
+    cache = wp.save_scan(networks)
+    scope = wp.Scope.load()
+    print(f"{len(networks)} network(s) seen; cached to {cache}")
+    for network in networks:
+        allowed, _reason = wp.check_scope(network.identifier(), scope)
+        allowed_bssid, _ = wp.check_scope(network.bssid, scope)
+        mark = "IN SCOPE" if allowed or allowed_bssid else "not in scope"
+        print(
+            f"  {network.bssid}  {network.ssid or '(hidden)':<24} "
+            f"{network.security:<6} ch={network.channel or '?':<3} "
+            f"{network.signal or 0:>6.0f} dBm  {mark}"
+        )
+    return 0
+
+
+def _wifi_find(identifier: str) -> object | None:
+    import wifi_pentest as wp
+
+    target = wp._normalise(identifier)
+    for network in wp.load_scan():
+        if target in (wp._normalise(network.ssid), wp._normalise(network.bssid)):
+            return network
+    return None
+
+
+def _wifi_audit(rest: list) -> int:
+    import wifi_pentest as wp
+
+    if not rest or rest[0].startswith("--"):
+        print("usage: ai wifi audit <ssid|bssid> [--format text|markdown|json]",
+              file=sys.stderr)
+        return 2
+    network = _wifi_find(rest[0])
+    if network is None:
+        print("No cached network matches. Run `ai wifi scan` first.", file=sys.stderr)
+        return 1
+    try:
+        report = wp.audit(network, wp.Scope.load())
+    except wp.ScopeError as exc:
+        print(f"REFUSED: {exc}", file=sys.stderr)
+        return 3
+    fmt = _flag_value(rest, "--format", "text")
+    if fmt == "json":
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    elif fmt in ("markdown", "md"):
+        print(wp.render_markdown(report))
+    else:
+        print(wp.render(report))
+        if not report["findings"]:
+            print()
+            print(wp.hints(network))
+    return 0 if report["worst"] in ("none", "info", "low", "medium") else 1
+
+
+def _wifi_report(rest: list) -> int:
+    import wifi_pentest as wp
+
+    if not rest:
+        print("usage: ai wifi report <file.json> [--format text|markdown]", file=sys.stderr)
+        return 2
+    try:
+        report = json.loads(__import__("pathlib").Path(rest[0]).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    print(wp.render_markdown(report) if _flag_value(rest, "--format", "markdown") == "markdown"
+          else wp.render(report))
+    return 0
+
+
+def _wifi_hints(rest: list) -> int:
+    import wifi_pentest as wp
+
+    network = _wifi_find(rest[0]) if rest else None
+    if network is None:
+        print("No cached network matches. Run `ai wifi scan` first.", file=sys.stderr)
+        return 1
+    allowed, reason = wp.check_scope(network.identifier(), wp.Scope.load())
+    if not allowed:
+        allowed, reason = wp.check_scope(network.bssid, wp.Scope.load())
+    if not allowed:
+        print(f"REFUSED: {reason}", file=sys.stderr)
+        return 3
+    print(wp.hints(network))
+    return 0
+
+
+def cmd_wifi(argv: list) -> int:
+    """ai wifi — passive, authorised WiFi configuration assessment."""
+    sub = argv[0] if argv else "help"
+    rest = argv[1:]
+    if sub in ("help", "-h", "--help"):
+        print(WIFI_USAGE)
+        return 0
+    if sub == "init":
+        return _wifi_init(rest)
+    if sub == "scope":
+        return _wifi_scope(rest)
+    if sub == "scan":
+        return _wifi_scan(rest)
+    if sub == "audit":
+        return _wifi_audit(rest)
+    if sub == "report":
+        return _wifi_report(rest)
+    if sub == "hints":
+        return _wifi_hints(rest)
+    if sub == "active":
+        import wifi_pentest as wp
+
+        print(wp.active_refusal(" ".join(rest) or "active attack"))
+        return 0
+    print(f"unknown wifi subcommand: {sub} (try: ai wifi help)", file=sys.stderr)
+    return 2
+
+
+def cmd_tools(argv: list) -> int:
+    """ai tools [query] — search the curated Linux command catalogue."""
+    import linux_guides
+    import linux_kb
+
+    query = " ".join(argv)
+    if query:
+        entries = [
+            entry for entry in linux_kb.retrieve_relevant(query, top_n=20)
+        ]
+        print(f"Commands matching '{query}' ({len(entries)}):")
+        for name, category, purpose, flags, example, _tags in entries:
+            print(f"  {name:<14} {purpose}")
+        guides = linux_guides.search(query)
+        if guides:
+            print("With an expert guide: " + ", ".join(guides))
+        return 0
+
+    counts: dict[str, int] = {}
+    for _name, category, *_rest in linux_kb.COMMANDS:
+        counts[category] = counts.get(category, 0) + 1
+    print(f"{linux_kb.command_count()} curated Linux commands "
+          f"({len(linux_guides.GUIDES)} expert guides, "
+          f"{len(linux_guides.PLAYBOOKS)} task playbooks)")
+    for category, label in linux_kb.CATEGORY_LABELS.items():
+        print(f"  {label:<26} {counts.get(category, 0):>3}")
+    print("\nUse `ai tools <query>` to search, `ai tool <name>` for guidance.")
+    return 0
+
+
+def cmd_tool(argv: list) -> int:
+    """ai tool <name> — expert guidance for one Linux tool."""
+    import linux_guides
+    import linux_kb
+
+    if not argv:
+        print("usage: ai tool <command>", file=sys.stderr)
+        return 2
+    name = argv[0].strip().lower()
+    print(linux_guides.format_guide(name))
+    matches = [e for e in linux_kb.COMMANDS if e[0] == name]
+    if matches:
+        _n, category, purpose, flags, example, _tags = matches[0]
+        print(f"\nCatalogue: {linux_kb.CATEGORY_LABELS.get(category, category)}")
+        print(f"Purpose:   {purpose}")
+        print(f"Flags:     {flags}")
+        print(f"Example:   {example}")
+    return 0
+
+
 def cmd_free(argv: list) -> int:
     """ai free [--list] [--refresh] [question].
 
@@ -992,6 +1238,14 @@ def main(argv=None) -> int:
             )
         )
         return 0
+
+    if command == "wifi":
+        return cmd_wifi(rest)
+    if command == "tools":
+        return cmd_tools(rest)
+
+    if command == "tool":
+        return cmd_tool(rest)
 
     if command == "free":
         return cmd_free(rest)

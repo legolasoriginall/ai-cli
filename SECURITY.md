@@ -71,7 +71,7 @@ The model output crosses a trust boundary. Everything after it is a *guard*, not
 ### Attack surface
 
 - **External:** model endpoints (cloud providers), MCP HTTP servers, `ai-server` HTTP API
-- **Internal:** shell command execution, plugin directory, MCP stdio servers, outbound scan targets (`ai pentest`), automatic free-provider discovery and outbound prompts (`ai free`)
+- **Internal:** shell command execution, plugin directory, MCP stdio servers, outbound scan targets (`ai pentest`), automatic free-provider discovery and outbound prompts (`ai free`), passive wireless scanning (`ai wifi`)
 - **Data:** `~/.ai-cli/` (audit, permissions, checkpoints), `~/.cache/ai-cli/` (token, PID), `~/.local/share/ai-cli/` (sessions, MCP config)
 
 ---
@@ -230,6 +230,7 @@ MCP server definitions are frequently copy-pasted from a README, so this is a re
 | I-03 | `recover.py` backups are stored unencrypted by default. | Optional — use `ai encrypt-backup` for sensitive paths; documented. |
 | I-04 | `ai pentest` sends traffic to a third party by design. The scope file is the only authorisation; it is a file, not a signature. | Treat `~/.ai-cli/pentest-scope.json` as a privileged file (0600). Review it in code review when it changes. |
 | I-05 | `ai free` sends the prompt to whichever free provider answers first. Provider choice is by latency, not by trust. | `ai free --list` shows the ranking before a prompt is sent. `AI_OFFLINE=1` forbids all probes. Never send secrets to a free provider; use `--provider local`. |
+| I-06 | `ai wifi scan` observes broadcasts from networks near the machine, including networks that are not in scope. | Only networks named in the written scope are audited; out-of-scope networks are labelled `not in scope` and never analysed. Scan output is cached locally (0600-style scope) and can be deleted with the cache file. |
 
 ---
 
@@ -287,6 +288,29 @@ Residual risk, stated plainly: free providers may retain prompts to improve
 their service. Ranking by latency optimises for availability, not for data
 handling. The tool prints the chosen provider, but it cannot make the trust
 decision for the user.
+
+---
+
+### 3.3 `ai wifi` — a radio surface that must stay passive
+
+A port scan sends packets to one authorised host. A WiFi tool can put frames
+on the air that affect everyone nearby: a deauthentication frame disconnects
+clients, and frame injection breaks the integrity of the network. So this
+module is deliberately narrower than the tools it points at.
+
+| Control | Implementation | Why it is not optional |
+|---|---|---|
+| Passive only | `passive_scan()` runs `iw dev <if> scan` as an argv list, never a shell string | No injected or spoofed frames; the AP's own broadcasts are the only input. |
+| Scope before audit | `audit()` calls `check_scope()` on both SSID and BSSID first | A nearby network appearing in a scan is not the same as permission to assess it. |
+| Exact scope entries | `check_scope()` uses exact names, or explicit `*.suffix` wildcards | A scope of `guest` must not silently authorise `corpguest`. |
+| Active attacks absent | `active_refusal()` names deauth/injection/PMKID/key recovery as not implemented | A half-built attack is worse than no attack: it breaks things without the safeguards of the real tools. |
+| Offline workflow | `scan --from FILE` and `load_scan()` | The audit can be reviewed without root or a second radio scan. |
+| Manual hints are labelled | `hints()` says "ONLY on networks you own" and points at aircrack-ng | The user keeps responsibility for authorisation and the maintenance window. |
+
+Residual risk, stated plainly: a passive scan is still observable — it can be
+logged by a wireless IDS — and it reveals nearby SSIDs to the local cache.
+Capabilities are read from what the AP broadcasts, so a finding describes
+configuration, not a proven exploit. The report says exactly that.
 
 ---
 

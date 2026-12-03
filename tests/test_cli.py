@@ -209,3 +209,84 @@ def test_pentest_hints_uses_the_target_scheme(tmp_path):
     assert "nuclei -u http://127.0.0.1/" in result.stdout
     assert "nuclei -u https://127.0.0.1/" not in result.stdout
     assert not any(line.startswith("testssl.sh") for line in result.stdout.splitlines())
+
+
+# ---------------------------------------------------------------------------
+# Linux expertise, autonomous execution and WiFi assessment via the launcher
+# ---------------------------------------------------------------------------
+
+def test_help_lists_tools_and_wifi():
+    result = run_ai("--help")
+    assert result.returncode == 0
+    assert "ai tools" in result.stdout
+    assert "ai tool <name>" in result.stdout
+    assert "ai wifi" in result.stdout
+    assert "ai do" in result.stdout
+
+
+def test_tools_catalogue_prints_counts():
+    result = run_ai("tools")
+    assert result.returncode == 0
+    assert "curated Linux commands" in result.stdout
+    assert "Wireless" in result.stdout
+
+
+def test_tool_guide_includes_safety_and_example():
+    result = run_ai("tool", "dd")
+    assert result.returncode == 0
+    assert "Safety:" in result.stdout
+    assert "dd if=" in result.stdout
+
+
+def test_do_requires_a_task_without_loading_a_model():
+    result = run_ai("do")
+    assert result.returncode == 2
+    assert "usage: ai auto" in result.stderr
+
+
+def test_wifi_help_names_the_active_boundary():
+    result = run_ai("wifi", "help")
+    assert result.returncode == 0
+    assert "PASSIVE" in result.stdout
+    assert "Deauth" in result.stdout
+
+
+def test_wifi_active_is_refused_without_a_radio():
+    result = run_ai("wifi", "active", "deauth")
+    assert result.returncode == 0
+    assert "not implemented" in result.stdout
+
+
+def test_wifi_scan_and_audit_from_saved_output(tmp_path):
+    scope = tmp_path / "wifi-scope.json"
+    cache = tmp_path / "wifi-scan.json"
+    sample = tmp_path / "iw.txt"
+    sample.write_text(
+        "BSS aa:bb:cc:dd:ee:01(on wlan0)\n"
+        " freq: 2437\n"
+        " signal: -45.00 dBm\n"
+        " SSID: HomeNet\n"
+        " DS Parameter set: channel 6\n"
+        " RSN: * Version: 1\n"
+    )
+    env = {"AI_WIFI_SCOPE": str(scope), "AI_WIFI_SCAN_CACHE": str(cache)}
+    assert run_ai("wifi", "init", "--ssid", "HomeNet", "--by", "CLI test", env=env).returncode == 0
+    scanned = run_ai("wifi", "scan", "--from", str(sample), env=env)
+    assert scanned.returncode == 0
+    assert "IN SCOPE" in scanned.stdout
+    audited = run_ai("wifi", "audit", "HomeNet", env=env)
+    assert audited.returncode == 0
+    assert "WiFi configuration audit" in audited.stdout
+
+
+def test_wifi_audit_refuses_an_out_of_scope_network(tmp_path):
+    scope = tmp_path / "wifi-scope.json"
+    cache = tmp_path / "wifi-scan.json"
+    sample = tmp_path / "iw.txt"
+    sample.write_text("BSS 00:11:22:33:44:55(on wlan0)\n SSID: Neighbour\n")
+    env = {"AI_WIFI_SCOPE": str(scope), "AI_WIFI_SCAN_CACHE": str(cache)}
+    assert run_ai("wifi", "init", "--ssid", "HomeNet", "--by", "CLI test", env=env).returncode == 0
+    assert run_ai("wifi", "scan", "--from", str(sample), env=env).returncode == 0
+    result = run_ai("wifi", "audit", "Neighbour", env=env)
+    assert result.returncode == 3
+    assert "REFUSED" in result.stderr

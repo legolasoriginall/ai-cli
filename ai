@@ -116,6 +116,8 @@ SKILLS_ACTION=""
 SKILLS_ARGS=()
 PENTEST_ARGS=()
 FREE_ARGS=()
+TOOLS_ARGS=()
+WIFI_ARGS=()
 BENCH_TOKENS="64"
 SHELL_TYPE="bash"
 SHELL_PATH=""
@@ -189,6 +191,10 @@ SETUP & DIAGNOSTICS
   ai config show|get|set|path       Persistent ~/.ai-cli.json
   ai doctor [--json]                Health report
   ai models                         List free cloud models
+  ai tools [query]                  Search the Linux command catalogue (230+ tools)
+  ai tool <name>                    Expert guidance, gotchas and safe example
+  ai do "task" [--yes]              Alias of ai auto: really plan, run and verify
+  ai wifi <init|scan|audit|hints>  Passive, authorised WiFi assessment
   ai free [--list] [--refresh] [q]   Auto-find and use the best free AI model
   ai test                           Run the bundled test suite
   ai usage                          Provider success/failure statistics
@@ -378,7 +384,7 @@ while [[ $# -gt 0 ]]; do
         chat)              MODE="chat"; shift ;;
         agent)             MODE="agent"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift ;;
         linux)             MODE="linux"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift ;;
-        auto)
+        do|auto)
             MODE="auto"; shift
             PROMPT=""; AUTO_STEPS=""; AUTO_VERIFY=1; AUTO_MAX_TIME=0
             while [[ $# -gt 0 ]]; do
@@ -426,6 +432,9 @@ while [[ $# -gt 0 ]]; do
                            [[ -n "${1:-}" ]] && SKILLS_ACTION="$1" && shift
                            SKILLS_ARGS=("$@"); set -- ;;
         free)              MODE="free"; shift; FREE_ARGS=("$@"); set -- ;;
+        tools)             MODE="tools"; shift; TOOLS_ARGS=("$@"); set -- ;;
+        wifi)              MODE="wifi"; shift; WIFI_ARGS=("$@"); set -- ;;
+        tool)              MODE="tool"; shift; TOOLS_ARGS=("$@"); set -- ;;
         models)            MODE="models"; shift ;;
         test)              MODE="test"; shift ;;
         init)              MODE="init"; shift ;;
@@ -855,6 +864,12 @@ PY
         ;;
     free)
         "$PYTHON" "$HELPER" free "${FREE_ARGS[@]+"${FREE_ARGS[@]}"}"
+        ;;
+    tools|tool)
+        "$PYTHON" "$HELPER" "$MODE" "${TOOLS_ARGS[@]+"${TOOLS_ARGS[@]}"}"
+        ;;
+    wifi)
+        "$PYTHON" "$HELPER" wifi "${WIFI_ARGS[@]+"${WIFI_ARGS[@]}"}"
         ;;
     usage)
         "$PYTHON" "$HELPER" usage

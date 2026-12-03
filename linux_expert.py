@@ -129,6 +129,14 @@ def build_linux_context(task: str, with_probe: bool = True, with_kb: bool = True
                 lines.append("\n" + kb)
         except ImportError:
             pass
+        try:
+            from linux_guides import guides_for_task
+
+            guidance = guides_for_task(task)
+            if guidance:
+                lines.append("\n" + guidance)
+        except ImportError:
+            pass
     return "\n".join(lines)
 
 
