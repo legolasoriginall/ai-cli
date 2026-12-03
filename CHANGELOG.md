@@ -4,6 +4,19 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Runtime audit: dangerous-tool guides and a usable help index
+
+- **`ai tool` now has expert guides for `rm`, `mkfs`, `cryptsetup` and `nft`** —
+  the four high-risk tools that were only present in the catalogue. Each guide
+  has four concrete gotchas, a safety rule and a safe example, and is injected
+  into `ai linux` context when the task mentions it.
+- **`ai kb show` explains an empty index** instead of printing a bare `0`, and
+  `AI_KB_PATH` lets the index live outside the default home path.
+- **A source checkout no longer runs an older installed copy.** The launcher
+  sourced `env.sh` before looking for its own `ai_engine.py`, so a previous
+  `/usr/local/lib/ai` install silently shadowed the checkout. The checkout now
+  wins; the installed launcher (which has no engine beside it) is unchanged.
+
 ### Installer: recover a venv without pip
 
 - **`install.sh` no longer loops four times on `No module named pip`.** A venv
@@ -13,6 +26,12 @@ All notable changes to this project are documented here.
   `get-pip.py`, then a host pip targeting the venv. If none works it fails
   immediately with the exact `python3-venv` fix instead of retrying the same
   broken command. A mid-install disappearance of pip is also detected.
+- **Dependency indexes are probed once before the retry loop.** If neither the
+  CPU-only torch index nor PyPI answers, the installer fails immediately with a
+  proxy/network hint instead of spending four long pip timeouts. A single
+  failed URL is only a warning, and `AI_CLI_SKIP_PREFLIGHT=1` disables the check
+  for proxied or air-gapped setups. A new smoke test creates a real
+  `--without-pip` venv so the ensurepip repair is exercised without downloads.
 
 ### Autopilot generation: opt-in free providers and a local hang guard
 

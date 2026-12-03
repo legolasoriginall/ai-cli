@@ -169,6 +169,31 @@ fi
 # those packages are often apt-managed without a RECORD file and pip would
 # fail with "uninstall-no-record-file". Bootstrapping above uses ensurepip into
 # the venv, which is the supported way to get its own pip.
+# A dead mirror turns the retry loop below into four long timeouts. Probe both
+# indexes once before spending that time. A single failed URL is only a warning
+# because pip may reach it through a proxy or a custom index configuration;
+# fail early only when neither is reachable at all.
+preflight_indexes() {
+    if [[ "${AI_CLI_SKIP_PREFLIGHT:-0}" == "1" ]]; then
+        echo "  dependency index preflight skipped (AI_CLI_SKIP_PREFLIGHT=1)" >&2
+        return 0
+    fi
+    command -v curl >/dev/null 2>&1 || return 0
+    local cpu_ok=0 pypi_ok=0
+    if curl -fsS --max-time 8 -o /dev/null https://download.pytorch.org/whl/cpu; then cpu_ok=1; fi
+    if curl -fsS --max-time 8 -o /dev/null https://pypi.org/simple/; then pypi_ok=1; fi
+    if [[ "$cpu_ok" -eq 0 && "$pypi_ok" -eq 0 ]]; then
+        echo "Error: neither https://download.pytorch.org/whl/cpu nor https://pypi.org/simple/ is reachable." >&2
+        echo "  Check the network/proxy, or set AI_CLI_SKIP_PREFLIGHT=1 to let pip try anyway." >&2
+        return 1
+    fi
+    [[ "$cpu_ok" -eq 1 ]] || echo "Warning: CPU-only torch index unreachable; pip may use a proxy." >&2
+    [[ "$pypi_ok" -eq 1 ]] || echo "Warning: PyPI unreachable; pip may use a proxy." >&2
+    return 0
+}
+
+preflight_indexes || exit 1
+
 echo "Installing dependencies in venv (CPU-only build) ..."
 # IMPORTANT: install torch from the official CPU-only index first. The default
 # PyPI torch wheel bundles ~3.3 GB of NVIDIA CUDA libraries, which are useless

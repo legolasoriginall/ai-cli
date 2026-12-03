@@ -1,8 +1,8 @@
 """Regression tests for the shell entry points (`ai`, `install.sh`).
 
-These tests never download models or dependencies. The installer runs against
-a stub Python interpreter, so it exercises the real script logic in CI in a
-few hundred milliseconds.
+These tests never download models or dependencies. Most run the installer
+against a stub Python interpreter; one smoke test uses a real venv created
+with --without-pip and import stubs, so the pip bootstrap is exercised for real.
 """
 
 from __future__ import annotations
@@ -161,6 +161,25 @@ fi
 exit 0
 """
 
+# Creates a REAL --without-pip venv, then drops import stubs into it so the
+# installer's dependency check passes without downloading torch. This is the
+# closest CI gets to the Debian failure the user actually hit.
+REAL_VENV_PYTHON3 = """#!/usr/bin/env bash
+set -euo pipefail
+echo "python3 $*" >> "${FAKE_LOG:?}"
+if [[ "${1:-}" == "-m" && "${2:-}" == "venv" ]]; then
+    if [[ "${3:-}" == "--help" ]]; then exit 0; fi
+    "${AI_CLI_REAL_PYTHON:?}" -m venv --without-pip "$3"
+    site_dir=$(echo "$3"/lib/python*/site-packages)
+    for mod in torch transformers huggingface_hub regex numpy tokenizers safetensors; do
+        printf '# installer smoke-test stub\\n' > "$site_dir/$mod.py"
+    done
+    exit 0
+fi
+if [[ "${1:-}" == "-c" ]]; then exit 0; fi
+exit 1
+"""
+
 FAKE_CURL = """#!/usr/bin/env bash
 set -euo pipefail
 [[ "${FAKE_CURL_FAIL:-0}" == "1" ]] && exit 1
@@ -182,6 +201,7 @@ def _installer_env(
     no_pip: bool,
     ensurepip_fail: bool,
     curl_fail: bool,
+    skip_preflight: bool,
 ) -> dict[str, str]:
     env = os.environ.copy()
     env["PATH"] = f"{tmp_path / 'fakebin'}{os.pathsep}{env.get('PATH', '')}"
@@ -204,7 +224,21 @@ def _installer_env(
         env["FAKE_ENSUREPIP_FAIL"] = "1"
     if curl_fail:
         env["FAKE_CURL_FAIL"] = "1"
+    if skip_preflight:
+        env["AI_CLI_SKIP_PREFLIGHT"] = "1"
     return env
+
+
+def _installer_fakebin(tmp_path: Path, real_venv: bool) -> None:
+    fakebin = tmp_path / "fakebin"
+    fakebin.mkdir()
+    _write_executable(tmp_path / "fake_venv_python", FAKE_VENV_PY)
+    _write_executable(
+        fakebin / "python3",
+        REAL_VENV_PYTHON3 if real_venv else FAKE_PYTHON3,
+    )
+    _write_executable(fakebin / "curl", FAKE_CURL)
+    (tmp_path / "calls.log").write_text("", encoding="utf-8")
 
 
 def _run_installer(
@@ -217,15 +251,11 @@ def _run_installer(
     no_pip: bool = False,
     ensurepip_fail: bool = False,
     curl_fail: bool = False,
+    skip_preflight: bool = False,
+    real_venv: bool = False,
 ) -> tuple[subprocess.CompletedProcess, str]:
-    fakebin = tmp_path / "fakebin"
-    fakebin.mkdir()
-    venv_py = tmp_path / "fake_venv_python"
-    _write_executable(venv_py, FAKE_VENV_PY)
-    _write_executable(fakebin / "python3", FAKE_PYTHON3)
-    _write_executable(fakebin / "curl", FAKE_CURL)
+    _installer_fakebin(tmp_path, real_venv)
     log = tmp_path / "calls.log"
-    log.write_text("", encoding="utf-8")
     if old_venv:
         (tmp_path / "venv" / "bin").mkdir(parents=True)
         _write_executable(tmp_path / "venv" / "bin" / "python", FAKE_VENV_PY)
@@ -238,9 +268,12 @@ def _run_installer(
         no_pip=no_pip,
         ensurepip_fail=ensurepip_fail,
         curl_fail=curl_fail,
+        skip_preflight=skip_preflight,
     )
     if old_venv:
         env["FAKE_VENV_OLD"] = "1"
+    if real_venv:
+        env["AI_CLI_REAL_PYTHON"] = sys.executable
     result = subprocess.run(
         ["bash", "install.sh"],
         cwd=ROOT,
@@ -312,6 +345,38 @@ def test_installer_restores_pip_with_get_pip_when_ensurepip_is_missing(tmp_path:
     result, calls = _run_installer(tmp_path, no_pip=True, ensurepip_fail=True)
     assert result.returncode == 0, result.stderr
     assert "pip restored with get-pip.py" in result.stderr
+    assert calls.count("pip check") == 1
+
+
+def test_installer_smoke_test_with_a_real_pip_less_venv(tmp_path: Path) -> None:
+    """Exit-0 venv without pip is repaired by real ensurepip, then installed."""
+    result, calls = _run_installer(tmp_path, real_venv=True)
+    assert result.returncode == 0, result.stderr
+    assert "pip restored with ensurepip" in result.stderr
+    assert "after 4 attempts" not in result.stderr
+    assert (tmp_path / "prefix" / "bin" / "ai").is_file()
+    venv_py = tmp_path / "venv" / "bin" / "python"
+    pip_check = subprocess.run(
+        [str(venv_py), "-m", "pip", "--version"],
+        capture_output=True, text=True, check=False,
+    )
+    assert pip_check.returncode == 0, pip_check.stderr
+
+
+def test_installer_fails_fast_when_both_indexes_are_unreachable(tmp_path: Path) -> None:
+    """A dead mirror must not burn four long pip retries."""
+    result, calls = _run_installer(tmp_path, curl_fail=True)
+    assert result.returncode != 0
+    assert "neither" in result.stderr
+    assert "AI_CLI_SKIP_PREFLIGHT" in result.stderr
+    assert "pip install" not in calls
+
+
+def test_installer_preflight_can_be_skipped(tmp_path: Path) -> None:
+    """Offline/proxy users can let pip try even when curl cannot see the index."""
+    result, calls = _run_installer(tmp_path, curl_fail=True, skip_preflight=True)
+    assert result.returncode == 0, result.stderr
+    assert "preflight skipped" in result.stderr
     assert calls.count("pip check") == 1
 
 

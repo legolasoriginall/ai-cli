@@ -46,6 +46,21 @@ def test_guide_has_all_sections():
     assert data["recipe"]
 
 
+def test_destructive_tools_have_real_guides():
+    """Catalogue presence is not guidance: these tools need explicit gotchas."""
+    for name in ("rm", "mkfs", "cryptsetup", "nft"):
+        data = guides.guide(name)
+        assert data["when"] and data["safety"] and data["recipe"], name
+        assert len(data["gotchas"]) >= 4, name
+
+
+def test_every_guide_is_complete():
+    for name, data in guides.GUIDES.items():
+        assert data["when"], name
+        assert len(data["gotchas"]) >= 3, name
+        assert data["safety"] and data["related"] and data["recipe"], name
+
+
 def test_format_guide_is_readable():
     text = guides.format_guide("df")
     for token in ("Use when:", "Gotchas:", "Safety:", "Example:", "Related:"):

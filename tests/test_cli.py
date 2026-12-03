@@ -8,6 +8,7 @@ touch the network or a model.
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -87,6 +88,22 @@ def test_missing_attachment_is_reported():
     assert "file not found" in result.stderr
 
 
+def test_checkout_is_not_shadowed_by_a_stale_installed_env(tmp_path):
+    """A repo checkout must use its own modules even if env.sh points elsewhere."""
+    stale = tmp_path / "stale-install"
+    stale.mkdir()
+    (stale / "ai_engine.py").write_text("# stale engine\n", encoding="utf-8")
+    env_file = tmp_path / "env.sh"
+    env_file.write_text(
+        f"export AI_ENGINE={stale / 'ai_engine.py'}\n"
+        f"export AI_PYTHON={sys.executable}\n",
+        encoding="utf-8",
+    )
+    result = run_ai("config", "show", env={"AI_ENV_FILE": str(env_file)})
+    assert result.returncode == 0, result.stderr
+    assert '"provider"' in result.stdout
+
+
 def test_config_show_prints_json():
     result = run_ai("config", "show")
     assert result.returncode == 0
@@ -104,6 +121,22 @@ def test_config_set_and_get_roundtrip(tmp_path):
 def test_config_rejects_unknown_key(tmp_path):
     result = run_ai("config", "set", "nonsense", "1", env={"AI_CONFIG_FILE": str(tmp_path / "c.json")})
     assert result.returncode == 1
+
+
+def test_kb_show_explains_an_empty_index(tmp_path):
+    result = run_ai("kb", "show", env={"AI_KB_PATH": str(tmp_path / "missing.json")})
+    assert result.returncode == 0
+    assert "Indexed commands: 0" in result.stdout
+    assert "ai kb build" in result.stdout
+
+
+def test_kb_path_can_be_overridden(tmp_path):
+    index = tmp_path / "index.json"
+    index.write_text(json.dumps({"ls": {"purpose": "list directory contents"}}), encoding="utf-8")
+    result = run_ai("kb", "show", env={"AI_KB_PATH": str(index)})
+    assert result.returncode == 0
+    assert "Indexed commands: 1" in result.stdout
+    assert "ls: list directory contents" in result.stdout
 
 
 def test_session_list_runs(tmp_path):

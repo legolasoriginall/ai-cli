@@ -24,6 +24,18 @@ GUIDES: dict[str, dict] = {
         "related": ["xargs", "locate", "stat"],
         "recipe": "find /var/log -name '*.log' -mtime -7 -type f -print",
     },
+    "rm": {
+        "when": "Remove files and directories. There is no recycle bin and no confirmation by default.",
+        "gotchas": [
+            "-r removes recursively; -rf ignores missing paths and never asks, so a typo is unrecoverable.",
+            "The shell expands globs before rm runs: `rm *.log` in the wrong directory is the classic accident.",
+            "Use `--` before filenames that start with a dash, or they are parsed as options.",
+            "You need write permission on the parent directory, not on the file itself, to unlink it.",
+        ],
+        "safety": "Preview the exact expansion first (ls -- ...) and prefer `rm -i` on interactive hosts. Never build rm targets from unvalidated variables or command output.",
+        "related": ["find", "rsync", "shred"],
+        "recipe": "rm -i -- ./old-report.txt",
+    },
     "grep": {
         "when": "Search text with a regular expression; the first tool to reach for when reading logs or code.",
         "gotchas": [
@@ -141,6 +153,18 @@ GUIDES: dict[str, dict] = {
         "related": ["ss", "nmcli", "resolvectl", "ethtool"],
         "recipe": "ip -br addr && ip route && ip neigh show",
     },
+    "nft": {
+        "when": "Manage nftables rules across the inet, ip, ip6 and arp families: list, add and delete.",
+        "gotchas": [
+            "Tables and chains must exist before rules are added; `nft add table inet filter` is a separate step.",
+            "Rules are ephemeral unless saved to nftables.conf and restored by the service; a reload drops them.",
+            "A wrong input rule can lock out SSH — accept your source address before changing the input policy.",
+            "`nft flush ruleset` removes every table on the host, including rules owned by other services.",
+        ],
+        "safety": "Validate with `nft -c -f ruleset.nft` and keep an out-of-band session before applying firewall changes.",
+        "related": ["iptables", "ss", "ip"],
+        "recipe": "nft -c -f /etc/nftables.conf && nft list ruleset | head -40",
+    },
     "curl": {
         "when": "Make HTTP requests, inspect headers, download files, or debug an API.",
         "gotchas": [
@@ -211,6 +235,18 @@ GUIDES: dict[str, dict] = {
         "safety": "Destructive potential; require explicit user approval and a backup.",
         "related": ["smartctl", "mount", "dumpe2fs"],
         "recipe": "umount /dev/sdb1 && fsck -fy /dev/sdb1",
+    },
+    "mkfs": {
+        "when": "Create a filesystem on a block device; destructive by design — existing data and metadata are overwritten.",
+        "gotchas": [
+            "Target the partition (/dev/sdb1), not the whole disk, unless you also intend to wipe the partition table.",
+            "-F forces creation over an existing or mounted filesystem and skips checks; it is the usual way to erase the wrong disk.",
+            "Device names are not stable across reboots; confirm with lsblk -f and the UUID before formatting.",
+            "mkfs does not partition a disk — use parted/fdisk first; a filesystem on a raw disk has no partition table.",
+        ],
+        "safety": "Verify the device twice with lsblk and require explicit confirmation. Never format a device that is currently mounted.",
+        "related": ["lsblk", "parted", "fsck", "mount"],
+        "recipe": "lsblk -f /dev/sdb1  # inspect first: mkfs.ext4 -L data /dev/sdb1",
     },
     "dd": {
         "when": "Byte-exact copy, image creation and benchmark reads/writes.",
@@ -390,6 +426,18 @@ GUIDES: dict[str, dict] = {
         "safety": "Reduction operations can destroy data; require explicit approval and a backup.",
         "related": ["pvs", "vgs", "lvs", "lvcreate"],
         "recipe": "lvextend -L +10G /dev/vg0/data && resize2fs /dev/vg0/data",
+    },
+    "cryptsetup": {
+        "when": "Create and open LUKS encrypted volumes: luksFormat, open, close and status.",
+        "gotchas": [
+            "luksFormat destroys all data on the device; there is no undo without a header backup.",
+            "A forgotten passphrase means the data is gone — no recovery tool can replace it.",
+            "Back up the LUKS header separately: a damaged header makes the volume unreadable even with the right passphrase.",
+            "An open mapping is a /dev/mapper device; formatting the mapping instead of the filesystem layer destroys the data.",
+        ],
+        "safety": "Confirm the device and key slot before luksFormat or luksAddKey; store the recovery key offline and test unlock before use.",
+        "related": ["lvm", "lsblk", "mkfs", "mount"],
+        "recipe": "cryptsetup status data && cryptsetup luksDump /dev/sdb1 | head -20",
     },
 }
 

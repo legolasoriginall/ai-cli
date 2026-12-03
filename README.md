@@ -41,6 +41,10 @@ ai --version
 `rm -rf ~/.local/lib/ai-cli/venv` و دوباره نصاب را اجرا کنید. دلیل تکرار چهارباره خطا
 در نسخههای قدیمی همین بود که pip نبود و نصاب بدون بررسی، همان دستور را چهار بار تکرار میکرد.
 
+نصاب پیش از دانلود، یکبار آینه CPU torch و PyPI را چک میکند؛ اگر هر دو در دسترس
+نباشند زود پیام میدهد تا چهار بار ۱۲۰ ثانیهای صرف نشود. روی شبکههایی که pip از طریق
+پروکسی کار میکند ولی curl نمیتواند آینه را ببیند، `AI_CLI_SKIP_PREFLIGHT=1` این چک را رد میکند.
+
 بعد از نصب:
 ```bash
 ai init          # ویزارد: انتخاب provider، مدل، زبان پاسخ
@@ -196,6 +200,7 @@ python3 scripts/bench_pentest.py 127.0.0.1 --concurrency 1,8,16,32
 ai tools                       # فهرست دستهها و تعداد ابزارها
 ai tools "disk full"           # جستجو
 ai tool rsync                  # راهنمای کامل: دامها، ایمنی، مثال، ابزارهای مرتبط
+ai tool rm                     # راهنمای اختصاصی ابزارهای خطرناک: rm, mkfs, cryptsetup, nft
 ai linux "disk is full"        # عامل، با playbook و guidance در context
 ai do "nginx را راه اندازی کن" --yes   # واقعاً اجرا میکند و سپس تأیید میکند
 ```
@@ -352,8 +357,8 @@ ai -m blockrun/nvidia/nemotron-3.5-lightning "..."   # نیازی به کلید 
 
 ```bash
 ai explain "tar -xzf"       # توضیح یک دستور (پایگاه دانش محلی + مدل)
-ai kb build                 # ایندکس آفلاین راهنمای ۱۱۰+ دستور
-ai kb show
+ai kb build                 # ایندکس آفلاین راهنمای ۲۳۲ دستور
+ai kb show                  # مسیر پیشفرض؛ AI_KB_PATH آن را تغییر میدهد
 ai bench 64                 # اندازه‌گیری واقعی tok/s
 ai shell bash > ~/.ai-cli.sh && echo 'source ~/.ai-cli.sh' >> ~/.bashrc
 ai session list|show|delete
@@ -398,6 +403,7 @@ ai perms
 |---|---|
 | `AI_CONFIG_FILE` | مسیر فایل تنظیمات (پیش‌فرض `~/.ai-cli.json`) |
 | `AI_PYTHON` / `AI_ENGINE` | مفسر و مسیر موتور (توسط `install.sh` تنظیم می‌شود) |
+| `AI_KB_PATH` | مسیر ایندکس آفلاین `ai kb` (پیشفرض `~/.local/share/ai-cli/help_index.json`) |
 | `AI_SERVER_PORT` / `AI_SERVER_URL` | پورت/آدرس سرور محلی |
 | `AI_MODEL`, `AI_PROVIDER`, `AI_TEMPERATURE`, `AI_TOP_P`, `AI_MAX_TOKENS`, `AI_SYSTEM`, `AI_LANGUAGE` | پیش‌فرض‌ها |
 | `AI_DTYPE` | `float32` (پیش‌فرض) یا `bfloat16` (فقط با سخت‌افزار پشتیبان) |

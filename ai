@@ -21,6 +21,15 @@ for candidate in \
         break
     fi
 done
+
+# A source checkout must run its own modules. An earlier install may have left
+# /usr/local/lib/ai/env.sh pointing at an older copy; sourcing it above must not
+# silently shadow the checkout the launcher lives in. The installed launcher
+# has no ai_engine.py beside it, so it still follows env.sh as before.
+if [[ -f "$AI_SELF_DIR/ai_engine.py" && -z "${AI_CLI_USE_INSTALLED:-}" ]]; then
+    AI_ENGINE="$AI_SELF_DIR/ai_engine.py"
+fi
+
 PYTHON="${AI_PYTHON:-python3}"
 
 # Keep the terminal free of library progress bars; only real answers matter.
@@ -110,7 +119,7 @@ OC_SESSION=""
 AUTO_STEPS="12"
 SWARM_TASKS="4"
 KB_ACTION="build"
-KB_PATH="$HOME/.local/share/ai-cli/help_index.json"
+KB_PATH="${AI_KB_PATH:-$HOME/.local/share/ai-cli/help_index.json}"
 CACHE_ACTION="stats"
 SKILLS_ACTION=""
 SKILLS_ARGS=()
@@ -1106,6 +1115,8 @@ if action == "build":
 elif action == "show":
     data = load_help_index(path)
     print(f"Indexed commands: {len(data)}")
+    if not data:
+        print(f"No help index at {path}. Run `ai kb build` to create it.")
     for name in list(data):
         print(f"  {name}: {data[name]['purpose']}")
 else:
