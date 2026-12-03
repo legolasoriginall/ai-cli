@@ -239,9 +239,12 @@ def _wifi_scan(rest: list) -> int:
         networks = (wp.parse_iwlist(text) if "ESSID:" in text else wp.parse_iw(text))
     else:
         try:
-            text = wp.passive_scan(
-                _flag_value(rest, "--iface"), timeout=int(_flag_value(rest, "--timeout", "25"))
-            )
+            timeout = int(_flag_value(rest, "--timeout", "25"))
+        except ValueError:
+            print("Error: --timeout needs a whole number of seconds", file=sys.stderr)
+            return 2
+        try:
+            text = wp.passive_scan(_flag_value(rest, "--iface"), timeout=timeout)
         except (RuntimeError, ValueError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
@@ -253,10 +256,11 @@ def _wifi_scan(rest: list) -> int:
         allowed, _reason = wp.check_scope(network.identifier(), scope)
         allowed_bssid, _ = wp.check_scope(network.bssid, scope)
         mark = "IN SCOPE" if allowed or allowed_bssid else "not in scope"
+        signal = f"{network.signal:.0f}" if network.signal is not None else "?"
         print(
             f"  {network.bssid}  {network.ssid or '(hidden)':<24} "
             f"{network.security:<6} ch={network.channel or '?':<3} "
-            f"{network.signal or 0:>6.0f} dBm  {mark}"
+            f"{signal:>4} dBm  {mark}"
         )
     return 0
 
@@ -264,9 +268,10 @@ def _wifi_scan(rest: list) -> int:
 def _wifi_find(identifier: str) -> object | None:
     import wifi_pentest as wp
 
-    target = wp._normalise(identifier)
+    target = wp._normalise(identifier).casefold()
     for network in wp.load_scan():
-        if target in (wp._normalise(network.ssid), wp._normalise(network.bssid)):
+        if target in (wp._normalise(network.ssid).casefold(),
+                      wp._normalise(network.bssid).casefold()):
             return network
     return None
 
@@ -296,18 +301,23 @@ def _wifi_audit(rest: list) -> int:
         print(wp.render(report))
         if not report["findings"]:
             print()
-            print(wp.hints(network))
+            scope = wp.Scope.load()
+            iface = scope.interfaces[0] if scope and scope.interfaces else ""
+            print(wp.hints(network, iface))
     return 0 if report["worst"] in ("none", "info", "low", "medium") else 1
 
 
 def _wifi_report(rest: list) -> int:
+    import json
+    from pathlib import Path
+
     import wifi_pentest as wp
 
     if not rest:
         print("usage: ai wifi report <file.json> [--format text|markdown]", file=sys.stderr)
         return 2
     try:
-        report = json.loads(__import__("pathlib").Path(rest[0]).read_text(encoding="utf-8"))
+        report = json.loads(Path(rest[0]).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
@@ -351,13 +361,15 @@ def _wifi_hints(rest: list) -> int:
     if network is None:
         print("No cached network matches. Run `ai wifi scan` first.", file=sys.stderr)
         return 1
-    allowed, reason = wp.check_scope(network.identifier(), wp.Scope.load())
+    scope = wp.Scope.load()
+    allowed, reason = wp.check_scope(network.identifier(), scope)
     if not allowed:
-        allowed, reason = wp.check_scope(network.bssid, wp.Scope.load())
+        allowed, reason = wp.check_scope(network.bssid, scope)
     if not allowed:
         print(f"REFUSED: {reason}", file=sys.stderr)
         return 3
-    print(wp.hints(network))
+    iface = scope.interfaces[0] if scope and scope.interfaces else ""
+    print(wp.hints(network, iface))
     return 0
 
 
@@ -871,12 +883,14 @@ PENTEST_USAGE = (
     "run/scan options:\n"
     "  --advanced          cookies, CORS, CSP, HSTS, methods, backups, DNS, TLS crypto\n"
     "  --format F          text | json | markdown | html | sarif\n"
-    "  --output FILE       save the report instead of printing it\n"
+    "  --output FILE       save the report instead of printing it (one file per host)\n"
     "  --ports 80,443      ports to scan\n"
     "  --concurrency N     parallel connects (1-64, default 16)\n"
     "  --delay S           pause between scan phases, for polite scanning\n"
+    "  --fail-on LEVEL     exit 1 when a finding reaches LEVEL (default: high)\n"
     "  --audit             log the scan to ~/.ai-cli/audit.jsonl\n"
     "  --verbose           show evidence and fixes\n\n"
+    "Targets may be a host, host:port, URL, CIDR, or 10.0.0.5-10.0.0.9.\n"
     "Only systems you own or have written permission to test. Out-of-scope\n"
     "targets are refused before any packet is sent."
 )
@@ -948,7 +962,9 @@ def _pentest_scope(rest: list) -> int:
     return 0
 
 
-_PENTEST_VALUE_FLAGS = ("--ports", "--timeout", "--format", "--output", "--concurrency", "--delay")
+_PENTEST_VALUE_FLAGS = (
+    "--ports", "--timeout", "--format", "--output", "--concurrency", "--delay", "--fail-on",
+)
 
 
 def _target_from_args(rest: list) -> str:
@@ -983,8 +999,10 @@ def _pentest_scan_args(rest: list) -> dict:
 
 
 def _refuse_message(exc: Exception, target: str) -> int:
+    import pentest as pt
+
     print(f"REFUSED: {exc}", file=sys.stderr)
-    host, _ = __import__("pentest").resolve_target(target)
+    host, _ = pt.resolve_target(target)
     print("\nWrite the authorisation first:", file=sys.stderr)
     print(f"  ai pentest init --host {host} --by 'Your Name (why you may test this)'",
           file=sys.stderr)
@@ -1005,6 +1023,29 @@ def _format_report(report, fmt: str, verbose: bool) -> str:
     return pt.render(report, verbose=verbose)
 
 
+_FAIL_ON_RANK = {"none": 0, "info": 1, "low": 2, "medium": 3, "high": 4, "critical": 5}
+_SEVERITY_RANK = {"info": 1, "low": 2, "medium": 3, "high": 4, "critical": 5}
+
+
+def _worst_rank(report) -> int:
+    return max((_SEVERITY_RANK.get(f.severity, 0) for f in report.findings), default=0)
+
+
+def _report_path(base, index: int, total: int, report) -> object:
+    """One file per host when a range is scanned.
+
+    A single ``--output out.json`` over a /24 used to write the same file 254
+    times, so the report kept only the last host — silent data loss on exactly
+    the scans that take longest to produce.
+    """
+    if total == 1:
+        return base
+    safe = "".join(ch if ch.isalnum() or ch in ".-" else "_" for ch in str(report.target))
+    suffix = base.suffix or ".txt"
+    stem = base.name[: -len(base.suffix)] if base.suffix else base.name
+    return base.with_name(f"{stem}-{index:02d}-{safe}{suffix}")
+
+
 def _pentest_run(rest: list, many: bool = False) -> int:
     import pentest as pt
 
@@ -1015,10 +1056,12 @@ def _pentest_run(rest: list, many: bool = False) -> int:
               file=sys.stderr)
         return 2
     fmt = _flag_value(rest, "--format", "text")
-    if fmt == "json" and "--json" in rest:
-        fmt = "json"
     if "--json" in rest and fmt == "text":
         fmt = "json"
+    fail_on = _flag_value(rest, "--fail-on", "high").lower()
+    if fail_on not in _FAIL_ON_RANK:
+        print(f"Error: --fail-on must be one of {', '.join(_FAIL_ON_RANK)}", file=sys.stderr)
+        return 2
     try:
         if many:
             reports = pt.run_many(target, **_pentest_scan_args(rest))
@@ -1031,22 +1074,27 @@ def _pentest_run(rest: list, many: bool = False) -> int:
         return 130
 
     output = _flag_value(rest, "--output")
-    for report in reports:
+    for index, report in enumerate(reports, 1):
         text = _format_report(report, fmt, "--verbose" in rest)
         if output:
             from pathlib import Path
 
-            path = Path(output)
+            path = _report_path(Path(output), index, len(reports), report)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
-            print(f"Saved {fmt} report to {path}")
+            print(f"Saved {fmt} report for {report.target} to {path}")
         else:
             print(text)
             if not report.findings and fmt == "text":
                 print()
                 host, scheme = pt.resolve_target(report.target)
                 print(pt.external_scanner_hint(host, report.open_ports, scheme))
-    return 0 if all(r.worst in ("none", "info", "low", "medium") for r in reports) else 1
+    if fail_on == "none":
+        # Explicitly "never fail the build": the rank of 'none' is 0 and every
+        # finding is >= 0, so this case needs its own exit rather than a compare.
+        return 0
+    threshold = _FAIL_ON_RANK[fail_on]
+    return 1 if any(_worst_rank(report) >= threshold for report in reports) else 0
 
 
 def _pentest_report(rest: list) -> int:
@@ -1124,12 +1172,12 @@ def _pentest_hints(rest: list) -> int:
     if not rest:
         print("usage: ai pentest hints <target>", file=sys.stderr)
         return 2
-    host, scheme = pt.resolve_target(rest[0])
-    allowed, reason = pt.check_scope(host, pt.Scope.load())
+    spec = pt.parse_target(rest[0])
+    allowed, reason = pt.check_scope(spec.host, pt.Scope.load())
     if not allowed:
         print(f"REFUSED: {reason}", file=sys.stderr)
         return 3
-    print(pt.external_scanner_hint(host, scheme=scheme))
+    print(pt.external_scanner_hint(spec.host, scheme=spec.scheme, port=spec.port))
     return 0
 
 

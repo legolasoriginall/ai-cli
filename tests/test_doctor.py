@@ -57,3 +57,24 @@ def test_knowledge_counts_commands_installed_here(tmp_path, monkeypatch):
                                    "server": {"running": False, "url": "x"},
                                    "knowledge": info})
     assert "present in PATH" in report
+
+
+def test_python_requirement_matches_pyproject():
+    """doctor must agree with the installer, not with an older floor."""
+    info = doctor.check_python()
+    assert info["ok"] is True  # CI runs 3.11+
+    assert info["required"] == "3.11+"
+    report = doctor.format_report({"python": {"version": "3.10.13", "ok": False,
+                                              "required": "3.11+"}})
+    assert "need 3.11+" in report
+
+
+def test_hardware_reports_ram_without_proc(monkeypatch):
+    """The /proc-only path printed "? GB RAM" on macOS and the BSDs."""
+    def no_proc(*args, **kwargs):
+        raise OSError("no /proc here")
+
+    monkeypatch.setattr("builtins.open", no_proc)
+    monkeypatch.setattr(doctor.os, "sysconf", lambda name: 4096 if name == "SC_PAGE_SIZE" else 1_048_576)
+    info = doctor.check_hardware()
+    assert info["ram_gb"] == 4.0

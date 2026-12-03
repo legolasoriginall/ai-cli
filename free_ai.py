@@ -69,11 +69,15 @@ class Provider:
 
     @classmethod
     def from_dict(cls, data: dict) -> "Provider":
+        try:
+            latency = int(data["latency_ms"]) if data.get("latency_ms") is not None else None
+        except (TypeError, ValueError):
+            latency = None
         return cls(
             name=str(data.get("name", "")),
             available=bool(data.get("available", False)),
             models=[str(m) for m in data.get("models", []) if str(m).strip()],
-            latency_ms=data.get("latency_ms"),
+            latency_ms=latency,
             reason=str(data.get("reason", "")),
         )
 
@@ -121,13 +125,29 @@ PROBES = {
 
 
 def _load_cache(max_age: float = CACHE_TTL) -> list[Provider] | None:
+    """Read the discovery cache, treating any malformed shape as "no cache".
+
+    A cache is a convenience; it must never be the reason `ai free` crashes.
+    ``fetched`` was converted outside the try, so a hand-edited or truncated
+    file raised ValueError, and a non-list ``providers`` raised AttributeError
+    inside ``from_dict``.
+    """
     try:
         data = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if time.time() - float(data.get("fetched", 0)) > max_age:
+    if not isinstance(data, dict):
         return None
-    return [Provider.from_dict(p) for p in data.get("providers", [])]
+    try:
+        fetched = float(data.get("fetched", 0))
+    except (TypeError, ValueError):
+        return None
+    if time.time() - fetched > max_age:
+        return None
+    entries = data.get("providers")
+    if not isinstance(entries, list):
+        return None
+    return [Provider.from_dict(item) for item in entries if isinstance(item, dict)]
 
 
 def _save_cache(providers: list[Provider]) -> None:

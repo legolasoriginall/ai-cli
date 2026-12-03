@@ -4,6 +4,59 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Targets with a port, honest DNS, and CI-friendly exit codes
+
+- **`ai pentest run host:8080` used to be refused.** The port stayed glued to
+  the host, so the scope gate saw `10.0.0.5:8080` — a socket, not a host — and
+  rejected a target the user was authorised to scan. `parse_target()` now keeps
+  host, scheme and port apart: the gate matches on the host, the scan adds the
+  named port to its list, and `https://host:8080` speaks TLS on 8080 instead of
+  being silently probed as plain HTTP. Bracketed IPv6 (`[::1]:8443`) works too.
+- **A scan of a range no longer overwrites its own report.** `--output r.json`
+  over a /24 wrote the same file 254 times and kept the last host. Each host now
+  gets `r-01-10.0.0.5.json`, so the run that takes longest to produce cannot
+  lose its results.
+- **`--fail-on none|info|low|medium|high|critical`** (default `high`) decides
+  the exit code, so a CI job can gate on findings instead of parsing stdout.
+  The default keeps the previous behaviour: only high/critical fail.
+- **DMARC was reported from the wrong field.** The regex matched `p=reject`
+  and the severity came from "is there any record", so a domain with the
+  strongest policy still got a medium "policy is none" finding. The policy
+  value is read now; `sp=none` and multiple SPF records are reported as the
+  separate problems they are.
+- **A missing `dig` invented findings.** `_dig()` returned `""` both for "no
+  record" and "dig is not installed", so every domain on a machine without
+  dnsutils was reported as having no SPF and no DMARC. It now returns `None`
+  for "could not look" and the probe emits one info line saying the DNS checks
+  were skipped.
+- **`probe_paths` and `probe_backups` probe in parallel.** 26 sensitive paths
+  and 32 backup paths, each with a 3-4s timeout, took over a minute against a
+  host that blackholes unknown paths. A bounded pool of 8 finishes in seconds
+  and keeps catalogue order, so reports stay comparable.
+- **`__Host-`/`__Secure-` cookie contracts are checked.** A prefixed cookie
+  without `Secure`/`Path=/`/without `Domain=` is silently dropped by every
+  browser — "login just does not work", from the outside. HSTS without
+  `includeSubDomains` is now a low finding instead of a clean pass.
+- **CSP `*.example.com` is not a wildcard.** Only a bare `*` source allows any
+  origin; the subdomain form was flagged as an open policy.
+- **`openssl s_client -tlsv1_1` does not exist.** The verify line for an
+  obsolete TLS version used the protocol name as a flag, so the command a user
+  was told to run failed — and a failed verify reads as a false positive.
+- **SARIF rule names are redacted.** `shortDescription` was redacted but the
+  rule `name` and the rule id (derived from the title) were not, so a banner
+  echoing a token could reach both.
+- **`ai doctor` agrees with the installer** on the Python floor (3.11+, not
+  3.10) and reports RAM through `sysconf` when `/proc` is absent, instead of
+  printing "? GB" on macOS and the BSDs.
+- **`ai wifi` keeps the SSID as typed.** The scope is an authorisation record;
+  `--ssid HomeNet` was stored as `homenet`. Matching stays case-insensitive so
+  existing scope files keep working. 5/6 GHz scans now report their channel
+  (it lives in `primary channel`, not the DS parameter set), an unknown signal
+  prints `?` instead of `0 dBm`, `ai wifi hints` uses the configured interface,
+  and a malformed `ESSID:` line no longer raises `IndexError`.
+- **`audit.record()` keeps its "never raises" promise** for an unserialisable
+  `meta` value: `json.dumps` raised `TypeError`, which was not caught.
+
 ### Fixture-driven honesty: pentest probes, interface choice, smaller index
 
 - **`ai wifi scan` refuses to guess between two radios.** A host with `wlan0`

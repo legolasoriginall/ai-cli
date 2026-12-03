@@ -53,7 +53,9 @@ def record(
             os.write(fd, (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8"))
         finally:
             os.close(fd)
-    except OSError:
+    except (OSError, TypeError, ValueError):
+        # "Never raises" is the contract: a caller passing an unserialisable
+        # meta value must not turn a successful command into a crash.
         pass
 
 

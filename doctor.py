@@ -35,10 +35,13 @@ def check_modules() -> dict:
 
 
 def check_python() -> dict:
+    # pyproject.toml requires >=3.11; reporting 3.10 as healthy made doctor
+    # disagree with the installer and with `pip install`.
     return {
         "version": platform.python_version(),
         "executable": sys.executable,
-        "ok": sys.version_info >= (3, 10),
+        "ok": sys.version_info >= (3, 11),
+        "required": "3.11+",
     }
 
 
@@ -122,16 +125,30 @@ def check_knowledge() -> dict:
     return info
 
 
-def check_hardware() -> dict:
-    info = {"cpus": os.cpu_count() or 0}
+def _ram_gb() -> float | None:
+    """Total RAM in GB, from /proc where it exists and sysconf elsewhere.
+
+    The /proc-only version printed "? GB RAM" on macOS and any BSD, which made
+    the hardware line look broken exactly where the tool is also supported.
+    """
     try:
         with open("/proc/meminfo", "r", encoding="utf-8") as fh:
             for line in fh:
                 if line.startswith("MemTotal:"):
-                    info["ram_gb"] = round(int(line.split()[1]) / 1024 / 1024, 1)
-                    break
-    except (OSError, ValueError):
+                    return round(int(line.split()[1]) / 1024 / 1024, 1)
+    except (OSError, ValueError, IndexError):
         pass
+    try:
+        return round(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024 ** 3, 1)
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+def check_hardware() -> dict:
+    info = {"cpus": os.cpu_count() or 0}
+    ram = _ram_gb()
+    if ram is not None:
+        info["ram_gb"] = ram
     try:
         import torch
 
@@ -193,8 +210,10 @@ def format_report(report: dict) -> str:
     reports and third-party callers must render instead of raising KeyError.
     """
     py = report.get("python", {})
+    required = py.get("required", "3.11+")
     lines = ["ai-cli doctor", "============", ""]
-    lines.append(f"Python:     {py.get('version', '?')} {'[OK]' if py.get('ok') else '[FAIL: need 3.10+]'}")
+    lines.append(f"Python:     {py.get('version', '?')} "
+                 f"{'[OK]' if py.get('ok') else f'[FAIL: need {required}]'}")
     lines.append(f"Executable: {py.get('executable', '?')}")
     hw = report.get("hardware", {})
     if hw:

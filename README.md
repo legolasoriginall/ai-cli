@@ -148,11 +148,18 @@ ai pentest init --host 10.0.0.0/24 --by "علی رضایی، مدیر سیستم
                 --note "فقط staging"
 ai pentest targets 10.0.0.0/28       # expand without sending packets
 ai pentest run 10.0.0.7 --advanced
+ai pentest run 10.0.0.7:8080 --advanced    # پورت غیراستاندارد، همان اسکن
 ai pentest scan 10.0.0.0/28 --advanced --concurrency 8 --delay 0.5 --audit
 ai pentest run 10.0.0.7 --format markdown --output report.md
 ai pentest run 10.0.0.7 --format sarif --output report.sarif
+ai pentest run 10.0.0.7 --fail-on high     # خروج ۱ برای CI
 ai pentest diff before.json after.json
 ```
+
+**هدف با پورت:** `host:port`، `https://host:port/path` و `[::1]:8443` هر سه
+پذیرفته میشوند. پورتِ نامبردهشده به فهرست اسکن اضافه میشود و scheme از خود
+آدرس میآید (`https://host:8080` یعنی TLS روی ۸۰۸۰)، ولی **گیت scope همچنان
+روی هاست** بررسی میشود — یک سوکت مجوز نیست.
 
 **گیت scope** قبل از ارسال هر بسته اجرا میشود و دور زدن ندارد:
 
@@ -169,14 +176,29 @@ ai pentest diff before.json after.json
 هدرهای امنیتی، ریدایرکت به متادیتا/شبکه خصوصی، نسخه TLS، انقضای گواهی و بنر
 سرور. اسکن پورت با ۱۶ اتصال همزمان (قابل تنظیم) انجام میشود.
 
-**اسکن `--advanced`** (همچنان فقط خواندنی): کوکیها، تحلیل CSP، HSTS، متدهای
-HTTP، CORS، open redirect با مقدار بیضرر، فایلهای پشتیبان، endpointهای دیباگ،
-SPF/DMARC، CNAME معلق (subdomain takeover)،کلید ضعیف و امضای SHA-1.
+**اسکن `--advanced`** (همچنان فقط خواندنی): کوکی‌ها، تحلیل CSP، HSTS، متدهای
+HTTP، CORS، open redirect با مقدار بی‌ضرر، فایل‌های پشتیبان، endpointهای دیباگ،
+SPF/DMARC، CNAME معلق (subdomain takeover)، کلید ضعیف و امضای SHA-1.
+
+**صداقت گزارش، نه حدس:** هر یافته باید *مشاهده* شده باشد. اگر `dig` نصب نباشد،
+بررسی DNS فقط یک خط info می‌دهد («انجام نشد»)، نه «این دامنه SPF ندارد». سیاست
+DMARC از خود رکورد خوانده می‌شود، پس `p=reject` دیگر به‌عنوان `p=none` گزارش
+نمی‌شود و `sp=none` جداگانه دیده می‌شود؛ چند رکورد SPF هم تخلف است و گزارش
+می‌شود. کوکی‌های `__Host-`/`__Secure-` که قرارداد پیشوند را نقض می‌کنند (و
+مرورگر بی‌صدا دور می‌ریزد) هم پیدا می‌شوند.
 
 دو نکتهٔ دقت: CSP با `strict-dynamic` هم بررسی می‌شود (فقط `unsafe-inline`
-نادیده گرفته می‌شود، نه `unsafe-eval` یا wildcard)، و `Access-Control-Allow-Origin: *`
+نادیده گرفته می‌شود، نه `unsafe-eval` یا wildcard؛ `*.example.com` هم wildcard
+محسوب نمی‌شود)، و `Access-Control-Allow-Origin: *`
 همراه با `Allow-Credentials: true` به‌عنوان «پیکربندی خراب» با شدت low گزارش
 می‌شود نه «دسترسی باز» — مرورگر چنین پاسخی را رد می‌کند.
+
+**خروجی برای CI:** `--fail-on none|info|low|medium|high|critical` (پیش‌فرض
+`high`) کد خروج را تعیین می‌کند. در اسکن یک رنج، `--output` برای هر هاست یک
+فایل جدا می‌نویسد (`report-01-10.0.0.5.json`) تا گزارش آخر جای بقیه را نگیرد.
+مسیرهای حساس و پشتیبان‌ها با یک استخر کوچک (۸ اتصال) موازی بررسی می‌شوند:
+۳۲ درخواست سریال با timeout سه‌ثانیه‌ای روی هاستی که مسیر ناشناس را می‌بلعد
+بیش از یک دقیقه طول می‌کشید.
 
 **گزارشها:** متن، JSON، Markdown، HTML مستقل و SARIF 2.1.0. تمام خروجیها قبل از
 نوشتن، مقادیر شبیه رمز عبور را پاک میکنند. هر گزارش دارای امتیاز ریسک ۰-۱۰۰ است

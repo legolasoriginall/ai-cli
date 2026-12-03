@@ -228,3 +228,29 @@ def test_cache_expiry_forces_a_new_probe(tmp_path, monkeypatch):
     fa.CACHE_FILE.write_text(json.dumps(doc))
     fa.discover(probes={"a": counting})
     assert len(calls) == 2
+
+
+# ---------------------------------------------------------------------------
+# A damaged cache must degrade, never crash
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("payload", [
+    '{"fetched": "yesterday", "providers": []}',
+    '{"fetched": 1, "providers": {"opencode": {}}}',
+    '{"fetched": 1, "providers": ["not-a-dict"]}',
+    '[]',
+    'not json at all',
+])
+def test_malformed_cache_is_ignored(payload):
+    fa.CACHE_FILE.write_text(payload)
+    assert fa._load_cache() is None
+    # discovery falls back to probing instead of raising
+    providers = fa.discover(probes={"x": probe("x", True, 5, ["m"])})
+    assert [p.name for p in providers] == ["x"]
+
+
+def test_string_latency_in_cache_does_not_break_ranking():
+    provider = fa.Provider.from_dict({"name": "a", "available": True,
+                                      "latency_ms": "120", "models": ["m"]})
+    assert provider.latency_ms == 120
+    assert fa.Provider.from_dict({"name": "a", "latency_ms": "junk"}).latency_ms is None
