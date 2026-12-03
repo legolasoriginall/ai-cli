@@ -61,3 +61,20 @@ def test_autopilot_accepts_the_flags_the_cli_passes():
     params = inspect.signature(autopilot.run_autopilot).parameters
     assert "dry_run" in params
     assert "assume_yes" in params
+
+
+def test_ci_matrix_matches_requires_python():
+    """CI must not test a version the package refuses to install on.
+
+    tomllib (stdlib on 3.11+) is imported by this very test module, so a 3.10
+    job fails collection before pytest starts. requires-python is >=3.11; the
+    matrices were lowered to match instead of pretending 3.10 works.
+    """
+    data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    requires = data["project"]["requires-python"]
+    assert requires == ">=3.11", requires
+
+    ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "'3.10'" not in ci
+    for version in ("3.11", "3.12"):
+        assert f"'{version}'" in ci

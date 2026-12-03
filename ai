@@ -115,6 +115,7 @@ CACHE_ACTION="stats"
 SKILLS_ACTION=""
 SKILLS_ARGS=()
 PENTEST_ARGS=()
+FREE_ARGS=()
 BENCH_TOKENS="64"
 SHELL_TYPE="bash"
 SHELL_PATH=""
@@ -188,6 +189,7 @@ SETUP & DIAGNOSTICS
   ai config show|get|set|path       Persistent ~/.ai-cli.json
   ai doctor [--json]                Health report
   ai models                         List free cloud models
+  ai free [--list] [--refresh] [q]   Auto-find and use the best free AI model
   ai test                           Run the bundled test suite
   ai usage                          Provider success/failure statistics
 
@@ -423,6 +425,7 @@ while [[ $# -gt 0 ]]; do
         skills)            MODE="skills"; shift
                            [[ -n "${1:-}" ]] && SKILLS_ACTION="$1" && shift
                            SKILLS_ARGS=("$@"); set -- ;;
+        free)              MODE="free"; shift; FREE_ARGS=("$@"); set -- ;;
         models)            MODE="models"; shift ;;
         test)              MODE="test"; shift ;;
         init)              MODE="init"; shift ;;
@@ -849,6 +852,9 @@ for m in br_models():
 print("-" * 52)
 print('Usage: ai -m blockrun/nvidia/nemotron-3.5-lightning "your question"')
 PY
+        ;;
+    free)
+        "$PYTHON" "$HELPER" free "${FREE_ARGS[@]+"${FREE_ARGS[@]}"}"
         ;;
     usage)
         "$PYTHON" "$HELPER" usage

@@ -47,6 +47,31 @@ def usage_stats() -> dict:
         return {}
 
 
+def record(provider: str, ok: bool) -> None:
+    """Public counter update, shared with free_ai auto-discovery."""
+    _record(provider, ok)
+
+
+def _auto_order(order: tuple) -> tuple:
+    """Prepend the local provider to the live-discovered free provider order.
+
+    Discovery never removes the local provider: it is offline, private and
+    costs nothing, so it stays first when the caller did not choose an order.
+    A discovery failure leaves the documented default intact.
+    """
+    if order != DEFAULT_ORDER or os.environ.get("AI_OFFLINE"):
+        return order
+    try:
+        import free_ai
+
+        discovered = tuple(p for p in free_ai.discover_order() if p in ("opencode", "blockrun"))
+        if discovered:
+            return ("local",) + discovered
+    except Exception:  # noqa: BLE001 - discovery must never break a route
+        pass
+    return order
+
+
 def _generate_local(prompt: str, model: str, system: str) -> str:
     from ai_engine import batch_generate
     return batch_generate(model, prompt, 120, 0.8, 0.95)
@@ -73,6 +98,7 @@ def route(
 ) -> dict:
     """Try providers in order; return {'answer','provider','model','tried'}."""
     errors = {}
+    order = _auto_order(order)
     for provider in order:
         try:
             if provider == "local":

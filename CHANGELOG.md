@@ -4,6 +4,59 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Free AI: automatic discovery and use
+
+- **`ai free`** discovers every registered keyless provider at runtime instead
+  of requiring the user to know which one is up. It reads each provider's live
+  model catalogue, measures reachability and latency, caches the result for 30
+  minutes, ranks the survivors, and uses the best one. A provider that refuses
+  a generation fails over to the next; the answer reports which provider *and
+  model* actually served it.
+- **The default failover path now uses discovery.** Previously a local model
+  failure only tried OpenCode, so a machine without the OpenCode CLI had no
+  fallback at all even though BlockRun is a keyless HTTP endpoint. `ai route`
+  likewise prepends the locally discovered providers to its retry order (the
+  local model stays first — offline, private and free).
+- **`AI_OFFLINE=1` skips all network probes** and falls back to the cache plus
+  local CLI checks. `ai free --list --refresh` forces a fresh probe.
+- **`ai models` remains the simple catalogue**; `ai free --list` is the health
+  and latency view. Usage counters are shared with `ai usage`.
+
+### Pentest refinements
+
+- **Scope `exclude` entries.** `ai pentest init --exclude <host>` removes a host
+  or range from an otherwise authorised CIDR — needed when part of a network is
+  production. Exclusions are checked before inclusions and survive save/load.
+  An excluded member of a CIDR/range is skipped; naming that host directly is
+  still refused, so an exclusion cannot be mistaken for "nothing happened".
+- **Short-TTL DNS cache (5 minutes) in `check_scope`.** Hostname scope entries
+  and hostname targets no longer trigger a `getaddrinfo` per comparison, which
+  made large ranges slow and results resolver-dependent.
+- **`ai pentest hints` infers the scheme** from the open ports (or an explicit
+  URL) instead of always printing `https://` nuclei/nikto commands for a
+  HTTP-only host. TLS commands are only shown when a TLS port is open.
+- **`scripts/bench_pentest.py`** measures the real concurrency speedup against
+  a scoped host. A CI test measures the same property with simulated connect
+  latency, so the "parallel is faster" claim is now a measurement, not an
+  assertion.
+
+### Build/CI
+
+- **Python matrix aligned with `requires-python`.** `pyproject.toml` declares
+  `>=3.11` and `tests/test_packaging.py` imports `tomllib` unconditionally, but
+  CI still ran 3.10 jobs that could not even collect the tests. The 3.10 entries
+  are removed from both matrices and a regression test pins the consistency.
+
+### Tests
+
+- 29 new tests: 14 for free-provider discovery/failover/router integration, 7
+  launcher-level CLI tests (including the pentest subcommands, which were
+  previously only tested at Python level), 7 for DNS caching, exclusions and
+  measured concurrency, and 1 packaging/CI consistency test.
+- The CLI test harness now forces `AI_ENV_FILE` to an empty file so `bash ai`
+  resolves modules from the checkout instead of a stale installed copy.
+
+
 ### Added
 - **`ai pentest` — a scope-gated, non-destructive penetration test.** Every
   other module in this repo is guarded by *what a command does*. A scanner

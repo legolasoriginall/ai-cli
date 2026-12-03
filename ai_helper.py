@@ -127,7 +127,9 @@ def _handle_generate(args: list) -> int:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
 
-    # Local provider: try the server/engine, optionally fail over to the cloud.
+    # Local provider: try the server/engine, then every discovered free
+    # provider in ranked order. The old code only tried OpenCode, so a machine
+    # without the CLI had no fallback at all even though BlockRun is keyless.
     try:
         print(_postprocess(generate(payload), payload))
         return 0
@@ -135,20 +137,62 @@ def _handle_generate(args: list) -> int:
         if not payload.get("failover", True):
             print(f"Error: {exc}", file=sys.stderr)
             return 1
-        from opencode_provider import DEFAULT_MODEL as OC_DEFAULT
-        from opencode_provider import is_available as oc_available
+        return _free_failover(payload, exc)
 
-        if not oc_available():
-            print(f"Error: local model failed ({str(exc)[:200]})", file=sys.stderr)
-            print("Hint: no cloud fallback available (OpenCode CLI not installed).", file=sys.stderr)
-            return 1
-        print(f"[failover] local failed ({str(exc)[:100]}); using free OpenCode model", file=sys.stderr)
-        try:
-            print(_postprocess(_generate_cloud(OC_DEFAULT, payload), payload))
-            return 0
-        except Exception as cloud_exc:  # noqa: BLE001
-            print(f"Error: {cloud_exc}", file=sys.stderr)
-            return 1
+
+def _free_failover(payload: dict, local_error: Exception) -> int:
+    """Try each reachable free provider; no pre-selection by the user needed."""
+    import free_ai
+
+    result = free_ai.auto_generate(
+        payload.get("prompt", ""),
+        system=payload.get("system", ""),
+        history=payload.get("history", ""),
+    )
+    if result["answer"]:
+        print(
+            f"[failover] local failed ({str(local_error)[:100]}); "
+            f"using free {result['provider']} ({result['model']})",
+            file=sys.stderr,
+        )
+        print(_postprocess(result["answer"], payload))
+        return 0
+    print(f"Error: local model failed ({str(local_error)[:200]})", file=sys.stderr)
+    print("No free cloud provider answered. Check `ai free --list --refresh`.", file=sys.stderr)
+    for name, error in result["errors"].items():
+        print(f"  {name}: {error}", file=sys.stderr)
+    return 1
+
+
+def cmd_free(argv: list) -> int:
+    """ai free [--list] [--refresh] [question].
+
+    With a question, discover and use the best free provider automatically.
+    Without one (or with --list), show what discovery currently sees.
+    """
+    import free_ai
+
+    refresh = "--refresh" in argv
+    list_only = "--list" in argv or "--discover" in argv
+    prompt = " ".join(a for a in argv if not a.startswith("--"))
+
+    if list_only or not prompt:
+        print(free_ai.format_discovery(free_ai.discover(refresh=refresh)))
+        return 0
+
+    system = os.environ.get("AI_SYSTEM", "")
+    result = free_ai.auto_generate(prompt, system=system, refresh=refresh)
+    if not result["answer"]:
+        print("No free provider answered. Try `ai free --list --refresh`.", file=sys.stderr)
+        for name, error in result["errors"].items():
+            print(f"  {name}: {error}", file=sys.stderr)
+        return 1
+    print(result["answer"])
+    print(
+        f"[served by: {result['provider']} / {result['model']}] tried={result['tried']}",
+        file=sys.stderr,
+    )
+    return 0
 
 
 def cmd_config(argv: list) -> int:
@@ -514,7 +558,7 @@ def _handle_skills(args: list) -> int:
 
 PENTEST_USAGE = (
     "usage: ai pentest <command>\n\n"
-    "  init --host <h> [--host <h>] --by <who> [--ports p,p] [--note t] [--force]\n"
+    "  init --host <h> [--host <h>] --by <who> [--exclude <h>] [--ports p,p]\n"
     "        write the authorisation scope (~/.ai-cli/pentest-scope.json)\n"
     "  scope show          print the current scope\n"
     "  targets <cidr>      list the hosts a target expands to (no packets sent)\n"
@@ -566,6 +610,7 @@ def _pentest_init(rest: list) -> int:
             ports=_parse_ports(_flag_value(rest, "--ports")),
             note=_flag_value(rest, "--note"),
             force="--force" in rest,
+            exclude=_flag_values(rest, "--exclude"),
         )
     except FileExistsError as exc:
         print(f"Error: {exc}\nUse --force to replace it deliberately.", file=sys.stderr)
@@ -592,6 +637,7 @@ def _pentest_scope(rest: list) -> int:
         return 1
     print(f"file:          {pt.SCOPE_FILE}")
     print(f"hosts:         {', '.join(scope.hosts)}")
+    print(f"exclude:       {', '.join(scope.exclude) or '(none)'}")
     print(f"ports:         {', '.join(str(p) for p in scope.ports) or 'default set'}")
     print(f"authorised by: {scope.authorised_by or '(missing)'}")
     print(f"created:       {scope.created}")
@@ -698,7 +744,8 @@ def _pentest_run(rest: list, many: bool = False) -> int:
             print(text)
             if not report.findings and fmt == "text":
                 print()
-                print(pt.external_scanner_hint(pt.resolve_target(report.target)[0]))
+                host, scheme = pt.resolve_target(report.target)
+                print(pt.external_scanner_hint(host, report.open_ports, scheme))
     return 0 if all(r.worst in ("none", "info", "low", "medium") for r in reports) else 1
 
 
@@ -777,12 +824,12 @@ def _pentest_hints(rest: list) -> int:
     if not rest:
         print("usage: ai pentest hints <target>", file=sys.stderr)
         return 2
-    host, _ = pt.resolve_target(rest[0])
+    host, scheme = pt.resolve_target(rest[0])
     allowed, reason = pt.check_scope(host, pt.Scope.load())
     if not allowed:
         print(f"REFUSED: {reason}", file=sys.stderr)
         return 3
-    print(pt.external_scanner_hint(host))
+    print(pt.external_scanner_hint(host, scheme=scheme))
     return 0
 
 
@@ -945,6 +992,9 @@ def main(argv=None) -> int:
             )
         )
         return 0
+
+    if command == "free":
+        return cmd_free(rest)
 
     if command == "config":
         return cmd_config(rest)

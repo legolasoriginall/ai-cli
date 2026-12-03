@@ -21,7 +21,7 @@ test = ["pytest>=7", "pyflakes"]
 # The `ai` command is a bash script installed by install.sh, not a Python entry point.
 
 [tool.setuptools]
-py-modules = ["ai_engine", "ai_utils", "ai_server", "ai_client", "ai_helper", "ai_config", "wizard", "prompts", "swarm", "rate_limit", "mcp_client", "blockrun_provider", "memory", "router", "plugins", "permissions", "recover", "recover_advanced", "recover_mcp_server", "recover_full_test", "recover_ci_summary", "autopilot", "linux_expert", "linux_kb", "bench", "shell_integration", "doctor", "session", "skills", "audit", "opencode_provider", "redaction", "server_auth", "pentest", "pentest_probes", "pentest_report"]
+py-modules = ["ai_engine", "ai_utils", "ai_server", "ai_client", "ai_helper", "ai_config", "wizard", "prompts", "swarm", "rate_limit", "mcp_client", "blockrun_provider", "memory", "router", "plugins", "permissions", "recover", "recover_advanced", "recover_mcp_server", "recover_full_test", "recover_ci_summary", "autopilot", "linux_expert", "linux_kb", "bench", "shell_integration", "doctor", "session", "skills", "audit", "opencode_provider", "redaction", "server_auth", "pentest", "pentest_probes", "pentest_report", "free_ai"]
 
 # Skills ship next to the modules inside the wheel, so the layout is identical
 # whether you run from a git checkout, an editable install or a wheel:

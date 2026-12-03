@@ -7,14 +7,27 @@ touch the network or a model.
 
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 AI = REPO / "ai"
 
+# The launcher sources env.sh before anything else, and an installed copy in
+# /usr/local/lib can point it away from this checkout. An empty env file makes
+# it resolve the engine next to `ai`, so these tests exercise the code they
+# are supposed to guard.
+EMPTY_ENV = Path(tempfile.mkdtemp(prefix="ai-cli-cli-test-")) / "env.sh"
+EMPTY_ENV.write_text("# intentionally empty: resolve modules from the repository\n")
+
 
 def run_ai(*args, stdin=None, env=None, timeout=60):
-    full_env = {**os.environ, "AI_CONFIG_FILE": os.devnull, "AI_OFFLINE": "1"}
+    full_env = {
+        **os.environ,
+        "AI_CONFIG_FILE": os.devnull,
+        "AI_OFFLINE": "1",
+        "AI_ENV_FILE": str(EMPTY_ENV),
+    }
     full_env.update(env or {})
     return subprocess.run(
         ["bash", str(AI), *args],
@@ -123,3 +136,76 @@ def test_schedule_prints_cron_line(tmp_path):
 def test_bash_syntax_is_valid():
     result = subprocess.run(["bash", "-n", str(AI)], capture_output=True, text=True)
     assert result.returncode == 0
+
+
+# ---------------------------------------------------------------------------
+# Free-AI auto-discovery and pentest, through the real launcher
+# ---------------------------------------------------------------------------
+
+def test_help_lists_free_and_pentest():
+    result = run_ai("--help")
+    assert result.returncode == 0
+    assert "ai free" in result.stdout
+    assert "ai pentest" in result.stdout
+
+
+def test_free_list_is_offline_safe():
+    """--list must not need the network or a model."""
+    result = run_ai("free", "--list")
+    assert result.returncode == 0
+    assert "auto-discovered" in result.stdout
+    assert "opencode" in result.stdout and "blockrun" in result.stdout
+
+
+def test_pentest_help_lists_subcommands():
+    result = run_ai("pentest", "help")
+    assert result.returncode == 0
+    for token in ("init", "scope", "targets", "run", "scan", "diff", "hints"):
+        assert token in result.stdout
+
+
+def test_pentest_refuses_run_without_a_scope(tmp_path):
+    env = {"AI_PENTEST_SCOPE": str(tmp_path / "missing.json")}
+    result = run_ai("pentest", "run", "127.0.0.1", env=env)
+    assert result.returncode == 3  # out-of-scope is distinct from "no findings"
+    assert "REFUSED" in result.stderr
+    assert "ai pentest init" in result.stderr
+
+
+def test_pentest_init_and_scope_show(tmp_path):
+    scope = tmp_path / "scope.json"
+    env = {"AI_PENTEST_SCOPE": str(scope)}
+    result = run_ai(
+        "pentest", "init", "--host", "127.0.0.1", "--by", "CLI test",
+        "--exclude", "127.0.0.9", env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    shown = run_ai("pentest", "scope", "show", env=env)
+    assert shown.returncode == 0
+    assert "CLI test" in shown.stdout
+    assert "127.0.0.9" in shown.stdout  # the exclude survived the round-trip
+
+
+def test_pentest_targets_sends_no_packets(tmp_path):
+    scope = tmp_path / "scope.json"
+    env = {"AI_PENTEST_SCOPE": str(scope)}
+    assert run_ai(
+        "pentest", "init", "--host", "127.0.0.1/32", "--by", "CLI test", env=env
+    ).returncode == 0
+    result = run_ai("pentest", "targets", "127.0.0.1/32", env=env)
+    assert result.returncode == 0
+    assert "1 in-scope host" in result.stdout
+    assert "127.0.0.1" in result.stdout
+
+
+def test_pentest_hints_uses_the_target_scheme(tmp_path):
+    scope = tmp_path / "scope.json"
+    env = {"AI_PENTEST_SCOPE": str(scope)}
+    assert run_ai(
+        "pentest", "init", "--host", "127.0.0.1", "--by", "CLI test", env=env
+    ).returncode == 0
+    result = run_ai("pentest", "hints", "http://127.0.0.1", env=env)
+    assert result.returncode == 0
+    assert "nuclei -u http://127.0.0.1/" in result.stdout
+    assert "nuclei -u https://127.0.0.1/" not in result.stdout
+    assert not any(line.startswith("testssl.sh") for line in result.stdout.splitlines())

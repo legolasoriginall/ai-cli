@@ -71,7 +71,7 @@ The model output crosses a trust boundary. Everything after it is a *guard*, not
 ### Attack surface
 
 - **External:** model endpoints (cloud providers), MCP HTTP servers, `ai-server` HTTP API
-- **Internal:** shell command execution, plugin directory, MCP stdio servers, outbound scan targets (`ai pentest`)
+- **Internal:** shell command execution, plugin directory, MCP stdio servers, outbound scan targets (`ai pentest`), automatic free-provider discovery and outbound prompts (`ai free`)
 - **Data:** `~/.ai-cli/` (audit, permissions, checkpoints), `~/.cache/ai-cli/` (token, PID), `~/.local/share/ai-cli/` (sessions, MCP config)
 
 ---
@@ -229,6 +229,7 @@ MCP server definitions are frequently copy-pasted from a README, so this is a re
 | I-02 | MCP `stdio` servers spawn arbitrary commands from config. | Same trust model as plugins; validate before first use. |
 | I-03 | `recover.py` backups are stored unencrypted by default. | Optional — use `ai encrypt-backup` for sensitive paths; documented. |
 | I-04 | `ai pentest` sends traffic to a third party by design. The scope file is the only authorisation; it is a file, not a signature. | Treat `~/.ai-cli/pentest-scope.json` as a privileged file (0600). Review it in code review when it changes. |
+| I-05 | `ai free` sends the prompt to whichever free provider answers first. Provider choice is by latency, not by trust. | `ai free --list` shows the ranking before a prompt is sent. `AI_OFFLINE=1` forbids all probes. Never send secrets to a free provider; use `--provider local`. |
 
 ---
 
@@ -266,6 +267,26 @@ network it can trip an IDS, and against production it can consume connection
 slots. `--concurrency` and `--delay` reduce this but cannot remove it. The skill
 tells the model to ask about the maintenance window first; that is guidance,
 not enforcement.
+
+---
+
+### 3.2 `ai free` — automatic provider selection is a privacy decision
+
+Auto-discovery removes a usability problem but creates a data-flow question:
+the tool, not the user, decides which third party receives a prompt.
+
+| Control | Implementation | Why it matters |
+|---|---|---|
+| Discovery is inspectable | `ai free --list` prints rank, status, latency and model count before any prompt is sent | The user can see where a prompt would go. |
+| Explicit offline mode | `AI_OFFLINE=1` replaces network probes with the cache plus local checks | Air-gapped machines must not hang on, or leak DNS for, a probe. |
+| Bounded cache | 30-minute TTL in `~/.cache/ai-cli/free-ai-providers.json` | A stale "reachable" result must not keep routing prompts to a dead provider indefinitely. |
+| No credentials stored | Providers are keyless by construction | There is no token to leak from a discovery cache. |
+| Failure is reported | The answer names the provider and model that served it; failed attempts are in `ai usage` | A failover must not silently change who received the prompt. |
+
+Residual risk, stated plainly: free providers may retain prompts to improve
+their service. Ranking by latency optimises for availability, not for data
+handling. The tool prints the chosen provider, but it cannot make the trust
+decision for the user.
 
 ---
 

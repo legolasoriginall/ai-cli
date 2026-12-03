@@ -1,0 +1,198 @@
+"""Tests for automatic free-provider discovery and failover.
+
+No test here touches the network: probes are injected, and the discovery cache
+is redirected to a temp file. That is what makes the behaviour testable in CI
+where neither the opencode CLI nor BlockRun is available.
+"""
+
+import time
+
+import pytest
+
+import free_ai as fa
+
+
+@pytest.fixture(autouse=True)
+def isolated_state(tmp_path, monkeypatch):
+    """Keep discovery cache and usage counters out of the user's home."""
+    monkeypatch.setattr(fa, "CACHE_FILE", tmp_path / "discovery.json")
+    import router
+
+    monkeypatch.setattr(router, "USAGE_FILE", tmp_path / "usage.json")
+    monkeypatch.delenv("AI_OFFLINE", raising=False)
+
+
+def probe(name, available, latency, models, reason=""):
+    return lambda: fa.Provider(
+        name=name, available=available, latency_ms=latency,
+        models=models, reason=reason,
+    )
+
+
+def test_discover_ranks_reachable_first_then_latency():
+    providers = fa.discover(probes={
+        "slow": probe("slow", True, 900, ["m1"]),
+        "fast": probe("fast", True, 40, ["m1", "m2"]),
+        "down": probe("down", False, None, [], "endpoint unreachable"),
+    })
+    assert [p.name for p in providers] == ["fast", "slow", "down"]
+    assert [p.rank for p in providers] == [1, 2, 3]
+
+
+def test_discover_caches_and_refresh_bypasses_it():
+    calls = []
+
+    def counting():
+        calls.append(1)
+        return fa.Provider(name="one", available=True, models=["m"])
+
+    fa.discover(probes={"one": counting})
+    fa.discover(probes={"one": counting})
+    assert len(calls) == 1
+    fa.discover(refresh=True, probes={"one": counting})
+    assert len(calls) == 2
+
+
+def test_one_broken_probe_does_not_hide_the_others():
+    def explode():
+        raise RuntimeError("catalogue endpoint timed out")
+
+    providers = fa.discover(probes={
+        "broken": explode,
+        "good": probe("good", True, 25, ["m"]),
+    })
+    assert providers[0].name == "good"
+    assert providers[0].available
+    assert "probe failed" in providers[1].reason
+
+
+def test_discover_order_and_best_skip_unreachable():
+    fa.discover(probes={
+        "opencode": probe("opencode", False, None, [], "no CLI"),
+        "blockrun": probe("blockrun", True, 80, ["m"]),
+    })
+    assert fa.discover_order() == ("blockrun",)
+    assert fa.best().name == "blockrun"
+
+
+def test_best_is_none_when_everything_is_down():
+    fa.discover(probes={"a": probe("a", False, None, [])})
+    assert fa.best() is None
+    assert fa.discover_order() == ()
+
+
+def test_auto_generate_fails_over_to_the_next_provider(monkeypatch):
+    seen = []
+
+    def fake_generate(name, model, prompt, system, history):
+        seen.append(name)
+        if name == "fast":
+            raise RuntimeError("free usage limit")
+        return "answer", "served-model"
+
+    monkeypatch.setattr(fa, "_generate_one", fake_generate)
+    result = fa.auto_generate("hi", order=("fast", "second"))
+    assert result["answer"] == "answer"
+    assert result["provider"] == "second"
+    assert result["model"] == "served-model"
+    assert result["tried"] == ["fast", "second"]
+    assert "free usage limit" in result["errors"]["fast"]
+
+
+def test_auto_generate_reports_all_failures(monkeypatch):
+    def fail(name, model, prompt, system, history):
+        raise RuntimeError(f"{name} down")
+
+    monkeypatch.setattr(fa, "_generate_one", fail)
+    result = fa.auto_generate("hi", order=("a", "b"))
+    assert result["answer"] == ""
+    assert result["provider"] == ""
+    assert set(result["errors"]) == {"a", "b"}
+
+
+def test_auto_generate_treats_empty_answer_as_failure(monkeypatch):
+    calls = []
+
+    def sometimes_empty(name, model, prompt, system, history):
+        calls.append(name)
+        return ("", "") if name == "first" else ("ok", "m")
+
+    monkeypatch.setattr(fa, "_generate_one", sometimes_empty)
+    result = fa.auto_generate("hi", order=("first", "second"))
+    assert result["provider"] == "second"
+    assert calls == ["first", "second"]
+
+
+def test_offline_mode_skips_network_probes(monkeypatch):
+    monkeypatch.setenv("AI_OFFLINE", "1")
+    monkeypatch.setattr("opencode_provider.is_available", lambda: False)
+
+    def must_not_run():
+        raise AssertionError("network probe ran in offline mode")
+
+    providers = fa.discover(probes={"opencode": must_not_run, "blockrun": must_not_run})
+    by_name = {p.name: p for p in providers}
+    assert set(by_name) == {"opencode", "blockrun"}
+    assert by_name["opencode"].reason == "opencode CLI not installed"
+    assert "offline" in by_name["blockrun"].reason
+
+
+def test_format_discovery_shows_ranking_and_hint():
+    providers = fa.discover(probes={
+        "opencode": probe("opencode", True, 40, ["a", "b"]),
+        "blockrun": probe("blockrun", False, None, [], "down"),
+    })
+    text = fa.format_discovery(providers)
+    assert "rank" in text and "ready" in text and "offline" in text
+    assert "Best: opencode" in text
+    assert "ai free" in text
+
+
+def test_usage_counters_are_shared_with_router(monkeypatch):
+    import router
+
+    recorded = []
+    monkeypatch.setattr(router, "record", lambda name, ok: recorded.append((name, ok)))
+    monkeypatch.setattr(fa, "_generate_one", lambda *a: ("ok", "m"))
+    fa.auto_generate("hi", order=("blockrun",))
+    assert recorded == [("blockrun", True)]
+
+
+def test_router_uses_discovered_order_when_caller_did_not_choose(monkeypatch):
+    import router
+
+    monkeypatch.delenv("AI_OFFLINE", raising=False)
+    monkeypatch.setattr(fa, "discover_order", lambda refresh=False: ("blockrun", "opencode"))
+    monkeypatch.setattr(router, "_generate_local", lambda *a: (_ for _ in ()).throw(AssertionError("local should be skipped")))
+    monkeypatch.setattr(router, "_generate_blockrun", lambda *a: "cloud answer")
+    result = router.route("hi", order=router.DEFAULT_ORDER)
+    assert result["answer"] == "cloud answer"
+    assert result["provider"] == "blockrun"
+    assert result["tried"] == ["local", "blockrun"]
+
+
+def test_router_keeps_an_explicit_order(monkeypatch):
+    import router
+
+    monkeypatch.setattr(fa, "discover_order", lambda refresh=False: (_ for _ in ()).throw(AssertionError("should not discover")))
+    monkeypatch.setattr(router, "_generate_opencode", lambda *a: "explicit")
+    result = router.route("hi", order=("opencode",))
+    assert result["answer"] == "explicit"
+
+
+def test_cache_expiry_forces_a_new_probe(tmp_path, monkeypatch):
+    monkeypatch.setattr(fa, "CACHE_FILE", tmp_path / "old.json")
+    calls = []
+
+    def counting():
+        calls.append(1)
+        return fa.Provider(name="a", available=True, models=["m"])
+
+    fa.discover(probes={"a": counting})
+    data = fa.CACHE_FILE.read_text()
+    import json
+    doc = json.loads(data)
+    doc["fetched"] = time.time() - fa.CACHE_TTL - 10
+    fa.CACHE_FILE.write_text(json.dumps(doc))
+    fa.discover(probes={"a": counting})
+    assert len(calls) == 2
