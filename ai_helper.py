@@ -91,6 +91,18 @@ def _generate_cloud(model: str, payload: dict) -> str:
             history=payload.get("history", ""),
         )
 
+    if model.startswith("freellmapi/") or payload.get("provider") == "freellmapi":
+        from freellmapi_provider import DEFAULT_MODEL as FL_DEFAULT
+        from freellmapi_provider import generate as fl_generate
+
+        name = model.split("/", 1)[1] if model.startswith("freellmapi/") else (model or FL_DEFAULT)
+        return fl_generate(
+            payload.get("prompt", ""),
+            model=name or FL_DEFAULT,
+            system=payload.get("system", ""),
+            history=payload.get("history", ""),
+        )
+
     from opencode_provider import generate as oc_generate
 
     return oc_generate(
@@ -119,7 +131,7 @@ def _handle_generate(args: list) -> int:
     model = str(payload.get("model") or "")
     provider = str(payload.get("provider") or "")
 
-    if model.startswith("blockrun/") or model.startswith("opencode/") or provider in ("blockrun", "opencode"):
+    if model.startswith("blockrun/") or model.startswith("opencode/") or model.startswith("freellmapi/") or provider in ("blockrun", "opencode", "freellmapi"):
         try:
             print(_postprocess(_generate_cloud(model or provider, payload), payload))
             return 0
@@ -564,7 +576,7 @@ def cmd_explain(argv: list) -> int:
     provider = str(config.get("provider") or "local")
     offline = os.environ.get("AI_OFFLINE", "").strip().lower() in ("1", "true", "yes", "on")
 
-    if provider in ("opencode", "blockrun") and not offline:
+    if provider in ("opencode", "blockrun", "freellmapi") and not offline:
         try:
             print(_generate_cloud(model, {"prompt": prompt}))
             return 0

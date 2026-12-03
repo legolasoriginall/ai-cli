@@ -4,6 +4,7 @@
   1. local  (offline, private, no cost — but slow on CPU)
   2. opencode (free cloud, no key)
   3. blockrun (free cloud, no key, auto-reroute)
+  4. freellmapi (free cloud, no key)
 
 Returns the answer plus which provider/model actually served it.
 Tracks lightweight local usage stats (no uploads).
@@ -21,7 +22,7 @@ USAGE_FILE = Path(
     )
 )
 
-DEFAULT_ORDER = ("local", "opencode", "blockrun")
+DEFAULT_ORDER = ("local", "opencode", "blockrun", "freellmapi")
 
 
 def _record(provider: str, ok: bool) -> None:
@@ -64,7 +65,7 @@ def _auto_order(order: tuple) -> tuple:
     try:
         import free_ai
 
-        discovered = tuple(p for p in free_ai.discover_order() if p in ("opencode", "blockrun"))
+        discovered = tuple(p for p in free_ai.discover_order() if p in ("opencode", "blockrun", "freellmapi"))
         if discovered:
             return ("local",) + discovered
     except Exception:  # noqa: BLE001 - discovery must never break a route
@@ -89,6 +90,12 @@ def _generate_blockrun(prompt: str, model: str, system: str) -> str:
     return br_generate(prompt, model=m, system=system)
 
 
+def _generate_freellmapi(prompt: str, model: str, system: str) -> str:
+    from freellmapi_provider import generate as fl_generate
+    m = model if model else "gpt-4o-mini"
+    return fl_generate(prompt, model=m, system=system)
+
+
 def route(
     prompt: str,
     system: str = "",
@@ -107,6 +114,8 @@ def route(
                 answer = _generate_opencode(prompt, model, system)
             elif provider == "blockrun":
                 answer = _generate_blockrun(prompt, model, system)
+            elif provider == "freellmapi":
+                answer = _generate_freellmapi(prompt, model, system)
             else:
                 continue
             if not answer or not answer.strip():

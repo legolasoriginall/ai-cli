@@ -164,9 +164,10 @@ def test_offline_mode_skips_network_probes(monkeypatch):
 
     providers = fa.discover(probes={"opencode": must_not_run, "blockrun": must_not_run})
     by_name = {p.name: p for p in providers}
-    assert set(by_name) == {"opencode", "blockrun"}
+    assert set(by_name) == {"opencode", "blockrun", "freellmapi"}
     assert by_name["opencode"].reason == "opencode CLI not installed"
     assert "offline" in by_name["blockrun"].reason
+    assert "offline" in by_name["freellmapi"].reason
 
 
 def test_format_discovery_shows_ranking_and_hint():
@@ -305,3 +306,75 @@ def test_auto_generate_with_an_explicit_order_does_not_discover(monkeypatch):
     monkeypatch.setattr(fa, "_record_usage", lambda *a, **k: None)
     result = fa.auto_generate("hi", order=("blockrun",))
     assert result["model"] == fa.DEFAULT_MODELS["blockrun"]
+
+
+# ---------------------------------------------------------------------------
+# freellmapi registration
+# ---------------------------------------------------------------------------
+
+def test_freellmapi_registered_everywhere():
+    assert "freellmapi" in fa.DEFAULT_MODELS
+    assert "freellmapi" in fa.PROVIDER_NAMES
+    assert "freellmapi" in fa.PROBES
+    assert callable(fa.PROBES["freellmapi"])
+
+
+def test_freellmapi_default_model_is_free():
+    import freellmapi_provider as fl
+
+    assert fa.DEFAULT_MODELS["freellmapi"] == fl.DEFAULT_MODEL
+    assert fl.DEFAULT_MODEL in fl.FREE_MODELS
+
+
+def test_generate_one_freellmapi_branch(monkeypatch):
+    seen = {}
+
+    def fake_generate(prompt, model, system, history, timeout=120, return_served=False):
+        seen.update(prompt=prompt, model=model, system=system, history=history, return_served=return_served)
+        return "freellmapi answer", "served-model"
+
+    monkeypatch.setattr("freellmapi_provider.generate", fake_generate)
+    text, served = fa._generate_one("freellmapi", "gpt-4o-mini", "hi", "sys", "hist")
+    assert text == "freellmapi answer"
+    assert served == "served-model"
+    assert seen == {"prompt": "hi", "model": "gpt-4o-mini", "system": "sys", "history": "hist", "return_served": True}
+
+
+def test_offline_providers_includes_freellmapi(monkeypatch):
+    monkeypatch.setenv("AI_OFFLINE", "1")
+    providers = fa.discover(probes={"opencode": lambda: fa.Provider("opencode", True, 5, ["m"])})
+    by_name = {p.name: p for p in providers}
+    assert "freellmapi" in by_name
+    assert "offline" in by_name["freellmapi"].reason
+    assert by_name["freellmapi"].available is False
+
+
+# ---------------------------------------------------------------------------
+# router dispatches to freellmapi
+# ---------------------------------------------------------------------------
+
+def test_router_default_order_includes_freellmapi():
+    import router
+
+    assert "freellmapi" in router.DEFAULT_ORDER
+
+
+def test_router_route_uses_freellmapi(monkeypatch):
+    import router
+
+    calls = []
+    monkeypatch.setattr(router, "_generate_local", lambda *a: (_ for _ in ()).throw(RuntimeError("local down")))
+    monkeypatch.setattr(router, "_generate_opencode", lambda *a: (_ for _ in ()).throw(RuntimeError("opencode down")))
+    monkeypatch.setattr(router, "_generate_blockrun", lambda *a: (_ for _ in ()).throw(RuntimeError("blockrun down")))
+
+    def fake_fl(prompt, model, system):
+        calls.append((prompt, model, system))
+        return "freellmapi cloud answer"
+
+    monkeypatch.setattr(router, "_generate_freellmapi", fake_fl)
+    result = router.route("hello", order=("freellmapi",))
+    assert result["answer"] == "freellmapi cloud answer"
+    assert result["provider"] == "freellmapi"
+    assert calls[0][0] == "hello"
+
+

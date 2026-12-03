@@ -39,12 +39,13 @@ CACHE_TTL = 1800  # seconds; a provider's reachability does not change by the mi
 DEFAULT_MODELS = {
     "opencode": "opencode/hy4-flash-free",
     "blockrun": "nvidia/nemotron-3.5-lightning",
+    "freellmapi": "gpt-4o-mini",
 }
 
 # A provider can fail in two different ways: it is unreachable (discovery
 # catches that) or it answers a catalog request but refuses a particular
 # generation (auto_generate catches that by trying the next one).
-PROVIDER_NAMES = ("opencode", "blockrun")
+PROVIDER_NAMES = ("opencode", "blockrun", "freellmapi")
 
 
 @dataclass
@@ -116,11 +117,29 @@ def _probe_blockrun() -> Provider:
     )
 
 
+def _probe_freellmapi() -> Provider:
+    """freellmapi needs no key; reachability is the only question."""
+    from freellmapi_provider import is_available, list_models
+
+    start = time.perf_counter()
+    available = is_available(timeout=3)
+    latency = int((time.perf_counter() - start) * 1000)
+    models = list_models() if available else []
+    return Provider(
+        name="freellmapi",
+        available=available and bool(models),
+        models=models,
+        latency_ms=latency,
+        reason="" if available else "endpoint unreachable",
+    )
+
+
 # Registered probes. Adding a free provider means adding one function here and
 # one entry in DEFAULT_MODELS/GENERATORS — callers never change.
 PROBES = {
     "opencode": _probe_opencode,
     "blockrun": _probe_blockrun,
+    "freellmapi": _probe_freellmapi,
 }
 
 
@@ -195,6 +214,7 @@ def _offline_providers() -> list[Provider]:
             reason="" if available else "opencode CLI not installed",
         ),
         Provider(name="blockrun", reason="offline mode (AI_OFFLINE=1)"),
+        Provider(name="freellmapi", reason="offline mode (AI_OFFLINE=1)"),
     ])
 
 
@@ -276,6 +296,13 @@ def _generate_one(name: str, model: str, prompt: str, system: str, history: str)
         from opencode_provider import generate
 
         return generate(prompt, model=model, system=system, history=history), model
+    if name == "freellmapi":
+        from freellmapi_provider import generate
+
+        text, served = generate(
+            prompt, model=model, system=system, history=history, return_served=True
+        )
+        return text, served
     raise ValueError(f"unknown free provider: {name}")
 
 
