@@ -116,8 +116,11 @@ def load_config() -> dict:
 
 
 def save_config(config: dict) -> str:
-    MCP_CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    MCP_CONFIG.write_text(json.dumps(config, indent=2), encoding="utf-8")
+    # Atomic, owner-only write: a half-written config would make every later
+    # `ai mcp` call fail to parse, so the tmp+rename in write_private matters.
+    from redaction import write_private
+
+    write_private(MCP_CONFIG, json.dumps(config, indent=2))
     return str(MCP_CONFIG)
 
 

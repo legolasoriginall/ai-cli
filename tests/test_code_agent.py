@@ -707,6 +707,39 @@ def test_bg_and_jobs(tmp_path, monkeypatch):
     assert "exit 0" in jobs and "hello" in jobs
 
 
+def test_bg_runs_shell_operators(tmp_path, monkeypatch):
+    """`bg` must execute the exact string the gate approved, pipes included.
+
+    Regression: the tool used to `shlex.split()` + shell=False, so a pipeline
+    silently ran only the first word with literal `|`/args, and the safety gate
+    inspected a different command than the one that executed.
+    """
+    monkeypatch.setattr(code_agent, "JOBS", {})
+    monkeypatch.setattr(code_agent, "JOB_DIR", tmp_path / "jobs")
+    state = make_state(tmp_path)
+    out = code_agent.execute(state, code_agent.ToolCall("bg", "echo hi | tr a-z A-Z"))
+    assert out.startswith("Started job1")
+    process = code_agent.JOBS["job1"]["process"]
+    for _ in range(50):
+        if process.poll() is not None:
+            break
+        import time
+
+        time.sleep(0.05)
+    log = (tmp_path / "jobs" / "job1.log").read_text(encoding="utf-8", errors="replace")
+    assert "HI" in log, log
+
+
+def test_bg_blocked_command_is_not_started(tmp_path, monkeypatch):
+    """A blocked `bg` command must never spawn a process."""
+    monkeypatch.setattr(code_agent, "JOBS", {})
+    monkeypatch.setattr(code_agent, "JOB_DIR", tmp_path / "jobs")
+    state = make_state(tmp_path)
+    out = code_agent.execute(state, code_agent.ToolCall("bg", "rm -rf /"))
+    assert out.startswith("blocked:")
+    assert code_agent.JOBS == {}
+
+
 def test_slash_tools_and_jobs(tmp_path, monkeypatch):
     monkeypatch.setattr(code_agent, "JOBS", {})
     messages = []

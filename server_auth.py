@@ -31,7 +31,11 @@ def _write_private(path: Path, text: str) -> None:
     # Create with 0600 *before* writing so the secret is never briefly readable.
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-        os.write(fd, text.encode("utf-8"))
+        # Loop until every byte is written: a short os.write() must not leave a
+        # truncated token file behind.
+        view = memoryview(text.encode("utf-8"))
+        while view:
+            view = view[os.write(fd, view):]
     finally:
         os.close(fd)
     os.replace(tmp, path)

@@ -81,3 +81,17 @@ def test_mcp_call_tool():
     }
     out = client.call_tool("echo", {"text": "hi"})
     assert out["content"][0]["text"] == "ECHO:hi"
+
+
+def test_save_config_is_atomic_owner_only(tmp_path, monkeypatch):
+    """save_config must write valid JSON atomically with owner-only mode."""
+    import json
+    import os
+
+    monkeypatch.setattr(mcp, "MCP_CONFIG", tmp_path / "mcp.json")
+    mcp.save_config({"servers": {"a": {"command": "x"}}})
+    data = json.loads(mcp.MCP_CONFIG.read_text(encoding="utf-8"))
+    assert data["servers"]["a"]["command"] == "x"
+    assert oct(os.stat(mcp.MCP_CONFIG).st_mode & 0o777) == "0o600"
+    # No stray temp files from the atomic write.
+    assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")] == []

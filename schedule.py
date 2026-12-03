@@ -18,6 +18,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from redaction import write_private
+
 STORE = Path(os.environ.get("AI_SCHEDULE_FILE",
                             os.path.expanduser("~/.ai-cli/schedule.json")))
 
@@ -34,13 +36,12 @@ def _load() -> list[dict]:
 
 
 def _save(jobs: list[dict]) -> None:
-    STORE.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(STORE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.write(fd, json.dumps({"version": 1, "jobs": jobs},
-                                ensure_ascii=False, indent=2).encode("utf-8"))
-    finally:
-        os.close(fd)
+    # Atomic write (tmp + rename, mode 0600): a crash mid-write must not leave
+    # a truncated store behind, because _load() would then silently return []
+    # and every scheduled job would be lost. write_private() guarantees the
+    # rename is atomic and the file is owner-only.
+    write_private(STORE, json.dumps({"version": 1, "jobs": jobs},
+                                    ensure_ascii=False, indent=2))
 
 
 def parse_at(value: str) -> float:

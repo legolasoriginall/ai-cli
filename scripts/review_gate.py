@@ -74,6 +74,10 @@ GRANDFATHERED_SHELL_SITES = {
     "linux_kb.py": 1,
     "permissions.py": 1,
     "ai_engine.py": 1,  # torch's model.eval(), not Python eval()
+    # The `bg` tool runs its command through a shell so the string the safety
+    # gate approved is exactly what executes (pipes/redirects included). It is
+    # gated by autopilot.evaluate() before Popen, like every other run path.
+    "code_agent.py": 1,
 }
 
 # --- 3. Safety-gate tests ---------------------------------------------------

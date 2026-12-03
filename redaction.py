@@ -98,7 +98,12 @@ def write_private(path: Path | str, text: str, mode: int = 0o600) -> Path:
     tmp = path.with_name(f"{path.name}.tmp{os.getpid()}")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     try:
-        os.write(fd, text.encode("utf-8"))
+        # os.write() may write fewer bytes than requested; loop so a short
+        # write cannot leave a truncated (and therefore corrupt) file behind.
+        view = memoryview(text.encode("utf-8"))
+        while view:
+            written = os.write(fd, view)
+            view = view[written:]
     finally:
         os.close(fd)
     os.replace(tmp, path)

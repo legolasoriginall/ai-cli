@@ -1341,6 +1341,11 @@ PY
                 exit 0
             fi
             echo "+ $response" >&2
+            # Deliberate exception to the command gate: `--execute` is the
+            # explicit "run this generated command" mode, so it intentionally
+            # does NOT call the `guard` helper (no dangerous-command prompt).
+            # Every other model->shell path (agent/linux/auto/code) is gated;
+            # do not extend this bypass to them.
             bash -c "$response"
             exit $?
         fi

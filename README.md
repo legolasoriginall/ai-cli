@@ -357,8 +357,9 @@ python3 scripts/bench_pentest.py 127.0.0.1 --concurrency 1,8,16,32
 
 ### تسلط بر ابزارهای لینوکس
 
-دو لایه دانش وجود دارد: کاتالوگ `linux_kb` با ۲۳۲ دستور واقعی (با پرچمها و
-مثال)، و `linux_guides` با ۳۲ راهنمای تخصصی و ۷ playbook برای کارهای رایج.
+دو لایه دانش وجود دارد: کاتالوگ `linux_kb` (با ادغام `linux_kb_extra`) با ۲۳۲
+دستور واقعی (با پرچمها و مثال)، و `linux_guides` با ۳۲ راهنمای تخصصی و ۷
+playbook برای کارهای رایج.
 عامل `ai linux` هنگام شروع کار، guidance مربوط به همان تسک را به context مدل
 اضافه میکند — یعنی فقط «دستور وجود دارد» نیست، «کجا گیر میکند و چه چیزی ایمن است»
 هم هست.
@@ -708,14 +709,14 @@ ai_config.py        فایل تنظیمات + متغیرهای محیطی
 wizard.py           ویزارد `ai init`
 doctor.py           گزارش سلامت
 linux_expert.py     شناسایی سیستم + راهنمای ابزارها
-linux_kb.py         پایگاه دانش ۱۱۰+ دستور
+linux_kb.py         پایگاه دانش ۱۱۰+ دستور (با ادغام extra → ۲۳۲)
 skills.py           بارگذاری مهارت‌ها (فرانت‌متر، فهرست، نصب)
 skills/             مهارت‌های همراه: SKILL.md + scripts/
 pentest.py          تست نفوذ غیرمخرب با گیت scope
 pentest_probes.py   پروبهای پیشرفته (CORS, CSP, DNS, TLS crypto)
 pentest_report.py   امتیاز ریسک، Markdown/HTML/SARIF، diff
 free_ai.py          کشف و انتخاب خودکار ارائهدهندگان رایگان
-linux_kb_extra.py   کاتالوگ گسترده ابزارها (۲۳۲ دستور)
+linux_kb_extra.py   کاتالوگ گسترده ابزارها (۱۷۳ دستور، ادغام‌شده در ۲۳۲)
 linux_guides.py     راهنمایی تخصصی، دامها و playbookها
 wifi_pentest.py     ارزیابی غیرفعال وای فای با گیت scope
 autopilot.py        حالت `ai auto` با checkpoint

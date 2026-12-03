@@ -657,8 +657,14 @@ def tool_bg(state: State, body: str) -> str:
     log = JOB_DIR / f"{job_id}.log"
     handle = log.open("wb")
     try:
+        # Run through a shell, exactly like the gated `bash` tool: the command
+        # string that `evaluate()` approved above is what actually executes, so
+        # pipes, redirects and `&&` behave the same in the background as they do
+        # in the foreground. `shlex.split` + shell=False would have executed a
+        # *different* command than the gate inspected (and silently dropped any
+        # shell operator), which is both a correctness and a safety gap.
         process = subprocess.Popen(
-            shlex.split(command), stdout=handle,
+            command, shell=True, stdout=handle,
             stderr=subprocess.STDOUT, cwd=state.cwd,
         )
     except OSError as exc:

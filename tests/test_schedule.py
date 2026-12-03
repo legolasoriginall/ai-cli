@@ -116,3 +116,42 @@ def test_store_file_is_owner_only(tmp_path, monkeypatch):
     sched.create("x", every_minutes=5, now=0.0)
     mode = os.stat(sched.STORE).st_mode & 0o777
     assert mode == 0o600
+
+
+def test_save_is_atomic_and_leaves_no_tmp(tmp_path, monkeypatch):
+    """A save must not leave a partial store or a stray .tmp file behind."""
+    import json
+    import os
+
+    sched.create("first", every_minutes=5, now=0.0)
+    sched.create("second", every_minutes=5, now=0.0)
+    # Valid, complete JSON with both jobs.
+    data = json.loads(sched.STORE.read_text(encoding="utf-8"))
+    assert {j["prompt"] for j in data["jobs"]} == {"first", "second"}
+    # No leftover temp files from the atomic write.
+    leftovers = [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
+    assert leftovers == []
+    assert oct(os.stat(sched.STORE).st_mode & 0o777) == "0o600"
+
+
+def test_write_private_survives_short_writes(tmp_path, monkeypatch):
+    """A short os.write() must still produce a complete file (loop until done)."""
+    import os
+
+    import redaction
+
+    real_write = os.write
+    state = {"short": False}
+
+    def flaky_write(fd, data):
+        # First call writes only one byte, then behave normally.
+        if not state["short"]:
+            state["short"] = True
+            return real_write(fd, data[:1])
+        return real_write(fd, data)
+
+    monkeypatch.setattr(redaction.os, "write", flaky_write)
+    target = tmp_path / "out.txt"
+    payload = "x" * 5000
+    redaction.write_private(target, payload)
+    assert target.read_text(encoding="utf-8") == payload
