@@ -100,6 +100,15 @@ https://example.com/docs
 - [ ] step one
 - [x] step two
 ```
+```schedule
+list
+```
+```schedule
+create 15 check the build and report
+```
+```schedule
+cancel <id>
+```
 ```write
 relative/path/to/file.py
 ---
@@ -177,7 +186,11 @@ HELP = """Commands:
   /plugins              list installed plugins
   /tools [filter]       list the tools available to the model
   /jobs                 show background jobs and their output
+  /schedule [list|create N prompt|cancel id]  manage scheduled tasks
   /initiative           ask the model for the next 1-3 steps
+  /review               self-review the git diff before reporting
+  /autopoke             toggle auto follow-up on unfinished reports
+  /hooks                list configured lifecycle hooks
   /theme color|plain    toggle ANSI colours
   /poke                 ask the model to continue the last task
   /compact              shrink the conversation to the last few turns
@@ -192,7 +205,7 @@ HELP = """Commands:
 TOOL_KINDS = {
     "read", "list", "grep", "bash", "batch", "bg", "jobs", "webfetch",
     "websearch", "todo", "write", "edit", "multiedit", "mcp",
-    "session_search", "discover_tools",
+    "session_search", "discover_tools", "schedule",
 }
 TOOL_DESCRIPTIONS = {
     "read": "Read a numbered file (up to 300 lines)",
@@ -211,12 +224,14 @@ TOOL_DESCRIPTIONS = {
     "mcp": "Call a configured MCP server tool",
     "session_search": "Search past coding sessions",
     "discover_tools": "List the tools available in this agent",
+    "schedule": "Create/list/cancel one-shot or recurring tasks",
 }
 CALL_COLORS = {
     "read": "36", "list": "34", "grep": "35", "bash": "31", "batch": "31",
     "bg": "31", "jobs": "31", "webfetch": "33", "websearch": "33",
     "todo": "32", "write": "32", "edit": "32", "multiedit": "32",
     "mcp": "36", "session_search": "34", "discover_tools": "34",
+    "schedule": "35",
 }
 COLOR = {
     "enabled": bool(os.environ.get("AI_COLOR"))
@@ -264,6 +279,9 @@ class State:
     short: bool = False
     todo: str = ""
     last_goal: str = ""
+    hooks: dict | None = None
+    auto_poke: bool = False
+    pokes: int = 0
 
 
 class Emitter:
@@ -648,6 +666,33 @@ def tool_jobs(state: State, body: str = "") -> str:
     return "\n".join(lines)[:MAX_OUTPUT]
 
 
+def tool_schedule(state: State, body: str) -> str:
+    """Manage one-shot/recurring tasks: 'create <minutes> <prompt>', 'list', 'cancel <id>'."""
+    try:
+        import schedule as sched
+    except ImportError:
+        return "error: schedule module unavailable in this install"
+    parts = body.strip().split(maxsplit=1)
+    action = parts[0].lower() if parts else "list"
+    arg = parts[1].strip() if len(parts) > 1 else ""
+    if action == "list":
+        jobs = sched.list_jobs()
+        return "\n".join(sched.format_job(j) for j in jobs) or "(no scheduled tasks)"
+    if action == "cancel":
+        return "Cancelled" if sched.cancel(arg) else f"No such job: {arg}"
+    if action == "create":
+        minutes, _, prompt = arg.partition(" ")
+        try:
+            value = float(minutes)
+        except ValueError:
+            return "error: usage is 'create <minutes> <prompt>'"
+        if not prompt.strip():
+            return "error: a prompt is required"
+        job = sched.create(prompt.strip(), in_minutes=value, cwd=str(state.cwd))
+        return f"Created {job['id']}: {sched.format_job(job)}"
+    return "error: use create|list|cancel"
+
+
 def tool_bash(state: State, command: str) -> str:
     command = command.strip()
     decision = evaluate(command, assume_yes=state.yes)
@@ -712,6 +757,8 @@ def execute(state: State, call: ToolCall) -> str:
             return tool_bg(state, call.body)
         if call.kind == "jobs":
             return tool_jobs(state, call.body)
+        if call.kind == "schedule":
+            return tool_schedule(state, call.body)
         if call.kind == "session_search":
             return tool_session_search(state, call.body)
         if call.kind == "multiedit":
@@ -745,6 +792,7 @@ def show_call(output, call: ToolCall) -> None:
         "jobs": "Jobs", "write": "Write", "edit": "Edit",
         "multiedit": "MultiEdit", "mcp": "MCP",
         "session_search": "SessionSearch", "discover_tools": "Tools",
+        "schedule": "Schedule",
     }
     ansi = CALL_COLORS.get(call.kind, "37")
     detail = call.body.splitlines()[0] if call.body and call.kind != "bash" else call.body.strip()
@@ -865,9 +913,42 @@ def persist(state: State, output=None) -> str:
     return path
 
 
+POKE_CAP = 2  # AlphaCode auto_poke: at most two self-followups per turn
+POKE_GOAL = "Continue the remaining work you listed. Do not repeat finished steps."
+
+
+def _unfinished(prose: str) -> bool:
+    """True when the report's Remaining: line names unfinished work."""
+    for line in (prose or "").splitlines():
+        if line.strip().lower().startswith("remaining:"):
+            value = line.split(":", 1)[1].strip().lower()
+            return value not in ("none", "n/a", "-", "")
+    return False
+
+
+def fire_hook(state: State, name: str, emit, context: str = "") -> bool:
+    """Run a lifecycle hook; return True when a pre_tool gate blocks the call."""
+    if not state.hooks:
+        return False
+    try:
+        import hooks as hooks_mod
+    except ImportError:
+        return False
+    result = hooks_mod.run_hook(name, state.hooks, cwd=state.cwd,
+                                context=context, yes=state.yes)
+    if not result["ran"]:
+        return False
+    if emit:
+        emit("hook", hook=name, ok=result["ok"], blocked=result["blocked"],
+             output=result["output"])
+    return result["blocked"]
+
+
 def run_turn(state: State, generate, goal: str, output, max_iter: int, emit=None) -> None:
     """One agentic turn: alternate model replies and tool results."""
     state.last_goal = goal
+    state.pokes = 0
+    fire_hook(state, "turn_start", emit, goal)
     context = build_context(state, goal)
     for _ in range(max_iter):
         try:
@@ -876,6 +957,7 @@ def run_turn(state: State, generate, goal: str, output, max_iter: int, emit=None
             if emit:
                 emit("error", error=str(exc))
             output(f"  model error: {exc}")
+            fire_hook(state, "turn_end", emit, goal)
             return
         prose, calls = parse_tool_calls(reply)
         if not calls:
@@ -883,15 +965,31 @@ def run_turn(state: State, generate, goal: str, output, max_iter: int, emit=None
             if emit:
                 emit("final", text=prose)
             state.history += f"User: {goal}\nAssistant: {prose}\n"
+            if state.auto_poke and state.pokes < POKE_CAP and _unfinished(prose):
+                state.pokes += 1
+                goal = POKE_GOAL
+                context = build_context(state, goal)
+                continue
+            fire_hook(state, "turn_end", emit, goal)
             return
         context += f"\n\nAssistant: {reply}"
         for call in calls:
-            show_call(output, call)
-            result = execute(state, call)
-            show_result(output, result)
-            if emit:
-                emit("tool", tool=call.kind, target=call_target(call), result=result)
+            result = run_one_call(state, call, output, emit)
             context += f"\n[{call.kind} result]\n{result[:MAX_OUTPUT]}"
+
+
+def run_one_call(state: State, call: ToolCall, output, emit) -> str:
+    """Execute one tool call around its pre/post hooks; return its result."""
+    show_call(output, call)
+    if fire_hook(state, "pre_tool", emit, call_target(call)):
+        result = "blocked by pre_tool hook"
+    else:
+        result = execute(state, call)
+        fire_hook(state, "post_tool", emit, result[:2000])
+    show_result(output, result)
+    if emit:
+        emit("tool", tool=call.kind, target=call_target(call), result=result)
+    return result
 
 
 def show_skills(arg: str, state: State, output) -> None:
@@ -977,6 +1075,23 @@ def slash_extras(cmd: str, rest: str, state: State, output) -> bool:
     if cmd == "/jobs":
         show_result(output, tool_jobs(state))
         return True
+    if cmd == "/schedule":
+        show_result(output, tool_schedule(state, rest))
+        return True
+    if cmd == "/autopoke":
+        state.auto_poke = not state.auto_poke
+        output(f"  Auto-poke: {'on' if state.auto_poke else 'off'}")
+        return True
+    if cmd == "/hooks":
+        import hooks as hooks_mod
+        configured = state.hooks or {}
+        names = [n for n in hooks_mod.HOOK_NAMES if configured.get(n)]
+        if names:
+            output("  Configured hooks: " + ", ".join(names))
+            output(f"  pre_tool timeout: {configured.get('pre_tool_timeout_ms', 5000)} ms")
+        else:
+            output("  No lifecycle hooks configured (add a 'hooks' block in ~/.ai-cli.json).")
+        return True
     return False
 
 
@@ -1041,8 +1156,35 @@ def make_plan(state: State, generate, goal: str, output) -> None:
     output("  Plan loaded into context:\n" + plan[:1000])
 
 
+def self_review(state: State, generate, output) -> None:
+    """AlphaCode self-review: run git diff, ask the model to critique it."""
+    if not generate:
+        output("  /review needs a model in this context.")
+        return
+    cwd = shlex.quote(str(state.cwd))
+    diff, code = run_command(f"git -C {cwd} diff")
+    if code != 0 or not diff.strip():
+        output("  No git diff to review (or git unavailable).")
+        return
+    show_result(output, diff)
+    system = (
+        "Review this diff for correctness and completeness. "
+        "Reply with concrete issues only, or 'no issues'. No tool blocks."
+    )
+    try:
+        verdict = ask(state, generate, f"Diff:\n{diff[:MAX_OUTPUT]}", system)
+    except Exception as exc:  # noqa: BLE001 - advisory command must not kill the REPL
+        output(f"  review error: {exc}")
+        return
+    state.context += f"\n[self-review of diff]\n{verdict[:MAX_OUTPUT]}\n"
+    output("  Self-review loaded into context:\n" + verdict[:1000])
+
+
 def slash_model(cmd: str, rest: str, state: State, output, generate) -> bool:
     """Slash commands that need a live model call."""
+    if cmd == "/review":
+        self_review(state, generate, output)
+        return True
     if cmd == "/plan":
         if generate:
             make_plan(state, generate, rest.strip() or state.last_goal or "the task", output)
@@ -1193,6 +1335,30 @@ def repl(state: State, generate, output, max_iter: int, read, emit) -> None:
         persist(state, output)
 
 
+def load_agent_config() -> tuple[dict, bool]:
+    """Load lifecycle hooks and the auto_poke feature flag from config.
+
+    Both default to off/empty, so an unconfigured install behaves exactly as
+    before. Any config read error is non-fatal.
+    """
+    hooks: dict = {}
+    auto_poke = False
+    try:
+        import hooks as hooks_mod
+        hooks = hooks_mod.load_hooks()
+    except (ImportError, OSError, ValueError):
+        pass
+    try:
+        import ai_config
+        raw = ai_config.DEFAULT_PATH
+        data = json.loads(raw.read_text(encoding="utf-8"))
+        features = data.get("features", {}) if isinstance(data, dict) else {}
+        auto_poke = bool(features.get("auto_poke", False))
+    except (ImportError, OSError, ValueError, AttributeError):
+        pass
+    return hooks, auto_poke
+
+
 def run_code_agent(
     generate,
     *,
@@ -1208,9 +1374,13 @@ def run_code_agent(
     resume: str = "",
     short: bool = False,
     fmt: str = "",
+    session: str = "",
 ) -> int:
     """Entry point. One-shot with a task or piped stdin; REPL on a TTY."""
     state = State(model=model, provider=provider, cwd=Path(cwd or Path.cwd()), yes=yes, short=short)
+    if session:
+        state.session = session
+    state.hooks, state.auto_poke = load_agent_config()
     load_resume(state, resume, output)
     emitter = Emitter(fmt, output)
     sink = (lambda _s: None) if fmt else output

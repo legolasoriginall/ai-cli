@@ -129,6 +129,7 @@ CODE_FMT=""
 OC_SESSION=""
 AUTO_STEPS="12"
 SWARM_TASKS="4"
+SCHED_ARGS=()
 KB_ACTION="build"
 KB_PATH="${AI_KB_PATH:-$HOME/.local/share/ai-cli/help_index.json}"
 CACHE_ACTION="stats"
@@ -198,6 +199,10 @@ USAGE
   ai auto "task" --free             Use auto-discovered free providers instead
   ai auto "task" --local            Force the local model (default)
   ai swarm "task" [n]               Parallel sub-agents merged into one answer
+  ai schedule create "task" [--in-minutes N | --every-minutes N | --at RFC3339]
+                                    Schedule a one-shot or recurring coding task
+  ai schedule list|pause|resume|cancel <id>
+                                    Manage scheduled tasks
   echo "text" | ai                  Read the prompt from stdin
   ai -f notes.md -p "summarise"     Attach a file to the prompt
 
@@ -473,6 +478,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         swarm)             MODE="swarm"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift
                            if [[ -n "${1:-}" && "${1:-}" =~ ^[0-9]+$ ]]; then SWARM_TASKS="$1"; shift; fi ;;
+        schedule)          MODE="scheduler"; shift; SCHED_ARGS=("$@"); set -- ;;
         serve)             MODE="serve"; shift ;;
         stop)              MODE="stop"; shift ;;
         cache)             MODE="cache"; shift; [[ -n "${1:-}" ]] && CACHE_ACTION="$1" && shift ;;
@@ -1090,6 +1096,79 @@ try:
              encrypt_password=password or None, encrypted_dir=encrypted_dir or None)
 except KeyboardInterrupt:
     print("Stopped.")
+PY
+        ;;
+    scheduler)
+        "$PYTHON" - "$LIB_DIR" "${SCHED_ARGS[@]+"${SCHED_ARGS[@]}"}" <<'PY'
+import json, sys, time
+sys.path.insert(0, sys.argv[1])
+import schedule as sched
+
+args = sys.argv[2:]
+action = args[0] if args else "list"
+rest = args[1:]
+
+def opt(name, cast=str, default=None):
+    if name in rest:
+        i = rest.index(name)
+        if i + 1 < len(rest):
+            return cast(rest[i + 1])
+    return default
+
+if action == "create":
+    prompt = " ".join(a for a in rest if not a.startswith("--"))
+    # strip values that follow value-taking flags
+    words, skip = [], False
+    for a in rest:
+        if skip:
+            skip = False
+            continue
+        if a in ("--in-minutes", "--every-minutes", "--at", "--prompt-file", "--cwd"):
+            skip = True
+            continue
+        words.append(a)
+    prompt = " ".join(words)
+    job = sched.create(
+        prompt,
+        in_minutes=opt("--in-minutes", float),
+        every_minutes=opt("--every-minutes", float),
+        at=opt("--at", str, "") or "",
+        prompt_file=opt("--prompt-file", str, "") or "",
+        cwd=opt("--cwd", str, "") or "",
+    )
+    print(f"Created {job['id']} ({job['kind']}): {sched.format_job(job)}")
+elif action == "list":
+    jobs = sched.list_jobs()
+    if not jobs:
+        print("No scheduled tasks.")
+    for job in jobs:
+        print(sched.format_job(job))
+elif action in ("pause", "resume", "cancel"):
+    target = rest[0] if rest else ""
+    done = {"pause": sched.pause, "resume": sched.resume,
+            "cancel": sched.cancel}[action](target)
+    print(("Updated " if done else "No such job: ") + (target if done else target))
+elif action == "due":
+    jobs = sched.due_jobs()
+    print(json.dumps([j["id"] for j in jobs]))
+elif action == "run-due":
+    jobs = sched.due_jobs()
+    for job in jobs:
+        sched.record_run(job["id"])  # record before running to avoid double side effects
+        print(f"RUN {job['id']}: {job['prompt']}", flush=True)
+        import code_agent
+        from pathlib import Path
+        gen = code_agent.build_generator(
+            str(Path(sys.argv[1]) / "ai_helper.py"), sys.executable)
+        code_agent.run_code_agent(
+            gen, task=job["prompt"], cwd=Path(job["cwd"]),
+            session=f"sched-{job['id']}",
+            max_iter=12, output=print,
+        )
+else:
+    print("usage: ai schedule create|list|pause|resume|cancel|due|run-due [flags]",
+          file=sys.stderr)
+    sys.exit(2)
 PY
         ;;
     swarm)

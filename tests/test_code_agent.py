@@ -737,3 +737,242 @@ def test_build_context_respects_prompt_budget(tmp_path, monkeypatch):
     assert len(ctx) < 13000
     assert "Task: task" in ctx
     assert code_agent.trim_context(["P", "A", "B", "T"], 3) == ["P", "B", "T"]
+
+
+# --- AlphaCode parity: lifecycle hooks, auto-poke, self-review --------------
+
+def test_load_hooks_reads_section_and_clamps_timeout(tmp_path, monkeypatch):
+    import hooks as hooks_mod
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"hooks": {
+        "pre_tool": "echo gate", "turn_end": "echo bye",
+        "pre_tool_timeout_ms": 999999, "unknown": "ignored",
+    }}), encoding="utf-8")
+    monkeypatch.setattr(hooks_mod, "CONFIG_PATH", cfg)
+    loaded = hooks_mod.load_hooks()
+    assert loaded["pre_tool"] == "echo gate"
+    assert loaded["turn_end"] == "echo bye"
+    assert loaded["pre_tool_timeout_ms"] == 120000
+    assert "unknown" not in loaded
+
+
+def test_load_hooks_missing_config_is_empty(tmp_path, monkeypatch):
+    import hooks as hooks_mod
+    monkeypatch.setattr(hooks_mod, "CONFIG_PATH", tmp_path / "none.json")
+    assert hooks_mod.load_hooks() == {}
+
+
+def test_run_hook_records_and_blocks_on_pre_tool_failure(tmp_path, monkeypatch):
+    import hooks as hooks_mod
+    monkeypatch.setattr(hooks_mod, "evaluate", lambda c, assume_yes=False: Decision(True, "ok"))
+    recorded = []
+    monkeypatch.setattr(hooks_mod.audit, "record", lambda *a, **k: recorded.append((a, k)))
+    hooks = {"pre_tool": "exit 7", "pre_tool_timeout_ms": 5000}
+    result = hooks_mod.run_hook("pre_tool", hooks, cwd=tmp_path)
+    assert result["ran"] and result["blocked"] and not result["ok"]
+    assert recorded and recorded[-1][1]["meta"]["hook"] == "pre_tool"
+
+
+def test_run_hook_advisory_hook_never_blocks(tmp_path, monkeypatch):
+    import hooks as hooks_mod
+    monkeypatch.setattr(hooks_mod, "evaluate", lambda c, assume_yes=False: Decision(True, "ok"))
+    result = hooks_mod.run_hook("turn_end", {"turn_end": "exit 3"}, cwd=tmp_path)
+    assert result["ran"] and not result["ok"] and not result["blocked"]
+
+
+def test_run_hook_fails_open_on_pre_tool_timeout(tmp_path, monkeypatch):
+    import hooks as hooks_mod
+    monkeypatch.setattr(hooks_mod, "evaluate", lambda c, assume_yes=False: Decision(True, "ok"))
+    hooks = {"pre_tool": "sleep 2", "pre_tool_timeout_ms": 1}
+    result = hooks_mod.run_hook("pre_tool", hooks, cwd=tmp_path)
+    assert result["ran"] and not result["blocked"]
+    assert "failing open" in result["output"]
+
+
+def test_run_hook_gated_command_is_blocked(tmp_path, monkeypatch):
+    import hooks as hooks_mod
+    monkeypatch.setattr(hooks_mod, "evaluate",
+                        lambda c, assume_yes=False: Decision(False, "no permission"))
+    result = hooks_mod.run_hook("pre_tool", {"pre_tool": "echo hi"}, cwd=tmp_path)
+    assert result["blocked"] and "no permission" in result["output"]
+
+
+def test_fire_hook_emits_hook_event(tmp_path):
+    state = make_state(tmp_path, hooks={"turn_start": "echo begin"})
+    events = []
+    result = code_agent.fire_hook(state, "turn_start", lambda *a, **k: events.append(k))
+    assert result is False
+    assert events and events[0]["hook"] == "turn_start"
+
+
+def test_run_turn_fires_turn_start_and_turn_end(tmp_path):
+    order = []
+
+    def generate(payload):
+        order.append("model")
+        return "done, Remaining: none"
+
+    state = make_state(tmp_path, hooks={"turn_start": "echo a", "turn_end": "echo b"})
+    orig = code_agent.fire_hook
+
+    def spy(s, name, emit, context=""):
+        order.append(name)
+        return False
+
+    code_agent.fire_hook = spy
+    try:
+        code_agent.run_turn(state, generate, "task", lambda s: None, 5)
+    finally:
+        code_agent.fire_hook = orig
+    assert order[0] == "turn_start" and order[-1] == "turn_end"
+
+
+def test_pre_tool_hook_blocks_execution(tmp_path):
+    calls = []
+
+    def generate(payload):
+        return "```bash\necho should-not-run\n```"
+
+    def blocked_execute(s, call):
+        calls.append(call.body)
+        return "ran"
+
+    def spy(s, name, emit, context=""):
+        return name == "pre_tool"
+
+    orig_fire, orig_exec = code_agent.fire_hook, code_agent.execute
+    code_agent.fire_hook, code_agent.execute = spy, blocked_execute
+    try:
+        state = make_state(tmp_path)
+        buf = io.StringIO()
+        code_agent.run_turn(state, generate, "task", lambda s: buf.write(s + "\n"), 5)
+    finally:
+        code_agent.fire_hook, code_agent.execute = orig_fire, orig_exec
+    assert calls == []
+    assert "blocked by pre_tool hook" in buf.getvalue()
+
+
+def test_unfinished_report_detection():
+    assert not code_agent._unfinished("Changed: x\nRemaining: none")
+    assert not code_agent._unfinished("Remaining: none")
+    assert not code_agent._unfinished("Remaining: N/A")
+    assert code_agent._unfinished("Remaining: needs tests")
+    assert not code_agent._unfinished("no report at all")
+
+
+def test_auto_poke_follows_up_unfinished_work(tmp_path):
+    replies = ["Changed: a\nVerified: none\nRemaining: add tests",
+               "Changed: tests\nVerified: pytest\nRemaining: none"]
+
+    def generate(payload):
+        return replies.pop(0) if replies else "Remaining: none"
+
+    state = make_state(tmp_path, auto_poke=True)
+    buf = io.StringIO()
+    code_agent.run_turn(state, generate, "task", lambda s: buf.write(s + "\n"), 5)
+    assert state.pokes == 1
+    assert "add tests" in buf.getvalue()
+    assert "Remaining: none" in buf.getvalue()
+
+
+def test_auto_poke_capped_at_two(tmp_path):
+    def generate(payload):
+        return "Remaining: still working"
+
+    state = make_state(tmp_path, auto_poke=True)
+    code_agent.run_turn(state, generate, "task", lambda s: None, 10)
+    assert state.pokes == code_agent.POKE_CAP
+
+
+def test_auto_poke_off_by_default(tmp_path):
+    def generate(payload):
+        return "Remaining: something"
+
+    state = make_state(tmp_path)
+    code_agent.run_turn(state, generate, "task", lambda s: None, 10)
+    assert state.pokes == 0
+
+
+def test_self_review_loads_verdict_into_context(tmp_path, monkeypatch):
+    monkeypatch.setattr(code_agent, "run_command",
+                        lambda c: ("diff --git a/x b/x\n+new line", 0))
+    state = make_state(tmp_path)
+
+    def generate(payload):
+        assert "Diff:" in payload["prompt"]
+        return "no issues"
+
+    buf = io.StringIO()
+    code_agent.self_review(state, generate, lambda s: buf.write(s + "\n"))
+    assert "self-review of diff" in state.context
+    assert "no issues" in buf.getvalue()
+
+
+def test_self_review_skips_without_diff(tmp_path, monkeypatch):
+    monkeypatch.setattr(code_agent, "run_command", lambda c: ("", 1))
+    state = make_state(tmp_path)
+    buf = io.StringIO()
+    code_agent.self_review(state, lambda p: "unused", lambda s: buf.write(s + "\n"))
+    assert "No git diff" in buf.getvalue()
+    assert "self-review" not in state.context
+
+
+def test_slash_autopoke_and_hooks(tmp_path):
+    state = make_state(tmp_path)
+    buf = io.StringIO()
+    assert code_agent.slash_extras("/autopoke", "", state, lambda s: buf.write(s + "\n"))
+    assert state.auto_poke is True
+    assert code_agent.slash_extras("/hooks", "", state, lambda s: buf.write(s + "\n"))
+    assert "No lifecycle hooks" in buf.getvalue()
+
+
+def test_run_code_agent_honours_session_name(tmp_path, monkeypatch):
+    seen = {}
+    orig = code_agent.persist
+
+    def spy(state, output=None):
+        seen["session"] = state.session
+        return orig(state, output)
+
+    monkeypatch.setattr(code_agent, "persist", spy)
+    code_agent.run_code_agent(
+        lambda p: "done", task="x", cwd=tmp_path,
+        session="sched-abc123", output=lambda s: None,
+    )
+    assert seen["session"] == "sched-abc123"
+
+
+def test_schedule_tool_create_list_cancel(tmp_path, monkeypatch):
+    import schedule as sched
+    monkeypatch.setattr(sched, "STORE", tmp_path / "sched.json")
+    state = make_state(tmp_path)
+    created = code_agent.tool_schedule(state, "create 15 review the build")
+    assert "Created" in created
+    job_id = created.split()[1].rstrip(":")
+    listed = code_agent.tool_schedule(state, "list")
+    assert job_id in listed and "review the build" in listed
+    assert code_agent.tool_schedule(state, f"cancel {job_id}") == "Cancelled"
+    assert "cancelled" in code_agent.tool_schedule(state, "list")
+
+
+def test_schedule_tool_bad_usage(tmp_path, monkeypatch):
+    import schedule as sched
+    monkeypatch.setattr(sched, "STORE", tmp_path / "sched.json")
+    state = make_state(tmp_path)
+    assert "error" in code_agent.tool_schedule(state, "create nope text")
+    assert "error" in code_agent.tool_schedule(state, "create 5")
+    assert "error" in code_agent.tool_schedule(state, "bogus")
+
+
+def test_slash_schedule(tmp_path, monkeypatch):
+    import schedule as sched
+    monkeypatch.setattr(sched, "STORE", tmp_path / "sched.json")
+    state = make_state(tmp_path)
+    buf = io.StringIO()
+    assert code_agent.slash_extras("/schedule", "list", state, lambda s: buf.write(s + "\n"))
+    assert "no scheduled tasks" in buf.getvalue()
+
+
+def test_discover_tools_lists_schedule(tmp_path):
+    state = make_state(tmp_path)
+    assert "schedule" in code_agent.tool_discover(state, "")

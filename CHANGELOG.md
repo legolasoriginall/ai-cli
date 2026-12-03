@@ -59,6 +59,30 @@ All notable changes to this project are documented here.
   `ai code --resume [name]` mirror its one-shot and resume workflow.
 - No torch import — the lite installer and free cloud models work as-is.
 
+### AlphaCode parity: hooks, scheduling, self-review and auto-poke
+
+- Lifecycle hooks (`hooks.py`): `turn_start` / `pre_tool` / `post_tool` /
+  `turn_end` commands from a `hooks` block in `~/.ai-cli.json`, with
+  `pre_tool_timeout_ms`. Hooks pass the permission gate and audit log and
+  inherit the terminal environment; `pre_tool` blocks on non-zero exit and
+  fails open on timeout. `/hooks` lists them and a `hook` event is emitted in
+  JSON/NDJSON mode.
+- Scheduled tasks (`schedule.py` + `ai schedule`): one-shot and recurring jobs
+  with `--in-minutes`, `--every-minutes`, `--at` (RFC 3339) and `--prompt-file`.
+  `list`, `pause`, `resume`, `cancel`, `due` and `run-due` manage jobs; each
+  due job runs in a fresh named session. An occurrence is recorded before it
+  runs so a crash cannot repeat side effects, and one overdue run catches up
+  after downtime. The in-chat `schedule` tool and `/schedule` command expose
+  create/list/cancel to the model.
+- Self-review: `/review` reads `git diff`, asks the model to critique it and
+  loads the verdict into context before the final report.
+- Auto-poke: when a report's `Remaining:` line names unfinished work, the
+  agent follows up on itself up to two times. Opt-in via `/autopoke` or
+  `features.auto_poke` in the config.
+- `autopilot.run_command` gained an optional `env` argument so hooks can
+  inherit the terminal environment without a new shell-execution site.
+- 36 new tests (857 total); all review gates pass.
+
 ### Install: 39 MB archive and an unconditional 230 MB model download
 
 - The piped installer fetched the whole repository — including the 35 MB Rust

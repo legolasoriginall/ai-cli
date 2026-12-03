@@ -702,11 +702,16 @@ def build_context(goal: str) -> str:
     return "\n".join(parts)
 
 
-def run_command(command: str, timeout: int = 120) -> tuple[str, int]:
-    """Run a shell command and return (output, exit_code)."""
+def run_command(command: str, timeout: int = 120, env: dict | None = None) -> tuple[str, int]:
+    """Run a shell command and return (output, exit_code).
+
+    ``env`` is optional; when given it replaces the environment (used by
+    lifecycle hooks to inherit the terminal environment plus hook metadata).
+    """
     try:
         result = subprocess.run(
-            command, shell=True, capture_output=True, text=True, timeout=timeout
+            command, shell=True, capture_output=True, text=True,
+            timeout=timeout, env=env,
         )
         return (result.stdout + result.stderr).strip(), result.returncode
     except subprocess.TimeoutExpired:
