@@ -226,13 +226,18 @@ def command_count() -> int:
     return len(COMMANDS)
 
 
-def _fetch_help(name: str) -> str:
-    """Return the first lines of `name --help`, or "" when unavailable.
+def _fetch_help(name: str) -> tuple[str, bool]:
+    """Return (first lines of `name --help`, is-it-installed-here).
 
     Split out from build_help_index so the same call can run in a thread.
+    Checking the PATH first is what keeps a build on a minimal container from
+    spending five seconds per missing binary waiting for a shell to fail.
     """
+    import shutil
     import subprocess
 
+    if shutil.which(name) is None:
+        return "", False
     try:
         out = subprocess.run(
             f"{name} --help 2>&1 | head -25",
@@ -241,9 +246,9 @@ def _fetch_help(name: str) -> str:
             text=True,
             timeout=5,
         )
-        return (out.stdout or out.stderr).strip()
+        return (out.stdout or out.stderr).strip(), True
     except Exception:  # noqa: BLE001
-        return ""
+        return "", True
 
 
 def build_help_index(path: str, workers: int = 8) -> str:
@@ -265,21 +270,37 @@ def build_help_index(path: str, workers: int = 8) -> str:
     # One slow command must not stall the rest, but keep the pool small enough
     # that a laptop is not swamped by 230 concurrent processes.
     with ThreadPoolExecutor(max_workers=max(1, min(workers, 16))) as pool:
-        texts = list(pool.map(_fetch_help, names))
+        fetched = list(pool.map(_fetch_help, names))
 
     index = {}
-    for (name, category, purpose, flags, example, _tags), text in zip(COMMANDS, texts):
+    for (name, category, purpose, flags, example, _tags), (text, installed) in zip(COMMANDS, fetched):
+        if not installed:
+            help_text = f"(not installed on this machine; `man {name}` covers it once it is)"
+        else:
+            help_text = text or f"(no --help available; use `man {name}`)"
         index[name] = {
             "category": category,
             "purpose": purpose,
             "flags": flags,
             "example": example,
-            "help": text or f"(no --help available; use `man {name}`)",
+            "installed": installed,
+            "help": help_text,
         }
     target = Path(path).expanduser()
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(index, indent=2, ensure_ascii=False), encoding="utf-8")
     return str(target)
+
+
+def index_counts(index: dict) -> tuple[int, int]:
+    """(installed here, catalogued) for a built index.
+
+    The index lists every catalogued command, but only the ones present in PATH
+    can carry real `--help` text. Saying how many are actually installed keeps
+    "why is this help empty?" from looking like a bug.
+    """
+    installed = sum(1 for entry in index.values() if entry.get("installed"))
+    return installed, len(index)
 
 
 def load_help_index(path: str) -> dict:

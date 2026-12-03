@@ -1114,17 +1114,25 @@ PY
         "$PYTHON" - "$LIB_DIR" "$KB_ACTION" "$KB_PATH" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
-from linux_kb import build_help_index, command_count, load_help_index
+from linux_kb import (
+    build_help_index, command_count, index_counts, load_help_index,
+)
 
 action, path = sys.argv[2], sys.argv[3]
 if action == "build":
     print(f"Building help index for {command_count()} commands ...")
-    print("Saved to:", build_help_index(path))
+    saved = build_help_index(path)
+    print("Saved to:", saved)
+    installed, total = index_counts(load_help_index(saved))
+    print(f"Installed here: {installed} of {total} (the rest keep their catalogue entry)")
 elif action == "show":
     data = load_help_index(path)
     print(f"Indexed commands: {len(data)}")
     if not data:
         print(f"No help index at {path}. Run `ai kb build` to create it.")
+    elif any("installed" in entry for entry in data.values()):
+        installed, total = index_counts(data)
+        print(f"Installed here: {installed} of {total}")
     for name in list(data):
         print(f"  {name}: {data[name]['purpose']}")
 else:

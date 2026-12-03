@@ -114,3 +114,30 @@ def test_build_help_index_survives_a_missing_binary(tmp_path, monkeypatch):
     data = linux_kb.load_help_index(str(target))
     assert data["ls"]["purpose"]
     assert data["ls"]["help"]
+
+
+def test_build_help_index_marks_commands_missing_from_path(tmp_path, monkeypatch):
+    """A missing binary must not cost a five-second timeout per catalogue entry."""
+    import shutil
+
+    real_which = shutil.which
+    monkeypatch.setattr(
+        shutil, "which", lambda name: None if name == "ls" else real_which(name)
+    )
+    target = tmp_path / "index.json"
+    linux_kb.build_help_index(str(target))
+    data = linux_kb.load_help_index(str(target))
+    assert data["ls"]["installed"] is False
+    assert "not installed" in data["ls"]["help"]
+    assert data["ls"]["purpose"]  # the catalogue entry survives
+    installed, total = linux_kb.index_counts(data)
+    assert installed < total  # "ls" is excluded, the rest of the machine is unchanged
+
+
+def test_index_counts_reports_installed_and_total(tmp_path):
+    target = tmp_path / "index.json"
+    linux_kb.build_help_index(str(target))
+    data = linux_kb.load_help_index(str(target))
+    installed, total = linux_kb.index_counts(data)
+    assert total == linux_kb.command_count()
+    assert 0 < installed <= total

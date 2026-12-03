@@ -1,0 +1,101 @@
+{
+  "_comment": "Captured response metadata from real deployments, used to keep the header/CSP/cookie parsers honest. Values are typical of each stack, not of one specific host.",
+  "nginx_default": {
+    "url": "https://nginx.test/",
+    "status": 200,
+    "headers": [
+      ["Server", "nginx/1.24.0 (Ubuntu)"],
+      ["Date", "Wed, 03 Dec 2025 09:11:02 GMT"],
+      ["Content-Type", "text/html"],
+      ["Content-Length", "615"],
+      ["Last-Modified", "Mon, 01 Dec 2025 08:00:00 GMT"],
+      ["Connection", "keep-alive"],
+      ["ETag", "\"694d0b9f-267\""],
+      ["Accept-Ranges", "bytes"]
+    ],
+    "body": "<!DOCTYPE html>\n<html>\n<head>\n<title>Welcome to nginx!</title>\n</head>\n<body>\n<h1>Welcome to nginx!</h1>\n</body>\n</html>\n"
+  },
+  "express_app": {
+    "url": "https://app.test/",
+    "status": 200,
+    "headers": [
+      ["X-Powered-By", "Express"],
+      ["Content-Type", "text/html; charset=utf-8"],
+      ["Content-Length", "1244"],
+      ["ETag", "W/\"4dc-9F2k1n\""],
+      ["Set-Cookie", "connect.sid=s%3A9xY2.k3J; Path=/; HttpOnly"],
+      ["Set-Cookie", "theme=dark; Path=/; SameSite=Lax"],
+      ["Vary", "Accept-Encoding"]
+    ],
+    "body": "<!DOCTYPE html><html><head><title>Login</title></head><body><form method=\"post\"><input type=\"text\" name=\"user\"><input type=\"password\" name=\"pass\"></form></body></html>"
+  },
+  "django_admin": {
+    "url": "https://django.test/admin/login/",
+    "status": 200,
+    "headers": [
+      ["Date", "Wed, 03 Dec 2025 09:12:44 GMT"],
+      ["Server", "WSGIServer/0.2 CPython/3.11.6"],
+      ["Content-Type", "text/html; charset=utf-8"],
+      ["X-Frame-Options", "DENY"],
+      ["Content-Length", "4213"],
+      ["X-Content-Type-Options", "nosniff"],
+      ["Referrer-Policy", "same-origin"],
+      ["Cross-Origin-Opener-Policy", "same-origin"],
+      ["Set-Cookie", "csrftoken=AbC123; expires=Wed, 02 Dec 2026 09:12:44 GMT; Max-Age=31449600; Path=/; SameSite=Lax"],
+      ["Set-Cookie", "sessionid=8f2b1c; expires=Wed, 17 Dec 2025 09:12:44 GMT; HttpOnly; Max-Age=1209600; Path=/; SameSite=Lax"],
+      ["Vary", "Cookie, Origin"]
+    ],
+    "body": "<!DOCTYPE html><html lang=\"en\"><head><title>Log in | Django site admin</title></head><body><form id=\"login-form\"><input type=\"password\" name=\"password\"></form></body></html>"
+  },
+  "csp_with_strict_dynamic": {
+    "url": "https://spa.test/",
+    "status": 200,
+    "headers": [
+      ["Content-Type", "text/html; charset=UTF-8"],
+      ["Content-Security-Policy", "default-src 'self'; script-src 'self' 'nonce-r4nd0m' 'strict-dynamic' 'unsafe-eval'; object-src 'none'; base-uri 'none'"],
+      ["Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload"],
+      ["X-Content-Type-Options", "nosniff"],
+      ["X-Frame-Options", "SAMEORIGIN"],
+      ["Referrer-Policy", "strict-origin-when-cross-origin"]
+    ],
+    "body": "<!DOCTYPE html><html><body><div id=\"root\"></div><script nonce=\"r4nd0m\" src=\"/static/app.js\"></script></body></html>"
+  },
+  "csp_wildcard": {
+    "url": "https://legacy.test/",
+    "status": 200,
+    "headers": [
+      ["Content-Type", "text/html"],
+      ["Content-Security-Policy", "script-src * 'unsafe-inline'; object-src 'self'"]
+    ],
+    "body": "<html><body>legacy</body></html>"
+  },
+  "hsts_short": {
+    "url": "https://short.test/",
+    "status": 200,
+    "headers": [
+      ["Content-Type", "text/html"],
+      ["Strict-Transport-Security", "max-age=300"]
+    ],
+    "body": "<html><body>short hsts</body></html>"
+  },
+  "cors_wildcard_credentials": {
+    "url": "https://api.test/me",
+    "status": 200,
+    "headers": [
+      ["Content-Type", "application/json"],
+      ["Access-Control-Allow-Origin", "*"],
+      ["Access-Control-Allow-Credentials", "true"]
+    ],
+    "body": "{\"user\":\"alice\"}"
+  },
+  "directory_listing": {
+    "url": "http://files.test/uploads/",
+    "status": 200,
+    "headers": [
+      ["Server", "Apache/2.4.52 (Debian)"],
+      ["Content-Type", "text/html;charset=UTF-8"],
+      ["Content-Length", "1092"]
+    ],
+    "body": "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 3.2 Final//EN\">\n<html>\n <head>\n  <title>Index of /uploads</title>\n </head>\n <body>\n<h1>Index of /uploads</h1>\n<ul><li><a href=\"/uploads/dump.sql\">dump.sql</a></li></ul>\n </body>\n</html>\n"
+  }
+}

@@ -382,3 +382,13 @@ def test_wifi_diff_requires_a_before_file():
     result = run_ai("wifi", "diff")
     assert result.returncode == 2
     assert "usage: ai wifi diff" in result.stderr
+
+
+def test_kb_build_reports_how_many_commands_are_installed(tmp_path):
+    """A build on a minimal machine must say why most help text is a placeholder."""
+    result = run_ai("kb", "build", env={"AI_KB_PATH": str(tmp_path / "index.json")})
+    assert result.returncode == 0, result.stderr
+    assert "Building help index for" in result.stdout
+    assert "Installed here:" in result.stdout
+    show = run_ai("kb", "show", env={"AI_KB_PATH": str(tmp_path / "index.json")})
+    assert "Installed here:" in show.stdout

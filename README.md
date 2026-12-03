@@ -173,6 +173,11 @@ ai pentest diff before.json after.json
 HTTP، CORS، open redirect با مقدار بیضرر، فایلهای پشتیبان، endpointهای دیباگ،
 SPF/DMARC، CNAME معلق (subdomain takeover)،کلید ضعیف و امضای SHA-1.
 
+دو نکتهٔ دقت: CSP با `strict-dynamic` هم بررسی می‌شود (فقط `unsafe-inline`
+نادیده گرفته می‌شود، نه `unsafe-eval` یا wildcard)، و `Access-Control-Allow-Origin: *`
+همراه با `Allow-Credentials: true` به‌عنوان «پیکربندی خراب» با شدت low گزارش
+می‌شود نه «دسترسی باز» — مرورگر چنین پاسخی را رد می‌کند.
+
 **گزارشها:** متن، JSON، Markdown، HTML مستقل و SARIF 2.1.0. تمام خروجیها قبل از
 نوشتن، مقادیر شبیه رمز عبور را پاک میکنند. هر گزارش دارای امتیاز ریسک ۰-۱۰۰ است
 (فقط روند re-test، نه CVSS). `ai pentest diff` موارد «رفعشده / جدید / تغییر
@@ -249,6 +254,10 @@ ai wifi diff before.json after.txt --json
 | WPS | فعال بودن WPS (حمله PIN) |
 | PMF | نبود 802.11w، یا «capable ولی نه required» (قابل downgrade) |
 | SSID مخفی | اطلاعاتی، نه یک کنترل امنیتی |
+
+اگر بیش از یک اینترفیس بی‌سیم داشته باشید (`wlan0` و `wlan1`، یا یک رادیو در
+حالت monitor)، `ai wifi scan` حدس نمی‌زند کدام را اسکن کند: لیست را نشان می‌دهد
+و `--iface` می‌خواهد — اسکن رادیوی اشتباه یعنی گزارش شبکه‌ای که قصد بررسی‌اش را نداشتید.
 
 **گیت scope** دقیقاً مثل `ai pentest`: بدون فایل مجوز هیچ چیز بررسی نمیشود، فایل
 با مجوز `600` ذخیره میشود، و نام شبکه خارج از scope رد میشود. `deauth`، تزریق
@@ -369,6 +378,7 @@ ai -m blockrun/nvidia/nemotron-3.5-lightning "..."   # نیازی به کلید 
 ai explain "tar -xzf"       # توضیح یک دستور (پایگاه دانش محلی + مدل)
 ai kb show                  # ایندکس آفلاین ۲۳۲ دستور؛ نصاب از قبل می‌سازد
 ai kb build                 # بازسازی دستی؛ AI_KB_PATH مسیر را تغییر می‌دهد
+                            # (فقط دستورهای موجود در PATH متن --help می‌گیرند)
 ai bench 64                 # اندازه‌گیری واقعی tok/s
 ai shell bash > ~/.ai-cli.sh && echo 'source ~/.ai-cli.sh' >> ~/.bashrc
 ai session list|show|delete

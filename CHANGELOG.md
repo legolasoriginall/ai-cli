@@ -4,6 +4,31 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Fixture-driven honesty: pentest probes, interface choice, smaller index
+
+- **`ai wifi scan` refuses to guess between two radios.** A host with `wlan0`
+  and a monitor-mode `wlan1` (or two NICs) used to scan whichever `iw dev`
+  listed first. It now lists the interfaces and asks for `--iface`, because the
+  wrong radio produces a report about networks nobody meant to assess.
+- **The help index only shells out for installed commands.** `ai kb build`
+  checked the PATH first, so 92 missing binaries no longer cost a shell start
+  each; a build dropped from 0.37s to 0.24s here. Missing commands keep their
+  catalogue entry and are marked `installed: false`, and both `kb build` and
+  `kb show` print `Installed here: N of 232` so an empty `help` field is not
+  mistaken for a bug.
+- **A CSP with `strict-dynamic` no longer hides its other weaknesses.** The
+  guard filtered *every* problem away when `unsafe-inline` was absent, so
+  `'unsafe-eval'` or a wildcard source produced no finding at all. Only the
+  `unsafe-inline` note is suppressed now, which is what browsers do.
+- **`ACAO: *` with `Allow-Credentials: true` is a misconfiguration, not a
+  hole.** Browsers reject that combination, so it is reported as low
+  ("rejected by browsers") instead of high "trusts arbitrary origins". A
+  reflected origin or `null` with credentials stays high.
+- Eight captured responses (`tests/fixtures/http_captures.json`: stock nginx,
+  Express, Django admin, a nonce+strict-dynamic SPA, a wildcard policy, short
+  HSTS, wildcard CORS, an Apache directory listing) now drive the header, CSP,
+  cookie and disclosure probes. The two bugs above were found by that fixture.
+
 ### `ai wifi diff` — verify that a fix actually landed
 
 - **New `ai wifi diff <before> [after]`** compares two scans (JSON cache or raw
