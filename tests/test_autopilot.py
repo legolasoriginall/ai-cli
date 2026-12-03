@@ -166,3 +166,45 @@ def test_autopilot_audits_executed_command(tmp_path, monkeypatch):
     assert result.steps[0].ok is True and "AUDIT_OK" in result.steps[0].output
     actions = [json.loads(line)["action"] for line in audit_log.read_text().splitlines()]
     assert "allow" in actions and "shell" in actions
+
+
+# --- gate_details / violations_text helpers (dry-run path) ---
+
+def test_gate_details_permissions_and_danger(tmp_path, monkeypatch):
+    """_gate_details must report violations and danger in a single pass."""
+    import json
+    import permissions
+
+    perms = tmp_path / "permissions.json"
+    perms.write_text(
+        json.dumps({"read": [], "write": [str(tmp_path / "allowed")], "system": False}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(permissions, "PERMS_FILE", perms)
+
+    # Path under grant: no permission violation; not critical: no danger.
+    allowed = str(tmp_path / "allowed")
+    violations, danger = ap._gate_details(f"rm -rf {allowed}/x")
+    assert violations == []
+    assert danger is None
+
+    # Ungranted path: violation reported.
+    violations, danger = ap._gate_details("cat /etc/shadow")
+    assert any(v["path"] == "/etc/shadow" and v["kind"] == "read" for v in violations)
+    assert danger is None
+
+    # Critical path with rm -rf: danger reported (even if granted via system).
+    violations, danger = ap._gate_details("rm -rf /etc")
+    assert danger == "recursive delete of a critical path"
+
+
+def test_violations_text_formatting():
+    """_violations_text must join path/kind pairs readably."""
+    violations = [
+        {"path": "/etc/shadow", "kind": "read"},
+        {"path": "/tmp/allowed/x", "kind": "write"},
+    ]
+    text = ap._violations_text(violations)
+    assert "/etc/shadow (read)" in text
+    assert "/tmp/allowed/x (write)" in text
+    assert ap._violations_text([]) == ""

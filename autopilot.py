@@ -568,6 +568,24 @@ class Decision:
     notable: str | None = None
 
 
+def _violations_text(violations: list[dict]) -> str:
+    """Format permission violations into a single human-readable string."""
+    return "; ".join(f"{item['path']} ({item['kind']})" for item in violations)
+
+
+def _gate_details(command: str) -> tuple[list[dict], str | None]:
+    """Return (permission_violations, danger_reason) for a command in one pass.
+
+    Used by the dry-run path, which needs the two checks separately to report
+    *what would happen* rather than a combined blocked decision. The real
+    execution path continues to use `evaluate()` so every model->shell path
+    shares one canonical gate.
+    """
+    policy = permissions.check_command(command)
+    danger = dangerous_reason(command)
+    return policy["violations"], danger
+
+
 def evaluate(command: str, assume_yes: bool = False, confirmer=None) -> Decision:
     """Run the full safety gate: permissions, then dangerous-command confirmation.
 
@@ -1212,15 +1230,13 @@ def run_autopilot(
                 save("BLOCKED", i + 1, context, action=command, output=reason)
                 continue
 
-            policy = permissions.check_command(command)
-            violations = "; ".join(
-                f"{item['path']} ({item['kind']})" for item in policy["violations"]
-            )
-            danger = dangerous_reason(command)
-
             if dry_run:
+                # The dry-run branch reports what *would* happen, so it needs the
+                # permission and danger checks separately (evaluate() combines them
+                # into a single blocked decision). Run both once here.
+                violations, danger = _gate_details(command)
                 if violations:
-                    note = f"would be blocked by permissions: {violations}"
+                    note = f"would be blocked by permissions: {_violations_text(violations)}"
                 elif danger:
                     note = f"would require confirmation ({danger})"
                 else:
@@ -1233,23 +1249,10 @@ def run_autopilot(
                 save("DRYRUN", i + 1, context, action=command, output=note)
                 break
 
-            # The dry-run branch above reports what *would* happen, so it needs
-            # the two checks separately. The real path uses the shared gate so
-            # it cannot drift from `ai agent` and `ai linux`.
-            if violations:
-                reason = f"path access not granted: {violations}"
-                audit.record("blocked", command, ok=False, session=session, meta={"step": i, "reason": reason})
-                step = Step(i, command=command, output=f"blocked: {reason}", error=reason, ok=False)
-                result.steps.append(step)
-                if on_step:
-                    on_step(step)
-                context += (
-                    f"\n[Step {i}] $ {command}\n[System] Blocked by permissions: {reason}. "
-                    "Ask the user to run `ai grant <path> write` first.\n"
-                )
-                save("BLOCKED", i + 1, context, action=command, output=reason)
-                continue
-
+            # The real path uses the shared gate (`evaluate`) so it cannot drift
+            # from `ai agent` and `ai linux`. `evaluate()` re-checks permissions
+            # and danger internally — that is intentional: it is the single source
+            # of truth for every model->shell execution path.
             decision = evaluate(command, assume_yes=assume_yes, confirmer=confirmer)
             if not decision.allowed:
                 reason = decision.reason
@@ -1259,15 +1262,14 @@ def run_autopilot(
                 if on_step:
                     on_step(step)
                 context += (
-                    f"\n[Step {i}] $ {command}\n[System] The user did not confirm this dangerous "
-                    f"command ({decision.danger}). Choose a safer approach.\n"
+                    f"\n[Step {i}] $ {command}\n[System] The command was not allowed: {reason}.\n"
                 )
                 save("BLOCKED", i + 1, context, action=command, output=reason)
                 continue
 
             # ALLOW: precheck, permissions and confirmation all passed.
             save("ALLOW", i, context, action=command)
-            audit.record("allow", command, session=session, meta={"step": i, "dangerous": danger})
+            audit.record("allow", command, session=session, meta={"step": i, "dangerous": decision.danger})
             output, code = run_command(command, timeout)
             audit.record(
                 "shell",
