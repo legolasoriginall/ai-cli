@@ -34,11 +34,44 @@ else
     REPO_REF="${AI_CLI_REPO_REF:-main}"
     REPO_URL="${REPO_URL%/}"
     ARCHIVE_URL="${AI_CLI_REPO_ARCHIVE_URL:-$REPO_URL/archive/refs/heads/$REPO_REF.tar.gz}"
+    # codeload serves the same bytes without the github.com redirect, which is
+    # the hop that times out on some networks.
+    FALLBACK_URL=""
+    if [[ "$REPO_URL" =~ ^https://github\.com/([^/]+/[^/]+)$ ]]; then
+        FALLBACK_URL="https://codeload.github.com/${BASH_REMATCH[1]}/tar.gz/refs/heads/$REPO_REF"
+    fi
+    # An 8s ceiling (from a curl config, a proxy wrapper or an old script) cuts
+    # a 49 MB tarball in half. Set an explicit ceiling and allow a resume so a
+    # dropped connection does not restart the whole download.
+    CURL_RETRY_FLAGS=(--retry 3 --retry-delay 2)
+    if curl --help all 2>/dev/null | grep -q -- '--retry-all-errors'; then
+        CURL_RETRY_FLAGS+=(--retry-all-errors)
+    fi
     TEMP_SOURCE="$(mktemp -d "${TMPDIR:-/tmp}/ai-cli-install.XXXXXX")"
     SOURCE_DIR="$TEMP_SOURCE/src"
     mkdir -p "$SOURCE_DIR"
-    echo "Downloading ai-cli source: $ARCHIVE_URL"
-    curl -fsSL --retry 4 --retry-delay 2 "$ARCHIVE_URL" -o "$TEMP_SOURCE/archive.tar.gz"
+    fetch_ok=0
+    for url in "$ARCHIVE_URL" "$FALLBACK_URL"; do
+        [[ -n "$url" ]] || continue
+        echo "Downloading ai-cli source: $url"
+        if curl -fL "${CURL_RETRY_FLAGS[@]}" --connect-timeout 20 --max-time 600 \
+                "$url" -o "$TEMP_SOURCE/archive.tar.gz"; then
+            fetch_ok=1
+            break
+        fi
+        echo "  interrupted; resuming the same download ..." >&2
+        if curl -fL -C - --retry 2 --retry-delay 2 --connect-timeout 20 --max-time 600 \
+                "$url" -o "$TEMP_SOURCE/archive.tar.gz"; then
+            fetch_ok=1
+            break
+        fi
+        rm -f "$TEMP_SOURCE/archive.tar.gz"
+    done
+    if [[ "$fetch_ok" -ne 1 ]]; then
+        echo "Error: could not download the ai-cli source (network timeout or proxy)." >&2
+        echo "  Fast alternative: git clone --depth 1 $REPO_URL && cd ai-cli && bash install.sh" >&2
+        exit 1
+    fi
     tar -xzf "$TEMP_SOURCE/archive.tar.gz" -C "$SOURCE_DIR" --strip-components=1
 fi
 
@@ -173,27 +206,56 @@ fi
 # indexes once before spending that time. A single failed URL is only a warning
 # because pip may reach it through a proxy or a custom index configuration;
 # fail early only when neither is reachable at all.
+CPU_OK=0
+PYPI_OK=0
+PIP_INDEX_URL="${AI_CLI_PIP_INDEX_URL:-}"
+PIP_URL="${PIP_INDEX_URL:-https://pypi.org/simple/}"
+
 preflight_indexes() {
-    if [[ "${AI_CLI_SKIP_PREFLIGHT:-0}" == "1" ]]; then
-        echo "  dependency index preflight skipped (AI_CLI_SKIP_PREFLIGHT=1)" >&2
+    if [[ "${AI_CLI_LITE:-auto}" =~ ^(1|true|yes)$ ]]; then
+        # A lite install asks nothing from pip; probing indexes just adds two
+        # eight-second timeouts to a fast local install.
+        CPU_OK=1
+        PYPI_OK=1
         return 0
     fi
-    command -v curl >/dev/null 2>&1 || return 0
-    local cpu_ok=0 pypi_ok=0
-    if curl -fsS --max-time 8 -o /dev/null https://download.pytorch.org/whl/cpu; then cpu_ok=1; fi
-    if curl -fsS --max-time 8 -o /dev/null https://pypi.org/simple/; then pypi_ok=1; fi
-    if [[ "$cpu_ok" -eq 0 && "$pypi_ok" -eq 0 ]]; then
-        echo "Error: neither https://download.pytorch.org/whl/cpu nor https://pypi.org/simple/ is reachable." >&2
-        echo "  Check the network/proxy, or set AI_CLI_SKIP_PREFLIGHT=1 to let pip try anyway." >&2
-        return 1
+    if [[ "${AI_CLI_SKIP_PREFLIGHT:-0}" == "1" ]]; then
+        echo "  dependency index preflight skipped (AI_CLI_SKIP_PREFLIGHT=1)" >&2
+        CPU_OK=1
+        PYPI_OK=1
+        return 0
     fi
-    [[ "$cpu_ok" -eq 1 ]] || echo "Warning: CPU-only torch index unreachable; pip may use a proxy." >&2
-    [[ "$pypi_ok" -eq 1 ]] || echo "Warning: PyPI unreachable; pip may use a proxy." >&2
+    command -v curl >/dev/null 2>&1 || { CPU_OK=1; PYPI_OK=1; return 0; }
+    if curl -fsS --max-time 8 -o /dev/null https://download.pytorch.org/whl/cpu; then CPU_OK=1; fi
+    if curl -fsS --max-time 8 -o /dev/null "$PIP_URL"; then PYPI_OK=1; fi
+    [[ "$CPU_OK" -eq 1 ]] || echo "Warning: CPU-only torch index unreachable; pip may use a proxy." >&2
+    [[ "$PYPI_OK" -eq 1 ]] || echo "Warning: $PIP_URL unreachable; pip may use a proxy." >&2
     return 0
 }
 
-preflight_indexes || exit 1
+preflight_indexes
 
+# The CLI's Python modules are pure Python. torch + transformers are needed
+# only for *local* models, but they used to be downloaded unconditionally:
+# ~230 MB, retried four times, over whatever link the user has. If an index is
+# unreachable (or AI_CLI_LITE=1), install the usable CLI first and say exactly
+# how to add local-model support later.
+LITE=0
+case "${AI_CLI_LITE:-auto}" in
+    1|true|yes) LITE=1 ;;
+    0|false|no) ;;
+    auto) [[ "$CPU_OK" -eq 0 || "$PYPI_OK" -eq 0 ]] && LITE=1 ;;
+    *) echo "Error: AI_CLI_LITE must be 0, 1 or auto." >&2; exit 2 ;;
+esac
+if [[ "$LITE" -eq 0 && "$CPU_OK" -eq 0 && "$PYPI_OK" -eq 0 && "${AI_CLI_SKIP_PREFLIGHT:-0}" != "1" ]]; then
+    echo "Error: neither https://download.pytorch.org/whl/cpu nor $PIP_URL is reachable." >&2
+    echo "  Set AI_CLI_LITE=1 to install the CLI without local models, or fix the proxy." >&2
+    exit 1
+fi
+
+if [[ "$LITE" -eq 1 ]]; then
+    echo "Lite install: no torch/transformers download. Free cloud providers and all CLI tools work."
+else
 echo "Installing dependencies in venv (CPU-only build) ..."
 # IMPORTANT: install torch from the official CPU-only index first. The default
 # PyPI torch wheel bundles ~3.3 GB of NVIDIA CUDA libraries, which are useless
@@ -208,35 +270,49 @@ deps_ok() {
     "$VENV_PY" -c "import $DEPS" >/dev/null 2>&1
 }
 
+# A mirror can be chosen for regions where pypi.org is slow or filtered:
+#   AI_CLI_PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple ...
+# Cap each pip invocation as a whole: 10 internal retries x 120s per retry
+# could otherwise hold the terminal for 20 minutes without printing anything.
+PIP_FLAGS=(--retries 5 --timeout 30)
+[[ -n "$PIP_INDEX_URL" ]] && PIP_FLAGS+=(--index-url "$PIP_INDEX_URL")
+AI_CLI_PIP_TIMEOUT="${AI_CLI_PIP_TIMEOUT:-300}"
 pip_install() {
-    "$VENV_PY" -m pip install --quiet --no-cache-dir --retries 10 --timeout 120 "$@"
+    local cmd=("$VENV_PY" -m pip install --quiet --no-cache-dir "${PIP_FLAGS[@]}")
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "$AI_CLI_PIP_TIMEOUT" "${cmd[@]}" "$@"
+    else
+        "${cmd[@]}" "$@"
+    fi
 }
 
 # 1) torch from the CPU-only wheel index (~180 MB instead of ~3.3 GB of CUDA).
 # 2) the rest from PyPI. requirements.txt pins `torch==...+cpu`, which PyPI does
 #    not host, so it is only used as documentation — never installed directly.
+ATTEMPTS="${AI_CLI_DEP_ATTEMPTS:-2}"
 attempt=1
-while [[ "$attempt" -le 4 ]]; do
+while [[ "$attempt" -le "$ATTEMPTS" ]]; do
     deps_ok && break
     if ! venv_has_pip; then
         echo "Error: pip disappeared from the virtualenv during installation." >&2
         echo "  Remove $VENV_DIR and re-run install.sh." >&2
         exit 1
     fi
-    echo "  installing dependencies (attempt $attempt/4) ..." >&2
+    echo "  installing dependencies (attempt $attempt/$ATTEMPTS) ..." >&2
     pip_install --index-url https://download.pytorch.org/whl/cpu torch || true
     pip_install "transformers>=4.40.0" "huggingface-hub>=0.20.0" \
         "numpy" "regex" "tokenizers" "safetensors" || true
     attempt=$((attempt + 1))
-    sleep 3
+    [[ "$attempt" -le "$ATTEMPTS" ]] && sleep 3
 done
 
 if ! deps_ok; then
-    echo "Error: dependencies failed to install after 4 attempts" >&2
+    echo "Error: dependencies failed to install after $ATTEMPTS attempts" >&2
     echo "Check your connection to https://download.pytorch.org/whl/cpu and PyPI, then retry:" >&2
     echo "  $VENV_PY -m pip install --index-url https://download.pytorch.org/whl/cpu torch" >&2
     echo "  $VENV_PY -m pip install transformers huggingface-hub numpy regex tokenizers safetensors" >&2
     echo "If pip itself is missing, install python3-venv and remove $VENV_DIR first." >&2
+    echo "Or install the CLI now with AI_CLI_LITE=1 and add models later." >&2
     exit 1
 fi
 
@@ -254,6 +330,7 @@ if ! "$VENV_PY" -m pip check; then
         exit 1
     fi
 fi
+fi  # end of the non-lite dependency branch
 
 # Install the CLI scripts.
 mkdir -p "$PREFIX/bin" "$LIB_DIR"
@@ -328,6 +405,11 @@ else
     echo "Help index: not built (run: ai kb build)"
 fi
 echo "Virtualenv: $VENV_DIR"
+if [[ "$LITE" -eq 1 ]]; then
+    echo "Local models are not installed. To enable them later (large download):"
+    echo "  $VENV_PY -m pip install --index-url https://download.pytorch.org/whl/cpu torch"
+    echo "  $VENV_PY -m pip install transformers huggingface-hub numpy regex tokenizers safetensors"
+fi
 echo "Try: $PREFIX/bin/ai --help"
 case ":${PATH:-}:" in
     *":$PREFIX/bin:"*) ;;

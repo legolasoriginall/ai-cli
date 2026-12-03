@@ -41,9 +41,31 @@ ai --version
 `rm -rf ~/.local/lib/ai-cli/venv` و دوباره نصاب را اجرا کنید. دلیل تکرار چهارباره خطا
 در نسخههای قدیمی همین بود که pip نبود و نصاب بدون بررسی، همان دستور را چهار بار تکرار میکرد.
 
+**نصب سریع (روی اتصال کند یا پروکسی):** بلوک torch/transformers (~۲۳۰MB) مخصوص
+مدلهای محلی است و برای بقیه دستورها لازم نیست. حالت لیت فقط ماژولها و مهارتها
+را نصب میکند و در چند ثانیه تمام میشود:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/legolasoriginall/ai-cli/main/install.sh | AI_CLI_LITE=1 bash
+# یا از روی کپی محلی:
+PREFIX=$HOME/.local AI_CLI_LITE=1 bash install.sh
+```
+
+نصاب در حالت عادی هم اگر یکی از آینهها در دسترس نباشد خودکار به همین حالت
+میافتد. برای اضافه کردن مدلهای محلی بعداً، دو خطی که انتهای نصب چاپ میشود اجرا
+کنید. آرشیو سورس هم کوچک شد: `.gitattributes` پروژهٔ Rust (`llmfit/`, ۳۵MB) و
+تستها را از آرشیو GitHub حذف میکند (۳۹MB → حدود ۱MB)، چون نصاب اصلاً از آنها
+استفاده نمیکند. دانلود آرشیو حالا محدودیت ۸ثانیهای ندارد، قطعشده را ادامه
+میدهد و از آینهٔ `codeload.github.com` هم پشتیبانی میکند.
+
 نصاب پیش از دانلود، یکبار آینه CPU torch و PyPI را چک میکند؛ اگر هر دو در دسترس
-نباشند زود پیام میدهد تا چهار بار ۱۲۰ ثانیهای صرف نشود. روی شبکههایی که pip از طریق
-پروکسی کار میکند ولی curl نمیتواند آینه را ببیند، `AI_CLI_SKIP_PREFLIGHT=1` این چک را رد میکند.
+نباشند زود پیام میدهد تا تلاشهای طولانی صرف نشود. تعداد تلاشها پیشفرض ۲ بار و
+سقف هر تلاش ۳۰۰ ثانیه است (`AI_CLI_DEP_ATTEMPTS`, `AI_CLI_PIP_TIMEOUT`).
+روی شبکههایی که pip از طریق پروکسی کار میکند ولی curl نمیتواند آینه را ببیند،
+`AI_CLI_SKIP_PREFLIGHT=1` این چک را رد میکند. اگر `max-time = 8` در `~/.curlrc`
+ یا یک پروکسی تنظیم شده، `--max-time` صریح نصاب روی آن غالب میشود.
+
+آینهٔ دلخواه PyPI: `AI_CLI_PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple bash install.sh`.
 
 در پایان نصب، ایندکس آفلاین راهنما (`help_index.json`) یک‌بار ساخته می‌شود و
 `AI_KB_PATH` در `env.sh` ست می‌شود؛ بنابراین `ai kb show` از همان اجرای اول پر است
@@ -153,6 +175,8 @@ ai pentest scan 10.0.0.0/28 --advanced --concurrency 8 --delay 0.5 --audit
 ai pentest run 10.0.0.7 --format markdown --output report.md
 ai pentest run 10.0.0.7 --format sarif --output report.sarif
 ai pentest run 10.0.0.7 --fail-on high     # خروج ۱ برای CI
+printf 'Cookie: session=...\n' > auth.txt && chmod 600 auth.txt
+ai pentest run 10.0.0.7 --auth-file auth.txt --advanced   # اسکن پشت لاگین
 ai pentest diff before.json after.json
 ```
 
@@ -175,6 +199,12 @@ ai pentest diff before.json after.json
 **اسکن پایه:** پورتهای پرخطر، مسیرهای حساس (`.git`، `.env`، `backup.sql`)،
 هدرهای امنیتی، ریدایرکت به متادیتا/شبکه خصوصی، نسخه TLS، انقضای گواهی و بنر
 سرور. اسکن پورت با ۱۶ اتصال همزمان (قابل تنظیم) انجام میشود.
+
+**اسکن لاگین‌شده:** `--auth-file` هدرها را (مثل `Cookie:` یا `Authorization:`)
+روی تمام درخواستها میفرستد؛ فایل باید `600` باشد وگرنه هشدار میدهد. اگر سرور
+جلسه را رد کند یا به صفحهٔ لاگین هدایت کند، یک یافته میگوید که نتایج مربوط به
+نمای مهمان است و چیزی پشت لاگین بررسی نشده. اسکن رنج یک جدول تجمیعی چاپ میکند
+و کنار فایلهای تکهاست، `scan-summary.json` مینویسد.
 
 **اسکن `--advanced`** (همچنان فقط خواندنی): کوکی‌ها، تحلیل CSP، HSTS، متدهای
 HTTP، CORS، open redirect با مقدار بی‌ضرر، فایل‌های پشتیبان، endpointهای دیباگ،

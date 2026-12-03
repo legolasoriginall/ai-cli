@@ -65,6 +65,39 @@ jobs:
             exit 1
           fi
 
+  # The scanner's one performance promise: connects are overlapped. A serialised
+  # scan of a filtered /24 takes minutes instead of seconds, and no unit test
+  # notices when the pool is quietly replaced by a loop. The benchmark injects a
+  # fixed per-connect delay so the ratio measures the pool, not the runner's
+  # loopback speed.
+  perf:
+    name: scan performance budget
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Write a loopback-only scope
+        # A benchmark is still a scan: it must not run without authorisation,
+        # even against the runner's own loopback.
+        run: |
+          export AI_PENTEST_SCOPE="$RUNNER_TEMP/pentest-scope.json"
+          python3 - <<'PY'
+          import pentest
+          pentest.init_scope(["127.0.0.1"], "CI performance budget (loopback only)", force=True)
+          print(f"scope: {pentest.SCOPE_FILE}")
+          PY
+      - name: Port scan must overlap its connects
+        run: |
+          export AI_PENTEST_SCOPE="$RUNNER_TEMP/pentest-scope.json"
+          PORTS=$(python3 -c "print(','.join(str(p) for p in range(1, 65)))")
+          python3 scripts/bench_pentest.py 127.0.0.1 \
+            --ports "$PORTS" --concurrency 1,8,16 \
+            --simulate-latency 0.02 --min-speedup 4
+
   test:
     name: test (py${{ matrix.python-version }}, ${{ matrix.os }})
     needs: lint

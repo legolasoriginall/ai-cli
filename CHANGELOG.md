@@ -4,6 +4,50 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Install: 39 MB archive and an unconditional 230 MB model download
+
+- The piped installer fetched the whole repository — including the 35 MB Rust
+  `llmfit/` sub-project and the test/docs trees — although it only installs
+  `*.py`, `skills/` and `ai`. `.gitattributes` now marks those paths
+  `export-ignore`, so the GitHub tarball is about 1 MB instead of 39 MB.
+- The tarball download had no explicit time ceiling and restarted from zero on
+  every failure. It now uses an explicit 600s ceiling, resumes a partial file,
+  and falls back to `codeload.github.com` before giving up. A `max-time = 8`
+  in `~/.curlrc` or a proxy wrapper can no longer truncate it at 8 seconds.
+- torch and transformers were downloaded even though they are only needed for
+  **local** models. `AI_CLI_LITE=1` (and the automatic choice when an index is
+  unreachable) installs a working CLI in seconds and prints the exact commands
+  to add local models later.
+- pip retries are bounded (2 attempts, 300s each, 5 internal retries, 30s per
+  retry instead of 10/120), a PyPI mirror can be set with
+  `AI_CLI_PIP_INDEX_URL`, and the preflight probes that mirror instead of a
+  hard-coded pypi.org.
+
+### Authenticated scans, range summaries, and cheaper DNS
+
+- `ai pentest run --auth-file FILE` sends `Name: value` headers (a session
+  cookie, a bearer token) with every probe. The file must be `0600` or the
+  installer warns; malformed lines are refused rather than silently dropped.
+  A 401/403 or a redirect to a login page produces a finding that says the
+  report describes the anonymous view. Credentials never enter a report or an
+  evidence string; reports record `authenticated` and the source path.
+- `ai pentest scan` now prints one aggregate table (hosts, findings, severity
+  breakdown, worst host) and writes `<name>-summary.json` beside per-host
+  reports. `--format json` over a range emits **one** JSON document with a
+  `summary` and a `reports` array instead of concatenated documents that no
+  parser accepts.
+- `Finding.port` carries the port number, so open ports no longer come from
+  splitting a target string on `:` — which breaks on IPv6.
+- DNS answers are memoised per process for 300s: a range of subdomains under
+  one registrable domain asks SPF and DMARC once, not once per host. Missing
+  records are cached too. `dns_cache_stats()`/`clear_dns_cache()` expose it.
+- `free_ai.auto_generate()` keeps its known-good default model while the
+  provider still lists it, and follows the live catalog when a model is retired.
+- `scripts/bench_pentest.py` gained `--simulate-latency` and `--min-speedup`; a
+  new CI job uses them to fail the build if the port scan stops overlapping
+  connects. The speedup is now measured against a fixed delay rather than a
+  loopback that refuses instantly.
+
 ### Targets with a port, honest DNS, and CI-friendly exit codes
 
 - **`ai pentest run host:8080` used to be refused.** The port stayed glued to

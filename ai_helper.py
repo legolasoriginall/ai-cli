@@ -882,12 +882,14 @@ PENTEST_USAGE = (
     "  skill               print the pentest playbook for the model\n\n"
     "run/scan options:\n"
     "  --advanced          cookies, CORS, CSP, HSTS, methods, backups, DNS, TLS crypto\n"
+    "  --auth-file FILE    headers to send ('Cookie: ...' per line), for logged-in pages\n"
     "  --format F          text | json | markdown | html | sarif\n"
     "  --output FILE       save the report instead of printing it (one file per host)\n"
     "  --ports 80,443      ports to scan\n"
     "  --concurrency N     parallel connects (1-64, default 16)\n"
     "  --delay S           pause between scan phases, for polite scanning\n"
     "  --fail-on LEVEL     exit 1 when a finding reaches LEVEL (default: high)\n"
+    "  --no-summary        skip the aggregate table after a range scan\n"
     "  --audit             log the scan to ~/.ai-cli/audit.jsonl\n"
     "  --verbose           show evidence and fixes\n\n"
     "Targets may be a host, host:port, URL, CIDR, or 10.0.0.5-10.0.0.9.\n"
@@ -963,7 +965,8 @@ def _pentest_scope(rest: list) -> int:
 
 
 _PENTEST_VALUE_FLAGS = (
-    "--ports", "--timeout", "--format", "--output", "--concurrency", "--delay", "--fail-on",
+    "--ports", "--timeout", "--format", "--output", "--concurrency", "--delay",
+    "--fail-on", "--auth-file",
 )
 
 
@@ -1062,6 +1065,8 @@ def _pentest_run(rest: list, many: bool = False) -> int:
     if fail_on not in _FAIL_ON_RANK:
         print(f"Error: --fail-on must be one of {', '.join(_FAIL_ON_RANK)}", file=sys.stderr)
         return 2
+    if not _pentest_load_auth(rest):
+        return 2
     try:
         if many:
             reports = pt.run_many(target, **_pentest_scan_args(rest))
@@ -1072,29 +1077,77 @@ def _pentest_run(rest: list, many: bool = False) -> int:
     except KeyboardInterrupt:
         print("\ninterrupted", file=sys.stderr)
         return 130
+    finally:
+        # The headers are for this scan only. Leaving them installed would
+        # silently authenticate the next command in the same process.
+        pt.set_auth(None)
 
-    output = _flag_value(rest, "--output")
-    for index, report in enumerate(reports, 1):
-        text = _format_report(report, fmt, "--verbose" in rest)
-        if output:
-            from pathlib import Path
-
-            path = _report_path(Path(output), index, len(reports), report)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-            print(f"Saved {fmt} report for {report.target} to {path}")
-        else:
-            print(text)
-            if not report.findings and fmt == "text":
-                print()
-                host, scheme = pt.resolve_target(report.target)
-                print(pt.external_scanner_hint(host, report.open_ports, scheme))
+    _pentest_emit(reports, rest, fmt, many)
     if fail_on == "none":
         # Explicitly "never fail the build": the rank of 'none' is 0 and every
         # finding is >= 0, so this case needs its own exit rather than a compare.
         return 0
     threshold = _FAIL_ON_RANK[fail_on]
     return 1 if any(_worst_rank(report) >= threshold for report in reports) else 0
+
+
+def _pentest_load_auth(rest: list) -> bool:
+    """Install headers from ``--auth-file``. False means the flag was bad."""
+    import pentest as pt
+
+    path = _flag_value(rest, "--auth-file")
+    if not path:
+        return True
+    try:
+        headers = pt.load_auth_file(path)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return False
+    pt.set_auth(headers, path)
+    for warning in pt.auth_warnings():
+        print(f"Warning: {warning}", file=sys.stderr)
+    print(f"Authenticated scan: {len(headers)} header(s) from {path}", file=sys.stderr)
+    return True
+
+
+def _pentest_emit(reports: list, rest: list, fmt: str, many: bool) -> None:
+    """Print or save the reports, plus the aggregate table for a range scan."""
+    import pentest as pt
+
+    output = _flag_value(rest, "--output")
+    verbose = "--verbose" in rest
+    if not output:
+        if fmt == "json" and len(reports) > 1:
+            # Per-host JSON printed back to back is not a JSON document, so
+            # `| jq` failed on the second host. One wrapper keeps it parseable.
+            print(pt.render_json_many(reports))
+            return
+        for report in reports:
+            print(_format_report(report, fmt, verbose))
+            if not report.findings and fmt == "text":
+                print()
+                host, scheme = pt.resolve_target(report.target)
+                print(pt.external_scanner_hint(host, report.open_ports, scheme))
+        if len(reports) > 1 and fmt == "text" and "--no-summary" not in rest:
+            print()
+            print(pt.render_summary(reports))
+        return
+
+    from pathlib import Path
+
+    base = Path(output)
+    written = []
+    for index, report in enumerate(reports, 1):
+        path = _report_path(base, index, len(reports), report)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(_format_report(report, fmt, verbose), encoding="utf-8")
+        written.append(path)
+        print(f"Saved {fmt} report for {report.target} to {path}")
+    if len(reports) > 1:
+        summary_path = base.parent / f"{base.stem}-summary.json"
+        summary_path.parent.mkdir(parents=True, exist_ok=True)
+        summary_path.write_text(pt.render_json_many(reports), encoding="utf-8")
+        print(f"Saved range summary ({len(written)} hosts) to {summary_path}")
 
 
 def _pentest_report(rest: list) -> int:

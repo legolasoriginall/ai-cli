@@ -230,6 +230,31 @@ def discover_order(refresh: bool = False) -> tuple[str, ...]:
     return tuple(p.name for p in discover(refresh=refresh) if p.available)
 
 
+def discover_catalog(refresh: bool = False) -> dict[str, "Provider"]:
+    """Reachable providers with their live model lists, keyed by name."""
+    return {provider.name: provider for provider in discover(refresh=refresh)}
+
+
+def model_for(name: str, catalog: dict[str, "Provider"] | None = None) -> str:
+    """Which model to ask for, given what the provider actually advertises.
+
+    ``DEFAULT_MODELS`` is a hand-picked fallback: it is the model known to
+    answer well, and it is what a cold start has to use. But a provider that
+    retires or renames a model keeps advertising the new one, so pinning the
+    default forever means every request 404s on a model that no longer exists.
+    The rule is therefore: keep the default while the catalog still lists it,
+    otherwise follow the catalog.
+    """
+    known = DEFAULT_MODELS.get(name, "")
+    provider = (catalog or {}).get(name)
+    models = list(provider.models) if provider else []
+    if not models:
+        return known
+    if known and known in models:
+        return known
+    return models[0]
+
+
 def best(refresh: bool = False) -> Provider | None:
     """The provider most likely to answer a generation right now."""
     for provider in discover(refresh=refresh):
@@ -266,12 +291,16 @@ def auto_generate(
     Returns ``{'answer', 'provider', 'model', 'tried', 'errors'}``. An empty
     answer means every provider failed; the caller can report ``errors``.
     """
+    explicit = order is not None
     order = order if order is not None else discover_order(refresh=refresh)
+    # discover_order() has already refreshed the cache when asked, so reading it
+    # back here costs a JSON parse, not a second round of probes.
+    catalog = {} if explicit else discover_catalog(refresh=False)
     tried: list[str] = []
     errors: dict[str, str] = {}
     for name in order:
         tried.append(name)
-        model = DEFAULT_MODELS.get(name, "")
+        model = model_for(name, catalog)
         try:
             text, served = _generate_one(name, model, prompt, system, history)
             if not text or not text.strip():

@@ -1,0 +1,14 @@
+# GitHub's "Download ZIP" and `git archive` omit these paths. The piped
+# installer installs only the Python modules, skills/ and the `ai` launcher —
+# pulling the 35 MB Rust sub-project into every install wasted most of the
+# download (39 MB archive -> ~1 MB) and made a slow link time out mid-tarball.
+llmfit/       export-ignore
+tests/        export-ignore
+docs/         export-ignore
+scripts/      export-ignore
+.github/      export-ignore
+build/        export-ignore
+dist/         export-ignore
+*.egg-info/   export-ignore
+__pycache__/  export-ignore
+*.pyc         export-ignore

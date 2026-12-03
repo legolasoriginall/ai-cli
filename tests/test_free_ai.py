@@ -254,3 +254,54 @@ def test_string_latency_in_cache_does_not_break_ranking():
                                       "latency_ms": "120", "models": ["m"]})
     assert provider.latency_ms == 120
     assert fa.Provider.from_dict({"name": "a", "latency_ms": "junk"}).latency_ms is None
+
+
+# ---------------------------------------------------------------------------
+# Model choice follows the catalog when the catalog has moved on
+# ---------------------------------------------------------------------------
+
+def test_default_model_is_kept_while_the_provider_still_lists_it():
+    catalog = {"opencode": fa.Provider("opencode", True, [fa.DEFAULT_MODELS["opencode"]])}
+    assert fa.model_for("opencode", catalog) == fa.DEFAULT_MODELS["opencode"]
+
+
+def test_a_retired_default_falls_back_to_the_catalog():
+    """Pinning a model the provider dropped means every request 404s."""
+    catalog = {"opencode": fa.Provider("opencode", True, ["opencode/new-free-model"])}
+    assert fa.model_for("opencode", catalog) == "opencode/new-free-model"
+
+
+def test_an_empty_catalog_keeps_the_default():
+    assert fa.model_for("blockrun", {}) == fa.DEFAULT_MODELS["blockrun"]
+    assert fa.model_for("blockrun", None) == fa.DEFAULT_MODELS["blockrun"]
+
+
+def test_a_catalog_without_models_keeps_the_default():
+    catalog = {"opencode": fa.Provider("opencode", True, [])}
+    assert fa.model_for("opencode", catalog) == fa.DEFAULT_MODELS["opencode"]
+
+
+def test_auto_generate_asks_for_a_model_the_provider_advertises(monkeypatch):
+    asked = {}
+
+    def fake_generate(name, model, prompt, system, history):
+        asked[name] = model
+        return "answer", model
+
+    monkeypatch.setattr(fa, "_generate_one", fake_generate)
+    monkeypatch.setattr(fa, "_record_usage", lambda *a, **k: None)
+    monkeypatch.setattr(fa, "discover_order", lambda refresh=False: ("opencode",))
+    monkeypatch.setattr(fa, "discover_catalog", lambda refresh=False: {
+        "opencode": fa.Provider("opencode", True, ["opencode/fresh-free"]),
+    })
+    result = fa.auto_generate("hi")
+    assert asked["opencode"] == "opencode/fresh-free"
+    assert result["model"] == "opencode/fresh-free"
+
+
+def test_auto_generate_with_an_explicit_order_does_not_discover(monkeypatch):
+    monkeypatch.setattr(fa, "discover_catalog", lambda **k: pytest.fail("must not discover"))
+    monkeypatch.setattr(fa, "_generate_one", lambda name, model, *a: ("ok", model))
+    monkeypatch.setattr(fa, "_record_usage", lambda *a, **k: None)
+    result = fa.auto_generate("hi", order=("blockrun",))
+    assert result["model"] == fa.DEFAULT_MODELS["blockrun"]
