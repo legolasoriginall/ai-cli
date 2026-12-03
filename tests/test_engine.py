@@ -1,5 +1,8 @@
 import os
 import sys
+import types
+
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -71,6 +74,38 @@ def test_wrap_system_prompt():
 
 def test_wrap_system_prompt_empty():
     assert wrap_system_prompt("", "hi") == "hi"
+
+
+def test_offline_kwargs_are_empty_by_default(monkeypatch):
+    import ai_engine
+
+    monkeypatch.delenv("AI_OFFLINE", raising=False)
+    assert ai_engine.offline_kwargs() == {}
+    for value in ("1", "true", "YES"):
+        monkeypatch.setenv("AI_OFFLINE", value)
+        assert ai_engine.offline_kwargs() == {"local_files_only": True}
+
+
+def test_offline_mode_refuses_to_download_an_uncached_model(monkeypatch, capsys):
+    """AI_OFFLINE must fail fast instead of hanging on the HF Hub."""
+    import ai_engine
+
+    def refuse(*args, **kwargs):
+        assert kwargs.get("local_files_only") is True
+        raise OSError("model not cached")
+
+    fake = types.ModuleType("transformers")
+    fake.AutoTokenizer = types.SimpleNamespace(from_pretrained=refuse)
+    fake.AutoModelForCausalLM = types.SimpleNamespace(from_pretrained=refuse)
+    fake.pipeline = refuse
+    monkeypatch.setitem(sys.modules, "transformers", fake)
+    monkeypatch.setattr(ai_engine, "_dtype_from_env", lambda: "float32")
+    monkeypatch.setenv("AI_OFFLINE", "1")
+
+    with pytest.raises(SystemExit) as exc:
+        ai_engine.load_model("not-cached")
+    assert exc.value.code == 1
+    assert "not cached locally" in capsys.readouterr().err
 
 
 def test_batch_generate_with_timeout_returns_the_answer(monkeypatch):

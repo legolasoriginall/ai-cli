@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Offline mode now covers local model loading
+
+- `AI_OFFLINE=1` passes `local_files_only=True` to every `from_pretrained`
+  call, so a model that is not already cached fails immediately with an
+  actionable message instead of hanging on the HF Hub. Cached models still load
+  and work normally offline.
+
 ### Runtime audit: dangerous-tool guides and a usable help index
 
 - **`ai tool` now has expert guides for `rm`, `mkfs`, `cryptsetup` and `nft`** —

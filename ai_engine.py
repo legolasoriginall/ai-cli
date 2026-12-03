@@ -125,6 +125,15 @@ class LocalModel:
         return _finalize(self.tokenizer.decode(outputs[0][input_len:], skip_special_tokens=True))
 
 
+def offline_kwargs() -> dict:
+    """Transformers flags that forbid reaching the network when AI_OFFLINE is set."""
+    return (
+        {"local_files_only": True}
+        if os.environ.get("AI_OFFLINE", "").strip().lower() in ("1", "true", "yes")
+        else {}
+    )
+
+
 def load_model(model_id: str, progress: bool = True) -> LocalModel:
     """Load a causal LM, preferring a plain AutoModel over the pipeline wrapper."""
     if progress:
@@ -132,15 +141,23 @@ def load_model(model_id: str, progress: bool = True) -> LocalModel:
 
     from transformers import AutoModelForCausalLM, AutoTokenizer, pipeline
 
+    only_local = offline_kwargs()
     dtype = _dtype_from_env()
     try:
-        tokenizer = AutoTokenizer.from_pretrained(model_id)
+        tokenizer = AutoTokenizer.from_pretrained(model_id, **only_local)
         try:
-            model = AutoModelForCausalLM.from_pretrained(model_id, dtype=dtype)
+            model = AutoModelForCausalLM.from_pretrained(model_id, dtype=dtype, **only_local)
         except TypeError:
             # transformers < 4.56 spells this kwarg `torch_dtype`.
-            model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=dtype)
+            model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=dtype, **only_local)
     except Exception as first_error:  # noqa: BLE001
+        if only_local:
+            print(
+                f"Error: AI_OFFLINE=1 and model '{model_id}' is not cached locally.",
+                file=sys.stderr,
+            )
+            print("  Unset AI_OFFLINE or use a cached model id.", file=sys.stderr)
+            raise SystemExit(1) from None
         # Some architectures are only supported through transformers' own pipeline.
         try:
             return LocalModel(pipe=pipeline("text-generation", model=model_id, device=-1))
