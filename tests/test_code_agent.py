@@ -186,3 +186,50 @@ def test_interactive_repl_reads_edits_and_saves(tmp_path, monkeypatch):
     assert "Read(app.py)" in text and "Edit(app.py)" in text
     assert "done: app.py" in text
     assert saved["name"] == "code"
+
+
+def test_workflow_prompt_asks_for_verification_and_report():
+    assert "verify" in code_agent.CODE_SYSTEM.lower()
+    assert "Changed:" in code_agent.CODE_SYSTEM
+    assert "Verified:" in code_agent.CODE_SYSTEM
+    assert "Remaining:" in code_agent.CODE_SYSTEM
+
+
+def test_compact_history_keeps_tail():
+    text = "".join(f"line {i}\n" for i in range(1000))
+    compacted = code_agent.compact_history(text, keep=50)
+    assert "compacted" in compacted
+    assert len(compacted) < len(text)
+    assert "line 999" in compacted
+    assert code_agent.compact_history("short", keep=50) == "short"
+
+
+def test_slash_compact_announces_and_shrinks(tmp_path):
+    state = make_state(tmp_path)
+    state.history = "x" * 5000
+    messages = []
+    code_agent.apply_slash("/compact", state, messages.append)
+    assert len(state.history) < 5000
+    assert any("Compacted history" in m for m in messages)
+
+
+def test_slash_diff_reports_non_git_dir(tmp_path, monkeypatch):
+    state = make_state(tmp_path)
+    monkeypatch.setattr(code_agent, "run_command", lambda cmd: ("not a git repo", 128))
+    messages = []
+    code_agent.apply_slash("/diff", state, messages.append)
+    assert any("Not a git repository" in m for m in messages)
+
+
+def test_resume_loads_saved_session(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        code_agent, "load_session",
+        lambda name: {"history": "User: old\n", "metadata": {"model": "opencode/old"}},
+    )
+    buf = io.StringIO()
+    code_agent.run_code_agent(
+        lambda p: "final answer",
+        model="opencode/new", provider="opencode", resume="my-session",
+        task="continue", output=lambda s: buf.write(str(s) + "\n"),
+    )
+    assert "final answer" in buf.getvalue()

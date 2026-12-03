@@ -123,6 +123,7 @@ OUTPUT_FILE=""
 INPUT_FILE=""
 SESSION_NAME="default"
 RESUME_NAME="default"
+CODE_RESUME=""
 OC_SESSION=""
 AUTO_STEPS="12"
 SWARM_TASKS="4"
@@ -180,7 +181,8 @@ USAGE
   ai "your question"                Ask the model
   ai -p "question" -s "be terse"    Explicit prompt + system instruction
   ai [code]                         Claude Code-style coding agent (REPL)
-  ai code "task"                    Run one coding task, then exit
+  ai code "task" | ai run "task"    Run one coding task, then exit
+  ai code --resume [name]           Resume a saved coding session
   ai chat                           Interactive chat (history is saved)
   ai agent "task"                   ReAct-style agent (runs bash, reads output)
   ai linux "task"                   Linux expert agent (probes the host first)
@@ -408,7 +410,13 @@ run_once() {
 # ---------------------------------------------------------------------------
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        code)              MODE="code"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift ;;
+        code|run)          MODE="code"; shift; CODE_RESUME=""
+                           while [[ $# -gt 0 ]]; do
+                               case "$1" in
+                                   --resume) need_value "$1" "${2:-}"; CODE_RESUME="$2"; shift 2 ;;
+                                   *) PROMPT="$*"; break ;;
+                               esac
+                           done ;;
         chat)              MODE="chat"; shift ;;
         agent)             MODE="agent"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift ;;
         linux)             MODE="linux"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift ;;
@@ -767,12 +775,13 @@ case "$MODE" in
         # one and lets the helper's free-provider failover handle the rest —
         # never block the REPL on a 10-minute local model load (lite installs).
         "$PYTHON" - "$LIB_DIR" "$HELPER" "$PYTHON" "$MODEL" "$PROVIDER" \
-            "$AUTO_YES" "$AGENT_MAX_ITER" "$PROMPT" <<'PY'
+            "$AUTO_YES" "$AGENT_MAX_ITER" "$PROMPT" "$CODE_RESUME" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 import code_agent
 
 lib, helper, python, model, provider, yes, max_iter, task = sys.argv[1:9]
+resume = sys.argv[10] if len(sys.argv) > 10 else ""
 generate = code_agent.build_generator(helper, python)
 raise SystemExit(code_agent.run_code_agent(
     generate,
@@ -781,6 +790,7 @@ raise SystemExit(code_agent.run_code_agent(
     provider=provider,
     yes=yes == "1",
     max_iter=int(max_iter) if max_iter.isdigit() else 12,
+    resume=resume,
 ))
 PY
         ;;

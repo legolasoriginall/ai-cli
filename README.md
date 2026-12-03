@@ -35,9 +35,14 @@ backup میگیرد (`ai recover <path>`). دستورات خطرناک قبل ا
 `ai grant <path> [read|write]` دارند.
 
 دستورات داخلی: `/help`، `/model <id>`، `/provider <name>`، `/cwd <path>`،
-`/yes`، `/grant <path>`، `/clear`، `/resume <name>`، `/exit`.
+`/yes`، `/grant <path>`، `/diff`، `/compact`، `/clear`، `/resume <name>`، `/exit`.
 
-برای اجرای یک کار و خروج: `ai code "task"`.
+عامل بعد از تغییر فایلها تلاش میکند تستهای مربوطه را با `bash` اجرا و نتیجهٔ واقعی
+را بخواند، سپس در سه خط «تغییرات / تأییدشده / باقیمانده» گزارش دهد (الهامگرفته از
+حلقهٔ AlphaCode: درک → اقدام → مشاهده → تأیید). `/diff` تغییرات git را نشان میدهد.
+
+برای اجرای یک کار و خروج: `ai code "task"` یا `ai run "task"`.
+ادامهٔ جلسه: `ai code --resume [name]`.
 `./run` هم اکنون مستقیم وارد همین عامل میشود؛ منوی قدیمی با `./run --menu` دردسترس است.
 
 ## شروع سریع (تک‌دستور)

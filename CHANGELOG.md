@@ -16,7 +16,11 @@ All notable changes to this project are documented here.
   (`/yes` opts in), file edits are backed up with `recover.protect` before
   writing, and paths outside the project require `ai grant <path> [kind]`.
 - Slash commands: `/help`, `/model`, `/provider`, `/cwd`, `/yes`, `/grant`,
-  `/clear`, `/resume`, `/exit`. History is saved to a session on exit.
+  `/diff` (git diff review), `/compact`, `/clear`, `/resume`, `/exit`. History
+  is saved to a session on exit.
+- Inspired by AlphaCode: the agent now runs relevant tests after edits and
+  ends with a Changed / Verified / Remaining report; `ai run "task"` and
+  `ai code --resume [name]` mirror its one-shot and resume workflow.
 - No torch import — the lite installer and free cloud models work as-is.
 
 ### Install: 39 MB archive and an unconditional 230 MB model download

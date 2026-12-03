@@ -55,6 +55,17 @@ exact text to find
 replacement text
 ```
 
+Workflow (inspired by AlphaCode): understand -> act -> observe -> verify.
+Keep changes small and scoped. After changing files, run the relevant tests
+with bash and read their real output before claiming success. If a check
+fails, fix the cause and re-run it. Review your own diff with `git diff --stat`
+when the project is a git repo.
+
+End with a short report containing three lines:
+  Changed: <what you changed>
+  Verified: <commands you ran and their real result>
+  Remaining: <anything not done, or "none">
+
 Rules:
 - Use paths relative to the project directory; never absolute paths.
 - Read a file before editing it. Never invent file contents.
@@ -71,6 +82,8 @@ HELP = """Commands:
   /cwd <path>           change the project directory
   /yes                  toggle automatic approval of dangerous commands
   /grant <path> [kind]  allow read|write outside the project
+  /diff                 review changes (git diff --stat, then git diff)
+  /compact              shrink the conversation to the last few turns
   /clear                clear the conversation history
   /resume <name>        load a saved session
   /exit                 save and quit (Ctrl+D works too)
@@ -244,6 +257,27 @@ def ask(state: State, generate, prompt: str, system: str) -> str:
     return generate(payload)
 
 
+def show_diff(state: State, output) -> None:
+    """Read-only diff review; never modifies the project or asks for approval."""
+    import shlex
+
+    cwd = shlex.quote(str(state.cwd))
+    for command in ("git diff --stat", "git diff"):
+        text, code = run_command(f"git -C {cwd} {command}")
+        if code != 0:
+            output("  Not a git repository (or git unavailable).")
+            return
+        if text.strip():
+            show_result(output, text)
+
+
+def compact_history(history: str, keep: int = 2000) -> str:
+    """Keep the tail of a long transcript so a long session stays usable."""
+    if len(history) <= keep:
+        return history
+    return f"[... {len(history) - keep} earlier characters compacted ...]\n" + history[-keep:]
+
+
 def run_turn(state: State, generate, goal: str, output, max_iter: int) -> None:
     """One agentic turn: alternate model replies and tool results."""
     context = f"Project directory: {state.cwd}\nTask: {goal}"
@@ -275,6 +309,12 @@ def apply_slash(line: str, state: State, output) -> str:
         return "exit"
     if cmd == "/help":
         output(HELP)
+    elif cmd == "/diff":
+        show_diff(state, output)
+    elif cmd == "/compact":
+        before = len(state.history)
+        state.history = compact_history(state.history)
+        output(f"  Compacted history: {before} -> {len(state.history)} chars.")
     elif cmd == "/clear":
         state.history = ""
         output("  History cleared.")
@@ -336,6 +376,21 @@ def build_generator(helper: str, python: str):
     return generate
 
 
+def load_resume(state: State, resume: str, output) -> None:
+    """Load a saved session into the state, or say it was not found."""
+    if not resume:
+        return
+    data = load_session(resume)
+    if not data:
+        output(f"  No saved session named '{resume}' — starting fresh.")
+        return
+    state.history = data.get("history", "")
+    state.session = resume
+    meta = data.get("metadata", {})
+    if meta.get("model"):
+        state.model = meta["model"]
+
+
 def run_code_agent(
     generate,
     *,
@@ -348,9 +403,11 @@ def run_code_agent(
     output=print,
     interactive: bool | None = None,
     cwd: Path | None = None,
+    resume: str = "",
 ) -> int:
     """Entry point. One-shot with a task or piped stdin; REPL on a TTY."""
     state = State(model=model, provider=provider, cwd=Path(cwd or Path.cwd()), yes=yes)
+    load_resume(state, resume, output)
     if task:
         run_turn(state, generate, task, output, max_iter)
         return 0
