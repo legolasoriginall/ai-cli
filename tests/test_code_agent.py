@@ -488,3 +488,103 @@ def test_load_resume_latest_picks_newest_session(tmp_path, monkeypatch):
     state = make_state(tmp_path)
     code_agent.load_resume(state, "latest", lambda message: None)
     assert state.session == "newest"
+
+
+def test_batch_runs_gated_commands_in_order(tmp_path, monkeypatch):
+    state = make_state(tmp_path)
+    commands = []
+
+    def fake_bash(st, command):
+        commands.append(command)
+        return "blocked: nope" if "rm" in command else f"ok {command}"
+
+    monkeypatch.setattr(code_agent, "tool_bash", fake_bash)
+    out = code_agent.tool_batch(state, "echo one\nrm -rf x\necho two")
+    assert commands == ["echo one", "rm -rf x"]
+    assert "echo two" not in out
+
+
+def test_multiedit_applies_both_files_with_backup(tmp_path, monkeypatch):
+    monkeypatch.setattr(code_agent.recover, "BACKUP_DIR", tmp_path / "backups")
+    monkeypatch.setenv("AI_BACKUP_DIR", str(tmp_path / "backups"))
+    first = tmp_path / "a.txt"
+    second = tmp_path / "b.txt"
+    first.write_text("old A", encoding="utf-8")
+    second.write_text("old B", encoding="utf-8")
+    body = (
+        "a.txt\n---\nold A\n---\nnew A\n===\n"
+        "b.txt\n---\nold B\n---\nnew B"
+    )
+    out = code_agent.execute(
+        make_state(tmp_path), code_agent.ToolCall("multiedit", body)
+    )
+    assert first.read_text(encoding="utf-8") == "new A"
+    assert second.read_text(encoding="utf-8") == "new B"
+    assert out.count("Edited") == 2
+
+
+def test_mcp_tool_builds_gated_command(tmp_path, monkeypatch):
+    commands = []
+    monkeypatch.setattr(
+        code_agent, "tool_bash",
+        lambda st, cmd: (commands.append(cmd), "mcp ok")[1],
+    )
+    out = code_agent.execute(
+        make_state(tmp_path),
+        code_agent.ToolCall("mcp", 'fs read_file {"path": "a.txt"}'),
+    )
+    assert out == "mcp ok"
+    assert commands == ["ai mcp call fs read_file '{\"path\": \"a.txt\"}'"]
+
+
+def test_mcp_tool_rejects_invalid_json(tmp_path):
+    out = code_agent.execute(
+        make_state(tmp_path), code_agent.ToolCall("mcp", "fs read_file {bad")
+    )
+    assert out.startswith("error: mcp arguments must be valid JSON")
+
+
+def test_session_search_finds_saved_history(tmp_path, monkeypatch):
+    monkeypatch.setattr(code_agent, "list_sessions", lambda: [{"name": "s1"}])
+    monkeypatch.setattr(
+        code_agent, "load_session",
+        lambda name: {"history": "User: fix the wifi bug\nAssistant: done\n"},
+    )
+    out = code_agent.tool_session_search(make_state(tmp_path), "wifi bug")
+    assert "s1" in out and "wifi bug" in out
+    assert code_agent.tool_session_search(make_state(tmp_path), "nothing") == "(no matching sessions)"
+
+
+def test_slash_mcp_plugins_and_session_search(tmp_path, monkeypatch):
+    monkeypatch.setattr(code_agent, "list_sessions", lambda: [{"name": "s1"}])
+    monkeypatch.setattr(
+        code_agent, "load_session",
+        lambda name: {"history": "User: wifi issue\n"},
+    )
+    commands = []
+    monkeypatch.setattr(
+        code_agent, "tool_bash",
+        lambda st, cmd: (commands.append(cmd), "listed ok")[1],
+    )
+    state = make_state(tmp_path)
+    messages = []
+    code_agent.apply_slash("/mcp", state, messages.append)
+    code_agent.apply_slash("/plugins", state, messages.append)
+    code_agent.apply_slash("/session-search wifi", state, messages.append)
+    assert commands == ["ai mcp list", "ai plugins list"]
+    assert "wifi issue" in "\n".join(messages)
+    assert "wifi issue" in state.context
+
+
+def test_code_system_lists_new_tools():
+    for block in ("```batch", "```multiedit", "```mcp", "```session_search"):
+        assert block in code_agent.CODE_SYSTEM
+
+
+def test_parse_tool_calls_accepts_underscored_tool_names():
+    prose, calls = code_agent.parse_tool_calls(
+        "look\n```session_search\nwifi bug\n```\n```service_ping\nhost\n```"
+    )
+    assert [call.kind for call in calls] == ["session_search"]
+    assert calls[0].body == "wifi bug"
+    assert "service_ping" in prose

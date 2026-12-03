@@ -39,6 +39,11 @@ All notable changes to this project are documented here.
   every redirect.
 - `ai repl` is now an alias of `ai code`; `ai code --resume` (no name) resumes
   the newest saved session.
+- Added four more AlphaCode-style tools: `mcp` (calls configured MCP servers
+  through `ai mcp call`), `session_search` (finds past sessions), `batch`
+  (several gated commands in order) and `multiedit` (several backed-up edits).
+- Added `/mcp`, `/session-search`, and `/plugins` slash commands alongside the
+  existing `/sessions` and `/doctor` shortcuts.
 - Inspired by AlphaCode: the agent now runs relevant tests after edits and
   ends with a Changed / Verified / Remaining report; `ai run "task"` and
   `ai code --resume [name]` mirror its one-shot and resume workflow.

@@ -57,6 +57,29 @@ relative/path/or/directory   (optional, defaults to .)
 ```bash
 python3 -m pytest -q
 ```
+```batch
+python3 -m pytest -q
+python3 -m pyflakes app.py
+```
+```multiedit
+path
+---
+old text
+---
+new text
+===
+path2
+---
+old text
+---
+new text
+```
+```mcp
+server tool {"arg": "value"}
+```
+```session_search
+earlier bug fix
+```
 ```webfetch
 https://example.com/docs
 ```
@@ -135,6 +158,9 @@ HELP = """Commands:
   /doctor               run the setup check
   /models               list free models
   /sessions             list saved coding sessions
+  /session-search <q>   search past sessions, load hits into context
+  /mcp                  list configured MCP servers and their tools
+  /plugins              list installed plugins
   /poke                 ask the model to continue the last task
   /compact              shrink the conversation to the last few turns
   /clear                clear history and loaded context
@@ -145,8 +171,11 @@ HELP = """Commands:
   /exit                 save and quit (Ctrl+D works too)
 """
 
-TOOL_KINDS = {"read", "list", "grep", "bash", "webfetch", "todo", "write", "edit"}
-_BLOCK = re.compile(r"```([A-Za-z]+)[ \t]*\r?\n(.*?)```", re.DOTALL)
+TOOL_KINDS = {
+    "read", "list", "grep", "bash", "batch", "webfetch", "todo",
+    "write", "edit", "multiedit", "mcp", "session_search",
+}
+_BLOCK = re.compile(r"```([A-Za-z_][A-Za-z0-9_]*)[ \t]*\r?\n(.*?)```", re.DOTALL)
 MAX_OUTPUT = 4000
 MAX_LINES = 300
 MAX_FILE_BYTES = 1_000_000
@@ -370,6 +399,58 @@ def tool_todo(state: State, body: str) -> str:
     return f"Todo updated: {done}/{len(lines)} steps checked."
 
 
+def tool_batch(state: State, body: str) -> str:
+    """Run several gated commands in order; stop at the first blocked one."""
+    results = []
+    for line in body.splitlines():
+        command = line.strip()
+        if not command:
+            continue
+        result = tool_bash(state, command)
+        results.append(f"$ {command}\n{result}")
+        if result.startswith("blocked:"):
+            break
+    return "\n".join(results)[:MAX_OUTPUT] or "(no commands)"
+
+
+def tool_mcp(state: State, body: str) -> str:
+    """Call a configured MCP server tool through `ai mcp call`."""
+    parts = (body or "").strip().split(maxsplit=2)
+    if len(parts) < 2:
+        raise ValueError("mcp needs: server tool [json-arguments]")
+    payload = parts[2] if len(parts) > 2 else "{}"
+    try:
+        json.loads(payload)
+    except ValueError as exc:
+        raise ValueError(f"mcp arguments must be valid JSON: {exc}") from exc
+    command = (
+        f"ai mcp call {shlex.quote(parts[0])} {shlex.quote(parts[1])} "
+        f"{shlex.quote(payload)}"
+    )
+    return tool_bash(state, command)
+
+
+def tool_session_search(state: State, body: str) -> str:
+    """Search saved coding sessions and return short snippets."""
+    query = (body or "").strip()
+    if not query:
+        raise ValueError("session_search needs a query")
+    tokens = re.findall(r"[a-z0-9_]+", query.lower())
+    key = query.lower()
+    hits = []
+    for row in list_sessions()[:30]:
+        data = load_session(row["name"]) or {}
+        history = data.get("history", "")
+        low = history.lower()
+        score = sum(1 for token in tokens if token in low)
+        if score or (not tokens and key in low):
+            tail = compact_history(history, 600).strip().replace("\n", " ")
+            hits.append(f"{row['name']}: ...{tail[-400:]}")
+        if len(hits) >= 8:
+            break
+    return "\n".join(hits)[:MAX_OUTPUT] or "(no matching sessions)"
+
+
 def tool_bash(state: State, command: str) -> str:
     command = command.strip()
     decision = evaluate(command, assume_yes=state.yes)
@@ -405,11 +486,33 @@ def tool_edit(state: State, body: str) -> str:
     return f"Edited {path} (backup saved)"
 
 
+def tool_multiedit(state: State, body: str) -> str:
+    """Apply several targeted edits, each backed up like a single edit."""
+    chunks = [chunk.strip() for chunk in body.split("\n===\n") if chunk.strip()]
+    if not chunks:
+        raise ValueError("multiedit needs at least one path --- old --- new block")
+    reports = []
+    for chunk in chunks:
+        parts = chunk.split("\n---\n", 2)
+        if len(parts) != 3:
+            raise ValueError("each block needs: path --- old text --- new text")
+        reports.append(tool_edit(state, "\n---\n".join(parts)))
+    return "\n".join(reports)[:MAX_OUTPUT]
+
+
 def execute(state: State, call: ToolCall) -> str:
     """Run one tool call. Errors are returned as text so the model can retry."""
     try:
         if call.kind == "bash":
             return tool_bash(state, call.body)
+        if call.kind == "batch":
+            return tool_batch(state, call.body)
+        if call.kind == "mcp":
+            return tool_mcp(state, call.body)
+        if call.kind == "session_search":
+            return tool_session_search(state, call.body)
+        if call.kind == "multiedit":
+            return tool_multiedit(state, call.body)
         if call.kind == "list":
             return tool_list(state, call.body)
         if call.kind == "grep":
@@ -432,7 +535,9 @@ def execute(state: State, call: ToolCall) -> str:
 def show_call(output, call: ToolCall) -> None:
     label = {
         "read": "Read", "list": "List", "grep": "Grep", "webfetch": "Fetch",
-        "todo": "Todo", "bash": "Bash", "write": "Write", "edit": "Edit",
+        "todo": "Todo", "bash": "Bash", "batch": "Batch", "write": "Write",
+        "edit": "Edit", "multiedit": "MultiEdit", "mcp": "MCP",
+        "session_search": "SessionSearch",
     }
     detail = call.body.splitlines()[0] if call.body and call.kind != "bash" else call.body.strip()
     output(f"  {label.get(call.kind, call.kind)}({detail[:100]})")
@@ -608,6 +713,15 @@ def show_memory(arg: str, state: State, output) -> None:
         state.context += "\n" + context
 
 
+def slash_session_search(rest: str, state: State, output) -> None:
+    if not rest.strip():
+        output("  Usage: /session-search <query>")
+        return
+    result = tool_session_search(state, rest.strip())
+    show_result(output, result)
+    state.context += f"\n[session search: {rest.strip()}]\n{result[:MAX_OUTPUT]}\n"
+
+
 def slash_view(cmd: str, rest: str, state: State, output) -> bool:
     """Handle read-only / informational slash commands."""
     arg = rest.split()[0] if rest.split() else ""
@@ -642,6 +756,12 @@ def slash_view(cmd: str, rest: str, state: State, output) -> bool:
             output("  No saved coding sessions.")
         for row in rows[:20]:
             output(f"  {row['name']}  ({row['turns']} turns, {row['updated']})")
+    elif cmd == "/session-search":
+        slash_session_search(rest, state, output)
+    elif cmd == "/mcp":
+        cli_tool(state, output, "ai mcp list")
+    elif cmd == "/plugins":
+        cli_tool(state, output, "ai plugins list", inject=False)
     else:
         return False
     return True
