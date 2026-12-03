@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### `ai code`: a Claude Code-style coding agent
+
+- Bare `ai` (in a terminal) and `./run` now open a coding REPL instead of a
+  numbered menu. `ai code "task"` runs one task and exits; piped stdin still
+  gives the explicit "no prompt" error so scripts cannot hang on a REPL.
+- The agent reads files, lists directories, runs gated bash commands, and
+  writes/edits files through small fenced tool calls. Every tool result is fed
+  back to the model, so it can inspect and correct its own work.
+- Safety reuses the existing gates: dangerous commands need confirmation
+  (`/yes` opts in), file edits are backed up with `recover.protect` before
+  writing, and paths outside the project require `ai grant <path> [kind]`.
+- Slash commands: `/help`, `/model`, `/provider`, `/cwd`, `/yes`, `/grant`,
+  `/clear`, `/resume`, `/exit`. History is saved to a session on exit.
+- No torch import — the lite installer and free cloud models work as-is.
+
 ### Install: 39 MB archive and an unconditional 230 MB model download
 
 - The piped installer fetched the whole repository — including the 35 MB Rust

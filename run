@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # ai-cli smart runner — ONE entry point for a fresh clone.
-#   ./run              interactive menu
+#   ./run              Claude Code-style coding agent (no menu)
 #   ./run "question"   straight to the AI
+#   ./run --menu       legacy numbered menu
 #   ./run --setup      install dependencies + run the setup wizard
 set -euo pipefail
 
@@ -77,7 +78,7 @@ if [[ $# -eq 0 ]]; then
         setup
         exit 0
     fi
-    menu
+    "$CLI" code
     exit 0
 fi
 

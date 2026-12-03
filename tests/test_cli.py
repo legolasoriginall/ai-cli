@@ -392,3 +392,17 @@ def test_kb_build_reports_how_many_commands_are_installed(tmp_path):
     assert "Installed here:" in result.stdout
     show = run_ai("kb", "show", env={"AI_KB_PATH": str(tmp_path / "index.json")})
     assert "Installed here:" in show.stdout
+
+
+def test_help_lists_claude_code_mode():
+    result = run_ai("--help")
+    assert result.returncode == 0
+    assert "ai code" in result.stdout
+    assert "Claude Code-style" in result.stdout
+
+
+def test_empty_piped_stdin_still_errors_not_repl():
+    # The interactive REPL must never swallow a script's empty stdin.
+    result = run_ai(stdin="")
+    assert result.returncode == 2
+    assert "no prompt" in result.stderr

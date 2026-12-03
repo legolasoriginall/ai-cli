@@ -179,6 +179,8 @@ ai — AI assistant for the Linux command line (local models by default)
 USAGE
   ai "your question"                Ask the model
   ai -p "question" -s "be terse"    Explicit prompt + system instruction
+  ai [code]                         Claude Code-style coding agent (REPL)
+  ai code "task"                    Run one coding task, then exit
   ai chat                           Interactive chat (history is saved)
   ai agent "task"                   ReAct-style agent (runs bash, reads output)
   ai linux "task"                   Linux expert agent (probes the host first)
@@ -406,6 +408,7 @@ run_once() {
 # ---------------------------------------------------------------------------
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        code)              MODE="code"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift ;;
         chat)              MODE="chat"; shift ;;
         agent)             MODE="agent"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift ;;
         linux)             MODE="linux"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift ;;
@@ -553,6 +556,15 @@ fi
 [[ "$AGENT_MAX_ITER" =~ ^[0-9]+$ ]] || die "--agent-max-iter must be a positive integer"
 [[ "$TEMPERATURE" =~ ^[0-9]*\.?[0-9]+$ ]] || die "--temperature must be a number"
 [[ "$TOP_P" =~ ^[0-9]*\.?[0-9]+$ ]] || die "--top-p must be a number"
+
+# Bare `ai` in a terminal opens the Claude Code-style coding agent: launch the
+# tool, describe the task, no numbered menu. Piped or empty stdin keeps the
+# explicit "no prompt given" error so scripts cannot hang on a REPL.
+if [[ "$MODE" == "generate" && -z "$PROMPT" && "$STDIN_IS_TTY" == "1" \
+      && -z "$INPUT_FILE" && "$COMMAND_ONLY" == "0" && "$EXECUTE" == "0" \
+      && "$JSON_OUT" == "0" ]]; then
+    MODE="code"
+fi
 
 # Attach a file to the prompt.
 if [[ -n "$INPUT_FILE" ]]; then
@@ -749,6 +761,29 @@ cmd_python_block() {
 }
 
 case "$MODE" in
+    code)
+        # Claude Code-style coding agent: reads files, edits with backup, runs
+        # gated commands. ai_helper.generate reuses a warm server if there is
+        # one and lets the helper's free-provider failover handle the rest —
+        # never block the REPL on a 10-minute local model load (lite installs).
+        "$PYTHON" - "$LIB_DIR" "$HELPER" "$PYTHON" "$MODEL" "$PROVIDER" \
+            "$AUTO_YES" "$AGENT_MAX_ITER" "$PROMPT" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import code_agent
+
+lib, helper, python, model, provider, yes, max_iter, task = sys.argv[1:9]
+generate = code_agent.build_generator(helper, python)
+raise SystemExit(code_agent.run_code_agent(
+    generate,
+    task=task,
+    model=model,
+    provider=provider,
+    yes=yes == "1",
+    max_iter=int(max_iter) if max_iter.isdigit() else 12,
+))
+PY
+        ;;
     chat)
         start_server_if_needed || true
         run_chat ""
