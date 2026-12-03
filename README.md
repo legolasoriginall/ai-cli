@@ -239,6 +239,8 @@ ai wifi init --ssid "HomeNet" --by "صاحب شبکه"
 ai wifi scan                        # غیرفعال: فقط iw dev scan، بدون تزریق
 ai wifi audit HomeNet
 ai wifi hints HomeNet               # دستورهای عمیقتر برای اجرای دستی
+ai wifi diff old-scan.txt   # مقایسه با اسکن فعلی: بهبود یا بدتر شدن؟
+ai wifi diff before.json after.txt --json
 ```
 
 | بررسی | چه چیزی پیدا میکند |

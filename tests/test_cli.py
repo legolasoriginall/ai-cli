@@ -354,3 +354,31 @@ def test_wifi_audit_refuses_an_out_of_scope_network(tmp_path):
     result = run_ai("wifi", "audit", "Neighbour", env=env)
     assert result.returncode == 3
     assert "REFUSED" in result.stderr
+
+
+def test_wifi_diff_compares_two_scan_files(tmp_path):
+    """`ai wifi diff` is the way a user confirms a fix actually landed."""
+    before = tmp_path / "before.txt"
+    after = tmp_path / "after.txt"
+    before.write_text(
+        "BSS aa:bb:cc:dd:ee:01(on wlan0)\n"
+        "\tcapability: ESS Privacy (0x0411)\n"
+        "\tSSID: HomeNet\n"
+        "\tRSN:\t * Version: 1\n"
+        "\t\t * Capabilities: 16-PTKSA-RC 1-GTKSA-RC MFP-capable (0x008c)\n",
+        encoding="utf-8",
+    )
+    after.write_text(
+        before.read_text(encoding="utf-8").replace("MFP-capable", "MFP-required"),
+        encoding="utf-8",
+    )
+    result = run_ai("wifi", "diff", str(before), str(after))
+    assert result.returncode == 0, result.stderr
+    assert "pmf_required False → True" in result.stdout
+    assert "1 improved" in result.stdout
+
+
+def test_wifi_diff_requires_a_before_file():
+    result = run_ai("wifi", "diff")
+    assert result.returncode == 2
+    assert "usage: ai wifi diff" in result.stderr

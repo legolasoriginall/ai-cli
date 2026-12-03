@@ -173,6 +173,7 @@ WIFI_USAGE = (
     "  scan --from FILE        parse a saved `iw dev scan` output offline\n"
     "  audit <ssid|bssid>      audit one in-scope access point [--format md|json]\n"
     "  report <file.json>      re-render a saved audit offline\n"
+    "  diff <before> [after]   compare two scans; after defaults to the cache\n"
     "  hints <ssid|bssid>      deeper MANUAL checks for an in-scope network\n"
     "  active <action>         explain why active attacks are not implemented\n\n"
     "Passive and scope-gated. Deauth, injection, PMKID capture and key recovery\n"
@@ -315,6 +316,34 @@ def _wifi_report(rest: list) -> int:
     return 0
 
 
+def _wifi_diff(rest: list) -> int:
+    """ai wifi diff <before> [after] — did the change actually land?"""
+    import wifi_pentest as wp
+
+    files = [arg for arg in rest if not arg.startswith("--")]
+    if not files:
+        print("usage: ai wifi diff <before.json|scan.txt> [after.json|scan.txt]",
+              file=sys.stderr)
+        print("With one file, the cached last scan is the 'after' side.", file=sys.stderr)
+        return 2
+    try:
+        before = wp.load_scan_file(files[0])
+        after = wp.load_scan_file(files[1]) if len(files) > 1 else wp.load_scan()
+    except (OSError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    if not after:
+        print("No cached scan to compare against: run `ai wifi scan` "
+              "or pass a second file.", file=sys.stderr)
+        return 1
+    result = wp.diff_scans(before, after)
+    if "--json" in rest:
+        print(json.dumps(result, indent=2))
+    else:
+        print(wp.render_diff(result))
+    return 0
+
+
 def _wifi_hints(rest: list) -> int:
     import wifi_pentest as wp
 
@@ -349,6 +378,8 @@ def cmd_wifi(argv: list) -> int:
         return _wifi_audit(rest)
     if sub == "report":
         return _wifi_report(rest)
+    if sub == "diff":
+        return _wifi_diff(rest)
     if sub == "hints":
         return _wifi_hints(rest)
     if sub == "active":

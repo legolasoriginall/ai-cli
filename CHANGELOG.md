@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### `ai wifi diff` — verify that a fix actually landed
+
+- **New `ai wifi diff <before> [after]`** compares two scans (JSON cache or raw
+  `iw`/`iwlist` text) keyed by BSSID and labels every change *improved*,
+  *worsened*, *new* or *gone* using encryption strength, 802.11w state and WPS.
+  A field dump alone leaves the user to work out whether "PMF capable →
+  required" is a win; the verdict does that arithmetic. `--json` for tooling.
+  With one file, the cached last scan is the "after" side.
+- Scope-file errors now say `pass --force` instead of the Python keyword
+  `force=True`, in both `ai wifi` and `ai pentest`.
+
 ### WiFi parsing: two false findings found by a real `iw` capture
 
 - **An open access point is no longer reported as WEP.** The parser searched
