@@ -79,6 +79,18 @@ new text
 ```mcp
 server tool {"arg": "value"}
 ```
+```apply_patch
+*** Begin Patch
+*** Update File: relative/path.py
+@@
+ unchanged context
+-removed line
++added line
+*** Add File: relative/new.py
++first line
+*** Delete File: relative/gone.py
+*** End Patch
+```
 ```discover_tools
 optional filter
 ```
@@ -191,6 +203,7 @@ HELP = """Commands:
   /review               self-review the git diff before reporting
   /autopoke             toggle auto follow-up on unfinished reports
   /hooks                list configured lifecycle hooks
+  /evidence             show verification evidence and stale checks
   /theme color|plain    toggle ANSI colours
   /poke                 ask the model to continue the last task
   /compact              shrink the conversation to the last few turns
@@ -204,7 +217,7 @@ HELP = """Commands:
 
 TOOL_KINDS = {
     "read", "list", "grep", "bash", "batch", "bg", "jobs", "webfetch",
-    "websearch", "todo", "write", "edit", "multiedit", "mcp",
+    "websearch", "todo", "write", "edit", "multiedit", "apply_patch", "mcp",
     "session_search", "discover_tools", "schedule",
 }
 TOOL_DESCRIPTIONS = {
@@ -221,6 +234,7 @@ TOOL_DESCRIPTIONS = {
     "write": "Create or replace a file (backed up)",
     "edit": "Replace one exact text fragment (backed up)",
     "multiedit": "Apply several backed-up edits at once",
+    "apply_patch": "Apply a unified patch with backup (add/update/delete)",
     "mcp": "Call a configured MCP server tool",
     "session_search": "Search past coding sessions",
     "discover_tools": "List the tools available in this agent",
@@ -230,7 +244,8 @@ CALL_COLORS = {
     "read": "36", "list": "34", "grep": "35", "bash": "31", "batch": "31",
     "bg": "31", "jobs": "31", "webfetch": "33", "websearch": "33",
     "todo": "32", "write": "32", "edit": "32", "multiedit": "32",
-    "mcp": "36", "session_search": "34", "discover_tools": "34",
+    "apply_patch": "32", "mcp": "36", "session_search": "34",
+    "discover_tools": "34",
     "schedule": "35",
 }
 COLOR = {
@@ -282,6 +297,8 @@ class State:
     hooks: dict | None = None
     auto_poke: bool = False
     pokes: int = 0
+    ledger: object | None = None
+    guard: object | None = None
 
 
 class Emitter:
@@ -728,6 +745,35 @@ def tool_edit(state: State, body: str) -> str:
     return f"Edited {path} (backup saved)"
 
 
+def tool_apply_patch(state: State, body: str) -> str:
+    """Apply a unified apply_patch block, backing up each file before writing."""
+    import patcher
+    ops = patcher.parse_patch(body)
+    reports = []
+    for op in ops:
+        path = resolve_path(state, op.path, "write")
+        if op.kind == "delete":
+            if not path.exists():
+                raise ValueError(f"cannot delete missing file: {op.path}")
+            recover.protect(str(path))
+            path.unlink()
+            reports.append(f"Deleted {path}")
+            continue
+        if op.kind == "add":
+            if path.exists():
+                raise ValueError(f"cannot add existing file: {op.path}")
+            content = patcher.apply_add(op.lines)
+        else:  # update
+            original = path.read_text(encoding="utf-8", errors="replace")
+            content = patcher.apply_update(original, op.lines)
+        if path.exists():
+            recover.protect(str(path))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        reports.append(f"{'Added' if op.kind == 'add' else 'Updated'} {path}")
+    return "\n".join(reports)[:MAX_OUTPUT]
+
+
 def tool_multiedit(state: State, body: str) -> str:
     """Apply several targeted edits, each backed up like a single edit."""
     chunks = [chunk.strip() for chunk in body.split("\n===\n") if chunk.strip()]
@@ -763,6 +809,8 @@ def execute(state: State, call: ToolCall) -> str:
             return tool_session_search(state, call.body)
         if call.kind == "multiedit":
             return tool_multiedit(state, call.body)
+        if call.kind == "apply_patch":
+            return tool_apply_patch(state, call.body)
         if call.kind == "list":
             return tool_list(state, call.body)
         if call.kind == "grep":
@@ -790,7 +838,7 @@ def show_call(output, call: ToolCall) -> None:
         "webfetch": "Fetch", "websearch": "WebSearch",
         "todo": "Todo", "bash": "Bash", "batch": "Batch", "bg": "Bg",
         "jobs": "Jobs", "write": "Write", "edit": "Edit",
-        "multiedit": "MultiEdit", "mcp": "MCP",
+        "multiedit": "MultiEdit", "apply_patch": "ApplyPatch", "mcp": "MCP",
         "session_search": "SessionSearch", "discover_tools": "Tools",
         "schedule": "Schedule",
     }
@@ -863,6 +911,10 @@ def build_context(state: State, goal: str) -> str:
     parts = [f"Project directory: {state.cwd}"]
     if state.todo:
         parts.append("Todo:\n" + state.todo)
+    if state.ledger is not None:
+        block = state.ledger.context_block()
+        if block:
+            parts.append(block)
     if state.context:
         parts.append(state.context)
     if state.history:
@@ -915,6 +967,8 @@ def persist(state: State, output=None) -> str:
 
 POKE_CAP = 2  # AlphaCode auto_poke: at most two self-followups per turn
 POKE_GOAL = "Continue the remaining work you listed. Do not repeat finished steps."
+# Tools that change the working tree; any success revokes prior verification.
+MUTATING_TOOLS = {"write", "edit", "multiedit", "apply_patch"}
 
 
 def _unfinished(prose: str) -> bool:
@@ -948,6 +1002,10 @@ def run_turn(state: State, generate, goal: str, output, max_iter: int, emit=None
     """One agentic turn: alternate model replies and tool results."""
     state.last_goal = goal
     state.pokes = 0
+    import evidence
+    if state.ledger is None:
+        state.ledger = evidence.Ledger()
+    state.guard = evidence.FailureGuard()
     fire_hook(state, "turn_start", emit, goal)
     context = build_context(state, goal)
     for _ in range(max_iter):
@@ -976,6 +1034,14 @@ def run_turn(state: State, generate, goal: str, output, max_iter: int, emit=None
         for call in calls:
             result = run_one_call(state, call, output, emit)
             context += f"\n[{call.kind} result]\n{result[:MAX_OUTPUT]}"
+            if state.guard.tripped:
+                note = (f"Stopping: the same command failed {evidence.FAILURE_LIMIT} "
+                        f"times in a row. Change approach before retrying.")
+                output("\n" + note)
+                if emit:
+                    emit("error", error=note)
+                fire_hook(state, "turn_end", emit, goal)
+                return
 
 
 def run_one_call(state: State, call: ToolCall, output, emit) -> str:
@@ -989,7 +1055,26 @@ def run_one_call(state: State, call: ToolCall, output, emit) -> str:
     show_result(output, result)
     if emit:
         emit("tool", tool=call.kind, target=call_target(call), result=result)
+    track_outcome(state, call, result)
     return result
+
+
+def track_outcome(state: State, call: ToolCall, result: str) -> None:
+    """Feed one tool result into the evidence ledger and failure guard."""
+    import evidence
+    ledger = state.ledger if state.ledger is not None else evidence.Ledger()
+    state.ledger = ledger
+    ok = not result.lstrip().startswith("error")
+    if call.kind in MUTATING_TOOLS and ok:
+        ledger.touch()
+    if call.kind == "bash":
+        command = call.body.strip()
+        if evidence.is_check(command):
+            ledger.record(command, ok=ok)
+        if state.guard is not None:
+            state.guard.observe(command, ok)
+    elif state.guard is not None:
+        state.guard.observe(f"{call.kind}:{call_target(call)}", ok)
 
 
 def show_skills(arg: str, state: State, output) -> None:
@@ -1091,6 +1176,15 @@ def slash_extras(cmd: str, rest: str, state: State, output) -> bool:
             output(f"  pre_tool timeout: {configured.get('pre_tool_timeout_ms', 5000)} ms")
         else:
             output("  No lifecycle hooks configured (add a 'hooks' block in ~/.ai-cli.json).")
+        return True
+    if cmd == "/evidence":
+        import evidence
+        ledger = state.ledger if state.ledger is not None else evidence.Ledger()
+        state.ledger = ledger
+        output("  " + ledger.summary())
+        for entry in ledger.entries[-10:]:
+            mark = "STALE" if entry.stale else ("ok" if entry.ok else "FAILED")
+            output(f"  [{mark}] {entry.command[:110]}")
         return True
     return False
 

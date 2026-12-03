@@ -1,0 +1,177 @@
+"""Tests for the apply_patch parser/applier and its agent tool."""
+
+from __future__ import annotations
+
+import io
+
+import pytest
+
+import code_agent
+import patcher
+
+
+def _patch(*lines: str) -> str:
+    return "\n".join(["*** Begin Patch", *lines, "*** End Patch"])
+
+
+# --- parsing ---------------------------------------------------------------
+
+def test_parse_update_add_delete():
+    ops = patcher.parse_patch(_patch(
+        "*** Update File: a.py",
+        "@@",
+        " keep",
+        "-old",
+        "+new",
+        "*** Add File: b.py",
+        "+line one",
+        "+line two",
+        "*** Delete File: c.py",
+    ))
+    assert [op.kind for op in ops] == ["update", "add", "delete"]
+    assert [op.path for op in ops] == ["a.py", "b.py", "c.py"]
+    assert ops[0].lines == [" keep", "-old", "+new"]
+    assert ops[1].lines == ["+line one", "+line two"]
+
+
+def test_parse_requires_begin_and_end():
+    with pytest.raises(ValueError, match="Begin Patch"):
+        patcher.parse_patch("*** Update File: a.py\n*** End Patch")
+    with pytest.raises(ValueError, match="End Patch"):
+        patcher.parse_patch("*** Begin Patch\n*** Update File: a.py")
+
+
+def test_parse_rejects_content_before_header():
+    with pytest.raises(ValueError, match="before any file header"):
+        patcher.parse_patch(_patch("stray line", "*** Add File: a.py", "+x"))
+
+
+def test_parse_rejects_empty_patch():
+    with pytest.raises(ValueError, match="no file operations"):
+        patcher.parse_patch(_patch())
+
+
+def test_parse_rejects_missing_path():
+    with pytest.raises(ValueError, match="missing a path"):
+        patcher.parse_patch(_patch("*** Add File:  ", "+x"))
+
+
+# --- applying --------------------------------------------------------------
+
+def test_apply_update_replaces_first_match():
+    original = "alpha\nbeta\ngamma\n"
+    out = patcher.apply_update(original, [" beta", "-gamma", "+delta"])
+    assert out == "alpha\nbeta\ndelta\n"
+
+
+def test_apply_update_inserts_before_context():
+    original = "one\ntwo\n"
+    out = patcher.apply_update(original, ["+zero", " one", " two"])
+    assert out == "zero\none\ntwo\n"
+
+
+def test_apply_update_ignores_crlf_differences():
+    original = "one\r\ntwo\r\n"
+    out = patcher.apply_update(original, ["-two", "+three"])
+    assert out == "one\r\nthree\n"
+
+
+def test_apply_update_rejects_missing_old_lines():
+    with pytest.raises(ValueError, match="not found"):
+        patcher.apply_update("a\nb\n", ["-zzz", "+yyy"])
+
+
+def test_apply_update_rejects_unknown_prefix():
+    with pytest.raises(ValueError, match="invalid patch line"):
+        patcher.apply_update("a\n", ["?weird"])
+
+
+def test_apply_update_requires_old_or_context():
+    with pytest.raises(ValueError, match="no old/context"):
+        patcher.apply_update("a\n", ["+only new"])
+
+
+def test_apply_add_builds_content():
+    assert patcher.apply_add(["+x", "+y"]) == "x\ny\n"
+
+
+def test_apply_add_requires_only_plus_lines():
+    with pytest.raises(ValueError, match="only '\\+' lines"):
+        patcher.apply_add(["+x", "y"])
+
+
+# --- agent tool ------------------------------------------------------------
+
+def _state(tmp_path, **kw):
+    return code_agent.State(
+        model="opencode/big-pickle", provider="opencode", cwd=tmp_path, **kw)
+
+
+def test_tool_apply_patch_updates_adds_and_deletes(tmp_path):
+    (tmp_path / "keep.py").write_text("a\nb\n", encoding="utf-8")
+    (tmp_path / "gone.py").write_text("bye\n", encoding="utf-8")
+    state = _state(tmp_path)
+    report = code_agent.tool_apply_patch(state, _patch(
+        "*** Update File: keep.py",
+        "-b",
+        "+c",
+        "*** Add File: fresh.py",
+        "+hello",
+        "*** Delete File: gone.py",
+    ))
+    assert "Updated" in report and "Added" in report and "Deleted" in report
+    assert (tmp_path / "keep.py").read_text(encoding="utf-8") == "a\nc\n"
+    assert (tmp_path / "fresh.py").read_text(encoding="utf-8") == "hello\n"
+    assert not (tmp_path / "gone.py").exists()
+
+
+def test_tool_apply_patch_backs_up_before_writing(tmp_path, monkeypatch):
+    (tmp_path / "f.py").write_text("old\n", encoding="utf-8")
+    protected = []
+    monkeypatch.setattr(code_agent.recover, "protect", lambda p: protected.append(p))
+    code_agent.tool_apply_patch(_state(tmp_path), _patch(
+        "*** Update File: f.py", "-old", "+new"))
+    assert protected and protected[0].endswith("f.py")
+
+
+def test_tool_apply_patch_refuses_to_add_existing_file(tmp_path):
+    (tmp_path / "dup.py").write_text("x\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="cannot add existing"):
+        code_agent.tool_apply_patch(_state(tmp_path), _patch(
+            "*** Add File: dup.py", "+y"))
+
+
+def test_tool_apply_patch_refuses_to_delete_missing_file(tmp_path):
+    with pytest.raises(ValueError, match="cannot delete missing"):
+        code_agent.tool_apply_patch(_state(tmp_path), _patch(
+            "*** Delete File: nope.py"))
+
+
+def test_tool_apply_patch_creates_parent_directories(tmp_path):
+    code_agent.tool_apply_patch(_state(tmp_path), _patch(
+        "*** Add File: pkg/sub/mod.py", "+x = 1"))
+    assert (tmp_path / "pkg" / "sub" / "mod.py").read_text(encoding="utf-8") == "x = 1\n"
+
+
+def test_tool_apply_patch_outside_project_is_denied(tmp_path):
+    with pytest.raises(ValueError):
+        code_agent.tool_apply_patch(_state(tmp_path), _patch(
+            "*** Add File: ../escape.py", "+x"))
+
+
+def test_apply_patch_is_dispatched_from_execute(tmp_path):
+    state = _state(tmp_path)
+    call = code_agent.ToolCall("apply_patch", _patch(
+        "*** Add File: made.py", "+1"))
+    result = code_agent.execute(state, call)
+    assert "Added" in result
+    assert (tmp_path / "made.py").exists()
+
+
+def test_apply_patch_is_a_known_tool():
+    assert "apply_patch" in code_agent.TOOL_KINDS
+    assert "apply_patch" in code_agent.TOOL_DESCRIPTIONS
+    assert "apply_patch" in code_agent.CALL_COLORS
+    buf = io.StringIO()
+    code_agent.show_call(buf.write, code_agent.ToolCall("apply_patch", "*** Begin Patch"))
+    assert "ApplyPatch" in buf.getvalue()

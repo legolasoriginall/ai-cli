@@ -83,6 +83,25 @@ All notable changes to this project are documented here.
   inherit the terminal environment without a new shell-execution site.
 - 36 new tests (857 total); all review gates pass.
 
+### AlphaCode parity: apply_patch, evidence ledger and failure guard
+
+- `apply_patch` tool (`patcher.py`): applies a `*** Begin Patch` block with
+  `Update File` / `Add File` / `Delete File` operations in one step. Every file
+  is backed up through `recover.protect` before it is written, adding over an
+  existing file and deleting a missing one are refused, and all paths go
+  through `resolve_path` (so `../` escapes still need `ai grant`). Unlike
+  `edit`/`multiedit` it can create and remove files, not just swap text.
+- Verification evidence ledger (`evidence.py`): every check command the agent
+  runs (`pytest`, `pyflakes`, `ruff`, `cargo test`, `bash -n`,
+  `review_gate.py`, …) is recorded against a fingerprint of the working tree.
+  Any later `write` / `edit` / `multiedit` / `apply_patch` marks that evidence
+  **stale**, so a `Verified:` claim can never cite a run that predates the last
+  edit. The block is injected into the model prompt and `/evidence` prints it.
+- Repeated-failure guard: the same failing command three times in a row stops
+  the loop with a "change approach" note instead of burning the remaining
+  iterations. One success clears the streak.
+- 43 new tests (900 total); all review gates and `pyflakes` pass.
+
 ### Install: 39 MB archive and an unconditional 230 MB model download
 
 - The piped installer fetched the whole repository — including the 35 MB Rust

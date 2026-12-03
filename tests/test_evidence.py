@@ -1,0 +1,190 @@
+"""Tests for the verification evidence ledger and repeated-failure guard."""
+
+from __future__ import annotations
+
+import io
+
+import code_agent
+import evidence
+
+
+def make_state(tmp_path, **kw):
+    return code_agent.State(
+        model="opencode/big-pickle", provider="opencode", cwd=tmp_path, **kw)
+
+
+# --- check detection -------------------------------------------------------
+
+def test_is_check_recognises_verification_commands():
+    for cmd in ("python3 -m pytest -q", "pytest tests", "ruff check .",
+                "npm test", "cargo test", "bash -n ai",
+                "python3 scripts/review_gate.py", "go vet ./...", "tsc --noEmit"):
+        assert evidence.is_check(cmd), cmd
+
+
+def test_is_check_ignores_ordinary_commands():
+    for cmd in ("ls -la", "cat README.md", "git status", "echo hi"):
+        assert not evidence.is_check(cmd), cmd
+
+
+# --- ledger ----------------------------------------------------------------
+
+def test_record_and_fresh():
+    ledger = evidence.Ledger()
+    ledger.record("pytest -q", ok=True)
+    assert len(ledger.fresh()) == 1
+    assert ledger.stale() == []
+
+
+def test_mutation_revokes_prior_evidence():
+    ledger = evidence.Ledger()
+    ledger.record("pytest -q", ok=True)
+    ledger.touch()
+    assert ledger.fresh() == []
+    assert len(ledger.stale()) == 1
+
+
+def test_check_after_mutation_is_fresh_again():
+    ledger = evidence.Ledger()
+    ledger.record("pytest -q", ok=True)
+    ledger.touch()
+    ledger.record("pytest -q", ok=True)
+    assert len(ledger.fresh()) == 1 and len(ledger.stale()) == 1
+
+
+def test_summary_counts_states():
+    ledger = evidence.Ledger()
+    ledger.record("pytest", ok=True)
+    ledger.record("ruff", ok=False)
+    ledger.touch()
+    text = ledger.summary()
+    assert "0 fresh" in text and "1 stale" in text and "1 failed" in text
+
+
+def test_summary_when_empty():
+    assert "No verification" in evidence.Ledger().summary()
+
+
+def test_context_block_empty_without_entries():
+    assert evidence.Ledger().context_block() == ""
+
+
+def test_context_block_marks_stale_and_warns():
+    ledger = evidence.Ledger()
+    ledger.record("pytest -q", ok=True)
+    ledger.touch()
+    block = ledger.context_block()
+    assert "[STALE] pytest -q" in block
+    assert "rerun before claiming" in block
+
+
+def test_context_block_marks_failed():
+    ledger = evidence.Ledger()
+    ledger.record("ruff check .", ok=False)
+    assert "[FAILED] ruff check ." in ledger.context_block()
+
+
+# --- failure guard ---------------------------------------------------------
+
+def test_failure_guard_trips_at_limit():
+    guard = evidence.FailureGuard(limit=3)
+    assert not guard.observe("pytest -q", ok=False)
+    assert not guard.observe("pytest -q", ok=False)
+    assert guard.observe("pytest -q", ok=False)
+    assert guard.tripped == "pytest -q"
+
+
+def test_failure_guard_resets_on_success():
+    guard = evidence.FailureGuard(limit=2)
+    assert not guard.observe("make", ok=False)
+    assert not guard.observe("make", ok=True)
+    assert not guard.observe("make", ok=False)
+    assert guard.tripped == ""
+
+
+def test_failure_guard_separates_distinct_commands():
+    guard = evidence.FailureGuard(limit=2)
+    guard.observe("pytest", ok=False)
+    assert not guard.observe("ruff", ok=False)
+    assert guard.tripped == ""
+
+
+def test_fingerprint_is_stable_and_short():
+    assert evidence.fingerprint("x") == evidence.fingerprint(" x ")
+    assert len(evidence.fingerprint("x")) == 16
+
+
+# --- agent integration -----------------------------------------------------
+
+def test_bash_check_is_recorded_in_ledger(tmp_path):
+    state = make_state(tmp_path)
+    code_agent.run_turn(state, lambda p: "```bash\npytest -q\n```", "t",
+                        lambda s: None, 1)
+    assert any("pytest" in e.command for e in state.ledger.entries)
+
+
+def test_write_tool_marks_evidence_stale(tmp_path):
+    state = make_state(tmp_path)
+    state.ledger = evidence.Ledger()
+    state.ledger.record("pytest -q", ok=True)
+    code_agent.track_outcome(state, code_agent.ToolCall("write", "a.py\n---\nx"), "Wrote a.py")
+    assert state.ledger.stale()
+
+
+def test_failed_tool_does_not_touch_ledger(tmp_path):
+    state = make_state(tmp_path)
+    state.ledger = evidence.Ledger()
+    code_agent.track_outcome(state, code_agent.ToolCall("write", "a.py"), "error: denied")
+    assert not state.ledger.stale()
+
+
+def test_non_bash_failure_counts_towards_guard(tmp_path):
+    state = make_state(tmp_path)
+    state.guard = evidence.FailureGuard(limit=2)
+    call = code_agent.ToolCall("read", "missing.py")
+    code_agent.track_outcome(state, call, "error: no such file")
+    assert not state.guard.tripped
+    code_agent.track_outcome(state, call, "error: no such file")
+    assert state.guard.tripped
+
+
+def test_run_turn_stops_after_repeated_failure(tmp_path):
+    state = make_state(tmp_path)
+    outputs = []
+    reply = "```bash\nmake explode\n```"
+
+    def execute(s, call):
+        return "error: boom"
+
+    orig = code_agent.execute
+    code_agent.execute = execute
+    try:
+        code_agent.run_turn(state, lambda p: reply, "t",
+                            lambda s: outputs.append(s), 12)
+    finally:
+        code_agent.execute = orig
+    assert "Stopping: the same command failed" in "\n".join(outputs)
+
+
+def test_ledger_block_is_injected_into_context(tmp_path):
+    state = make_state(tmp_path)
+    state.ledger = evidence.Ledger()
+    state.ledger.record("pytest -q", ok=True)
+    assert "[ok] pytest -q" in code_agent.build_context(state, "goal")
+
+
+def test_slash_evidence_reports_state(tmp_path):
+    state = make_state(tmp_path)
+    state.ledger = evidence.Ledger()
+    state.ledger.record("pytest -q", ok=True)
+    buf = io.StringIO()
+    assert code_agent.slash_extras("/evidence", "", state, lambda s: buf.write(s + "\n"))
+    text = buf.getvalue()
+    assert "Evidence:" in text and "[ok] pytest -q" in text
+
+
+def test_slash_evidence_without_ledger(tmp_path):
+    state = make_state(tmp_path)
+    buf = io.StringIO()
+    assert code_agent.slash_extras("/evidence", "", state, lambda s: buf.write(s + "\n"))
+    assert "No verification" in buf.getvalue()
