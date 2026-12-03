@@ -498,3 +498,31 @@ def test_every_bash_c_in_ai_is_guarded() -> None:
     assert not unguarded, (
         f"these functions run bash -c on a model command without the guard: {sorted(set(unguarded))}"
     )
+
+
+def test_installer_exports_the_kb_index_path(tmp_path: Path) -> None:
+    """`ai kb show` must find the index the installer wrote, not an empty default."""
+    result, _calls = _run_installer(tmp_path, skip_preflight=True)
+    assert result.returncode == 0, result.stderr
+    env_sh = tmp_path / "prefix" / "lib" / "ai" / "env.sh"
+    text = env_sh.read_text(encoding="utf-8")
+    assert "AI_KB_PATH=" in text
+    assert "prefix/lib/ai/help_index.json" in text
+
+
+def test_installer_builds_the_help_index_with_a_real_python(tmp_path: Path) -> None:
+    """A real interpreter builds the index during install, so the first run is warm."""
+    result, _calls = _run_installer(tmp_path, real_venv=True)
+    assert result.returncode == 0, result.stderr
+    index = tmp_path / "prefix" / "lib" / "ai" / "help_index.json"
+    assert index.is_file(), result.stdout
+    data = json.loads(index.read_text(encoding="utf-8"))
+    assert "df" in data and data["df"]["purpose"]
+    assert re.search(r"Help index: \d+ commands", result.stdout)
+
+
+def test_installer_stays_quiet_when_the_index_cannot_be_built(tmp_path: Path) -> None:
+    """A stub interpreter that prints nothing must not break the install."""
+    result, _calls = _run_installer(tmp_path, skip_preflight=True)
+    assert result.returncode == 0, result.stderr
+    assert "Help index: not built" in result.stdout

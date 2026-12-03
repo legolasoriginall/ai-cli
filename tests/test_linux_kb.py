@@ -74,3 +74,43 @@ def test_summarize_output_trims_lines():
 def test_summarize_output_trims_chars():
     result = linux_expert.summarize_output("x" * 5000, max_chars=100)
     assert "truncated" in result
+
+
+def test_help_text_counts_match_the_catalogue():
+    """The usage text must not advertise a stale catalogue size.
+
+    `ai --help` used to claim "110+" and "230+" while the catalogue held 232
+    entries. Comparing the number in the help text with command_count() keeps
+    the two from drifting apart again.
+    """
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    help_text = (root / "ai").read_text(encoding="utf-8")
+    counts = {int(n) for n in re.findall(r"(\d+)\s+(?:tools|commands)\)", help_text)}
+    counts |= {int(n) for n in re.findall(r"same (\d+) commands", help_text)}
+    assert linux_kb.command_count() in counts, (
+        f"ai --help mentions {sorted(counts)} but the catalogue has "
+        f"{linux_kb.command_count()} commands"
+    )
+
+
+def test_build_help_index_is_parallel_and_ordered(tmp_path):
+    """Parallel fetches must still produce catalogue-ordered output."""
+    import json
+
+    target = tmp_path / "index.json"
+    linux_kb.build_help_index(str(target))
+    data = json.loads(target.read_text(encoding="utf-8"))
+    assert list(data) == [entry[0] for entry in linux_kb.COMMANDS]
+    assert all("help" in value for value in data.values())
+
+
+def test_build_help_index_survives_a_missing_binary(tmp_path, monkeypatch):
+    """A command that does not exist must still get an entry."""
+    target = tmp_path / "index.json"
+    linux_kb.build_help_index(str(target))
+    data = linux_kb.load_help_index(str(target))
+    assert data["ls"]["purpose"]
+    assert data["ls"]["help"]

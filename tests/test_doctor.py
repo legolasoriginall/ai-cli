@@ -1,0 +1,44 @@
+"""Tests for `ai doctor` — the health report users paste into bug reports."""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import doctor
+
+
+def test_knowledge_reports_a_missing_index(tmp_path, monkeypatch):
+    """An empty index must say what to do, not just print 0."""
+    monkeypatch.setenv("AI_KB_PATH", str(tmp_path / "absent.json"))
+    info = doctor.check_knowledge()
+    assert info["indexed"] == 0
+    assert info["catalogue"] > 0
+    report = doctor.format_report({"python": doctor.check_python(),
+                                   "modules": {}, "server": {"running": False, "url": "x"},
+                                   "knowledge": info})
+    assert "ai kb build" in report
+
+
+def test_knowledge_counts_a_built_index(tmp_path, monkeypatch):
+    import linux_kb
+
+    target = tmp_path / "index.json"
+    linux_kb.build_help_index(str(target))
+    monkeypatch.setenv("AI_KB_PATH", str(target))
+    info = doctor.check_knowledge()
+    assert info["indexed"] == info["catalogue"] == linux_kb.command_count()
+
+
+def test_report_survives_minimal_input():
+    """format_report is called with partial dicts in tests and old JSON dumps."""
+    text = doctor.format_report({"python": doctor.check_python(), "modules": {},
+                                 "server": {"running": False, "url": "http://x"}})
+    assert "ai-cli doctor" in text
+    assert "Knowledge:" not in text
+
+
+def test_knowledge_lists_guides_and_skills():
+    info = doctor.check_knowledge()
+    assert info["guides"] and info["guides"] > 20
+    assert info["skills"] is None or info["skills"] >= 0

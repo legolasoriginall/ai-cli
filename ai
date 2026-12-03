@@ -9,6 +9,9 @@ VERSION="6.0.0"
 # ---------------------------------------------------------------------------
 AI_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 AI_ENV_FILE="${AI_ENV_FILE:-}"
+# Remember whether the user pointed AI_KB_PATH at an index themselves; a stale
+# env.sh from an older install must not override that choice (see below).
+AI_KB_PATH_PRESET="${AI_KB_PATH:-}"
 for candidate in \
     "$AI_ENV_FILE" \
     "$AI_SELF_DIR/env.sh" \
@@ -28,6 +31,11 @@ done
 # has no ai_engine.py beside it, so it still follows env.sh as before.
 if [[ -f "$AI_SELF_DIR/ai_engine.py" && -z "${AI_CLI_USE_INSTALLED:-}" ]]; then
     AI_ENGINE="$AI_SELF_DIR/ai_engine.py"
+    # Same reason for the help index: read the checkout's own index, not the
+    # one an older install left behind.
+    if [[ -z "$AI_KB_PATH_PRESET" ]]; then
+        unset AI_KB_PATH
+    fi
 fi
 
 PYTHON="${AI_PYTHON:-python3}"
@@ -208,7 +216,7 @@ SETUP & DIAGNOSTICS
   ai config show|get|set|path       Persistent ~/.ai-cli.json
   ai doctor [--json]                Health report
   ai models                         List free cloud models
-  ai tools [query]                  Search the Linux command catalogue (230+ tools)
+  ai tools [query]                  Search the Linux command catalogue (232 tools)
   ai tool <name>                    Expert guidance, gotchas and safe example
   ai do "task" [--yes] [--free]     Alias of ai auto: really plan, run and verify
   ai wifi <init|scan|audit|hints>  Passive, authorised WiFi assessment
@@ -224,7 +232,7 @@ SERVER (one model load, many requests)
 EXTRAS
   ai skills [list|show|run|match]   Task playbooks the model can load
   ai pentest <init|scope|run|hints>  Authorised, non-destructive security scan
-  ai kb build|show                  Offline help index for 110+ commands
+  ai kb build|show                  Offline help index for the same 232 commands
   ai bench [tokens]                 Measure real tokens/second
   ai shell [bash|zsh|fish]          Print a shell integration snippet
   ai session list|show|delete       Manage saved chats

@@ -4,6 +4,28 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Knowledge is built at install time and visible in `ai doctor`
+
+- **The installer builds the offline help index once.** `ai kb show` used to be
+  empty until the user found and ran `ai kb build`; `install.sh` now writes
+  `$PREFIX/lib/ai/help_index.json` and exports `AI_KB_PATH` from `env.sh`, so
+  the first run is already warm. A failure is a note, never a failed install.
+- **Index building runs in a thread pool.** 232 sequential `<cmd> --help`
+  subprocesses made an install-time build look hung; eight workers cut it to a
+  fraction while keeping the file in catalogue order.
+- **`ai doctor` reports the knowledge layer** — indexed commands, index path,
+  available skills and expert-guide count. An empty index now reads
+  `no help index — run ai kb build` instead of being invisible.
+- **`ai explain` obeys the configured provider, model and `AI_OFFLINE`.**
+  It used to call a hardcoded free cloud model first (a network request even
+  with `AI_OFFLINE=1`) and fall back to a hardcoded local model, ignoring
+  `ai config set model`.
+- **`ai tools <unknown>` says so** instead of printing `(0)` and stopping.
+- `ai --help` no longer advertises a stale catalogue size (was "110+"/"230+",
+  the catalogue has 232); a test now compares the help text with the real count.
+- **`doctor.format_report` no longer raises `KeyError`** on partial reports,
+  such as `--json` dumps from older versions.
+
 ### Offline mode now covers local model loading
 
 - `AI_OFFLINE=1` passes `local_files_only=True` to every `from_pretrained`

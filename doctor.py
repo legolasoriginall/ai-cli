@@ -87,6 +87,39 @@ def check_tools() -> dict:
     return {name: shutil.which(name) for name in names}
 
 
+def check_knowledge() -> dict:
+    """Report the offline knowledge that makes answers specific.
+
+    An empty help index or an empty skills directory is silent at runtime: the
+    model simply answers from memory. Surfacing it here turns "the tool feels
+    vague" into an actionable line.
+    """
+    import linux_kb
+
+    path = os.path.expanduser(
+        os.environ.get("AI_KB_PATH", "~/.local/share/ai-cli/help_index.json")
+    )
+    index = linux_kb.load_help_index(path)
+    info = {
+        "index_path": path,
+        "indexed": len(index),
+        "catalogue": linux_kb.command_count(),
+    }
+    try:
+        import skills
+
+        info["skills"] = len(skills.discover())
+    except Exception:  # noqa: BLE001
+        info["skills"] = None
+    try:
+        import linux_guides
+
+        info["guides"] = len(linux_guides.GUIDES)
+    except Exception:  # noqa: BLE001
+        info["guides"] = None
+    return info
+
+
 def check_hardware() -> dict:
     info = {"cpus": os.cpu_count() or 0}
     try:
@@ -114,35 +147,63 @@ def run_doctor() -> dict:
         "modules": check_modules(),
         "server": check_server(),
         "install": check_install(),
+        "knowledge": check_knowledge(),
         "tools": check_tools(),
         "hardware": check_hardware(),
     }
 
 
+def _format_knowledge(knowledge: dict) -> list:
+    """Render the offline knowledge section, or nothing when absent."""
+    if not knowledge:
+        return []
+    indexed = knowledge.get("indexed", 0)
+    catalogue = knowledge.get("catalogue", 0)
+    state = f"{indexed}/{catalogue} commands indexed"
+    if not indexed:
+        state = "no help index — run `ai kb build`"
+    lines = ["Knowledge:", f"  help index {state}", f"  path       {knowledge.get('index_path')}"]
+    if knowledge.get("skills") is not None:
+        lines.append(f"  skills     {knowledge['skills']} available")
+    if knowledge.get("guides"):
+        lines.append(f"  guides     {knowledge['guides']} expert guides")
+    return lines
+
+
+def _format_modules(modules: dict) -> list:
+    lines = ["Modules:"]
+    for name, info in modules.items():
+        if info.get("ok"):
+            status = f"v{info.get('version', '?')}"
+        else:
+            status = "MISSING" + (" (required)" if info.get("required") else " (optional)")
+        lines.append(f"  {name:18} {status}")
+    return lines
+
+
 def format_report(report: dict) -> str:
+    """Render a health report.
+
+    Every section is optional: `--json` dumps from older versions, partial
+    reports and third-party callers must render instead of raising KeyError.
+    """
+    py = report.get("python", {})
     lines = ["ai-cli doctor", "============", ""]
-    py = report["python"]
-    lines.append(f"Python:     {py['version']} {'[OK]' if py['ok'] else '[FAIL: need 3.10+]'}")
-    lines.append(f"Executable: {py['executable']}")
+    lines.append(f"Python:     {py.get('version', '?')} {'[OK]' if py.get('ok') else '[FAIL: need 3.10+]'}")
+    lines.append(f"Executable: {py.get('executable', '?')}")
     hw = report.get("hardware", {})
     if hw:
         accel = "CUDA" if hw.get("cuda") else ("CPU only" if hw.get("cuda") is False else "unknown")
         lines.append(f"Hardware:   {hw.get('cpus')} CPUs, {hw.get('ram_gb', '?')} GB RAM, {accel}")
-    lines.append("")
-    lines.append("Modules:")
-    for name, info in report["modules"].items():
-        if info["ok"]:
-            status = f"v{info['version']}"
-        else:
-            status = "MISSING" + (" (required)" if info.get("required") else " (optional)")
-        lines.append(f"  {name:18} {status}")
-    lines.append("")
-    srv = report["server"]
-    state = "READY" if srv.get("ready") else ("LOADING" if srv["running"] else "stopped")
-    lines.append(f"Server:     {srv['url']} [{state}]")
+    lines += [""] + _format_modules(report.get("modules", {})) + [""]
+
+    srv = report.get("server", {})
+    state = "READY" if srv.get("ready") else ("LOADING" if srv.get("running") else "stopped")
+    lines.append(f"Server:     {srv.get('url', server_url())} [{state}]")
     if srv.get("model"):
         lines.append(f"  model: {srv['model']}")
     lines.append("")
+
     install = report.get("install", {})
     if install:
         lines.append("Install:")
@@ -150,11 +211,18 @@ def format_report(report: dict) -> str:
         lines.append(f"  modules    {install.get('lib_dir')}")
         lines.append(f"  config     {install.get('config')}")
     for path, info in report.get("paths", {}).items():
-        lines.append(f"  {path}: {'found' if info['exists'] else 'not found'}")
+        lines.append(f"  {path}: {'found' if info.get('exists') else 'not found'}")
     lines.append("")
-    lines.append("Tools:")
-    for name, path in report["tools"].items():
-        lines.append(f"  {name:10} {path or 'not found'}")
+
+    knowledge = _format_knowledge(report.get("knowledge", {}))
+    if knowledge:
+        lines += knowledge + [""]
+
+    tools = report.get("tools", {})
+    if tools:
+        lines.append("Tools:")
+        for name, path in tools.items():
+            lines.append(f"  {name:10} {path or 'not found'}")
     return "\n".join(lines)
 
 

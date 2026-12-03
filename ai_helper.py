@@ -370,6 +370,11 @@ def cmd_tools(argv: list) -> int:
         entries = [
             entry for entry in linux_kb.retrieve_relevant(query, top_n=20)
         ]
+        if not entries:
+            # A silent zero looks like a broken search; say what to try next.
+            print(f"No catalogue match for '{query}'.")
+            print("Try a shorter or more generic keyword, or browse: ai tools")
+            return 0
         print(f"Commands matching '{query}' ({len(entries)}):")
         for name, category, purpose, flags, example, _tags in entries:
             print(f"  {name:<14} {purpose}")
@@ -506,18 +511,36 @@ def cmd_explain(argv: list) -> int:
         f"Explain the Linux command '{topic}' concisely: what it does, key flags, "
         f"one example. Use this reference if relevant:\n{kb_text}"
     )
-    try:
-        print(_generate_cloud("opencode/hy4-flash-free", {"prompt": prompt}))
-        return 0
-    except Exception:  # noqa: BLE001 - fall back to the local model
-        try:
-            from ai_engine import batch_generate
+    # Follow the configured provider and model instead of hardcoding both: a
+    # user who picked a different model should not get a surprise download, and
+    # AI_OFFLINE must keep its promise of "no network".
+    from ai_config import load_config
 
-            print(batch_generate("Qwen/Qwen2.5-1.5B-Instruct", prompt, 200, 0.3, 0.95))
+    config = load_config()
+    model = str(config.get("model") or "")
+    provider = str(config.get("provider") or "local")
+    offline = os.environ.get("AI_OFFLINE", "").strip().lower() in ("1", "true", "yes", "on")
+
+    if provider in ("opencode", "blockrun") and not offline:
+        try:
+            print(_generate_cloud(model, {"prompt": prompt}))
             return 0
-        except Exception as exc:  # noqa: BLE001
-            print(f"Error: {exc}", file=sys.stderr)
-            return 1
+        except Exception:  # noqa: BLE001 - fall back to the local model
+            pass
+
+    try:
+        from ai_engine import batch_generate
+
+        local_model = model if model and provider == "local" else "Qwen/Qwen2.5-1.5B-Instruct"
+        print(batch_generate(local_model, prompt, 200, 0.3, 0.95))
+        return 0
+    except SystemExit as exc:
+        # The engine prints its own reason (e.g. "not cached locally") and exits.
+        code = exc.code if isinstance(exc.code, int) else 1
+        return code or 1
+    except Exception as exc:  # noqa: BLE001
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
 
 def cmd_memory(argv: list) -> int:

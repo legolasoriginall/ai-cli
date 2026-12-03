@@ -226,28 +226,49 @@ def command_count() -> int:
     return len(COMMANDS)
 
 
-def build_help_index(path: str) -> str:
+def _fetch_help(name: str) -> str:
+    """Return the first lines of `name --help`, or "" when unavailable.
+
+    Split out from build_help_index so the same call can run in a thread.
+    """
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            f"{name} --help 2>&1 | head -25",
+            shell=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        return (out.stdout or out.stderr).strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def build_help_index(path: str, workers: int = 8) -> str:
     """Fetch `--help` for every catalogued command and cache it locally.
 
     This makes tool documentation available offline and avoids repeated
     `man` invocations during agent runs.
+
+    The fetches run in a small thread pool: each one is a subprocess that
+    mostly waits on the kernel, so 230 of them sequentially took long enough
+    to make an install-time build feel hung. Results are written in catalogue
+    order so the file stays stable across runs.
     """
-    import subprocess
+    import json
+    from concurrent.futures import ThreadPoolExecutor
     from pathlib import Path
 
+    names = [entry[0] for entry in COMMANDS]
+    # One slow command must not stall the rest, but keep the pool small enough
+    # that a laptop is not swamped by 230 concurrent processes.
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, 16))) as pool:
+        texts = list(pool.map(_fetch_help, names))
+
     index = {}
-    for name, category, purpose, flags, example, tags in COMMANDS:
-        try:
-            out = subprocess.run(
-                f"{name} --help 2>&1 | head -25",
-                shell=True,
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
-            text = (out.stdout or out.stderr).strip()
-        except Exception:  # noqa: BLE001
-            text = ""
+    for (name, category, purpose, flags, example, _tags), text in zip(COMMANDS, texts):
         index[name] = {
             "category": category,
             "purpose": purpose,
@@ -257,7 +278,6 @@ def build_help_index(path: str) -> str:
         }
     target = Path(path).expanduser()
     target.parent.mkdir(parents=True, exist_ok=True)
-    import json
     target.write_text(json.dumps(index, indent=2, ensure_ascii=False), encoding="utf-8")
     return str(target)
 
