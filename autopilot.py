@@ -24,7 +24,8 @@ from pathlib import Path
 
 import audit
 import permissions
-from ai_utils import extract_bash_command
+from ai_utils import extract_bash_command, truncate_history
+from linux_expert import summarize_output
 
 AUTO_SYSTEM = """You are an autonomous Linux agent. Complete the user's goal with NO user interaction.
 Reply with ONLY one of:
@@ -1378,15 +1379,61 @@ def _run_shell_command(
     output, code = _run_and_audit_shell(command, timeout, session, i)
     context = _finalize_shell_step(i, command, output, code, context, result, save, on_step)
 
-    # Stopper: too many consecutive failures.
-    if consecutive_failures(result.steps) >= 5:
-        audit.record(
-            "stop", "too many consecutive failures", ok=False, session=session, meta={"step": i}
+    if code != 0:
+        context, action = _attempt_self_heal(
+            command, output, context, result, save, on_step,
+            session, i, assume_yes, confirmer, timeout,
         )
+        if action == "break":
+            return context, action
+
+    return context, None
+
+
+def _attempt_self_heal(
+    command: str, output: str, context: str, result: AutoResult, save,
+    on_step, session: str, i: int, assume_yes: bool, confirmer,
+    timeout: int,
+) -> tuple[str, str | None]:
+    """Try one self-heal fix after a shell command fails.
+
+    `selfheal.heal()` proposes a fix; the proposal runs through the same
+    `evaluate()` gate and audit log as any other command, so the safety
+    gates still apply. A successful fix appends its own step (breaking the
+    failure streak); when there is no fix or the gate blocks it, the failure
+    still counts toward the normal stopper. Returns ``(context, action)``.
+    """
+    import selfheal
+
+    proposal = selfheal.heal(command, output, context)
+    if proposal.command:
+        decision = evaluate(proposal.command, assume_yes=assume_yes, confirmer=confirmer)
+        if not decision.allowed:
+            audit.record("blocked", proposal.command, ok=False, session="selfheal",
+                         meta={"reason": decision.reason, "original": command, "step": i})
+            context += f"\n[System] Self-heal fix blocked: {decision.reason}\n"
+            save("BLOCKED", i + 1, context, action=f"selfheal blocked: {command}", output=decision.reason)
+        else:
+            audit.record("allow", proposal.command, session="selfheal",
+                         meta={"reason": proposal.reason, "original": command, "step": i})
+            fix_output, fix_code = run_command(proposal.command, timeout)
+            audit.record("shell", proposal.command, ok=(fix_code == 0), session=session,
+                         meta={"step": i, "exit": fix_code, "selfheal": True, "output": fix_output[:500]})
+            step = Step(i, command=proposal.command, output=fix_output, ok=(fix_code == 0))
+            result.steps.append(step)
+            if on_step:
+                on_step(step)
+            context += f"\n[Step {i}] selfheal $ {proposal.command}\n[Exit: {fix_code}]\n[Output: {summarize_output(fix_output)}]\n"
+            context = truncate_history(context, max_chars=6000, keep_last_turns=8)
+            save("shell", i + 1, context, action=proposal.command, output=fix_output)
+
+    # Stopper: too many consecutive failures. A successful fix breaks the streak;
+    # no known fix or a blocked fix leaves the streak intact.
+    if consecutive_failures(result.steps) >= 5:
+        audit.record("stop", "too many consecutive failures", ok=False, session=session, meta={"step": i})
         result.stopped_reason = "5 commands failed in a row; stopping instead of burning more steps"
         save("PRECHECK", i + 1, context, action="stopped: consecutive failures")
         return context, "break"
-
     return context, None
 
 

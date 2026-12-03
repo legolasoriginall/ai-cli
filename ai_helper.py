@@ -39,6 +39,7 @@ from sysdiag import (
     cmd_crontabdiag, cmd_gitdiag, cmd_logwatch, cmd_netdiag, cmd_perfdiag,
     cmd_pkgdiag, cmd_servicediag, cmd_sysinfo, cmd_userdiag,
 )
+from selfheal import cmd_selfheal
 
 # Keys accepted in a JSON generate payload.
 PAYLOAD_KEYS = (
@@ -1566,6 +1567,12 @@ def main(argv=None) -> int:
 
     if command == "crontabdiag":
         return cmd_crontabdiag(rest)
+
+    if command == "sysdiag":
+        return cmd_sysdiag(rest)
+
+    if command == "fix":
+        return cmd_selfheal(rest)
 
     print(f"Unknown command: {command}", file=sys.stderr)
     return 2

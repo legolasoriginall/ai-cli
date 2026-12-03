@@ -408,3 +408,69 @@ def test_run_shell_command_allowed_executes(tmp_path, monkeypatch):
     # Checkpoint phases: ALLOW then shell
     phases = [c["phase"] for c in save.calls]
     assert "ALLOW" in phases and "shell" in phases
+
+
+def test_run_shell_command_self_heals_then_completes(tmp_path, monkeypatch):
+    """A failed command triggers a self-heal fix; a successful fix breaks the streak."""
+    import audit
+
+    import selfheal
+
+    audit_log = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(audit, "AUDIT_FILE", audit_log)
+    monkeypatch.setattr(ap.permissions, "PERMS_FILE", tmp_path / "no-perms.json")
+
+    calls = {"n": 0}
+
+    def gen(prompt, system=""):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return "```bash\ncat 'missing-file'\n```"
+        return "TASK_COMPLETE"
+
+    monkeypatch.setattr(
+        selfheal,
+        "heal",
+        lambda command, error, context="": selfheal.HealResult(
+            "echo HEALED_SELFHEAL", "healed via echo", 0.9, "not-found",
+        ),
+    )
+
+    result = ap.run_autopilot(
+        "heal me", gen, max_steps=6, checkpoint_file=tmp_path / "cp.json"
+    )
+
+    assert result.done is True
+    healed = [s for s in result.steps if s.command == "echo HEALED_SELFHEAL"]
+    assert healed, "the self-heal fix step must be recorded"
+    assert healed[0].ok is True
+    assert "HEALED_SELFHEAL" in healed[0].output
+    failed = [s for s in result.steps if s.command and not s.ok]
+    assert failed, "the original failing step must remain in the record"
+    # The fix ran through the audit log under the selfheal session.
+    lines = audit_log.read_text(encoding="utf-8").splitlines()
+    assert any('"selfheal": true' in line for line in lines)
+
+
+def test_run_shell_command_no_fix_known_still_stops(tmp_path, monkeypatch):
+    """With no automated fix known, failures count toward the stop limit as before."""
+    import selfheal
+
+    monkeypatch.setattr(ap.permissions, "PERMS_FILE", tmp_path / "no-perms.json")
+    monkeypatch.setattr(
+        selfheal,
+        "heal",
+        lambda command, error, context="": selfheal.HealResult(None, "no fix known", 0.0, "unknown"),
+    )
+
+    def gen(prompt, system=""):
+        return "```bash\nfalse\n```"
+
+    result = ap.run_autopilot("keep failing", gen, max_steps=4, checkpoint_file=tmp_path / "cp.json")
+
+    assert result.done is False
+    assert result.stopped_reason == ""
+    executed = [s for s in result.steps if s.command and not s.command.startswith(("verify:", "TASK_COMPLETE"))]
+    assert len(executed) == 4
+    assert all(not s.ok for s in executed)
+    assert not any(s.command == "echo HEALED_SELFHEAL" for s in result.steps)

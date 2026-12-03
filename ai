@@ -140,6 +140,7 @@ FREE_ARGS=()
 TOOLS_ARGS=()
 WIFI_ARGS=()
 SYSDIAG_ARGS=()
+FIX_ARGS=()
 BENCH_TOKENS="64"
 SHELL_TYPE="bash"
 SHELL_PATH=""
@@ -503,6 +504,7 @@ while [[ $# -gt 0 ]]; do
         userdiag)           MODE="userdiag"; SYSDIAG_ARGS=("$@"); set -- ;;
         crontabdiag)        MODE="crontabdiag"; SYSDIAG_ARGS=("$@"); set -- ;;
         sysdiag)            MODE="sysdiag"; SYSDIAG_ARGS=("$@"); set -- ;;
+        fix)                MODE="fix"; FIX_ARGS=("$@"); set -- ;;
         shell)             MODE="shell"; shift; [[ -n "${1:-}" ]] && SHELL_TYPE="$1" && shift ;;
         kb)                MODE="kb"; shift; [[ -n "${1:-}" ]] && KB_ACTION="$1" && shift
                            [[ -n "${1:-}" ]] && KB_PATH="$1" && shift ;;
@@ -1018,6 +1020,9 @@ PY
         ;;
     sysdiag)
         "$PYTHON" "$HELPER" sysdiag "${SYSDIAG_ARGS[@]+"${SYSDIAG_ARGS[@]}"}"
+        ;;
+    fix)
+        "$PYTHON" "$HELPER" fix "${FIX_ARGS[@]+"${FIX_ARGS[@]}"}"
         ;;
     free)
         "$PYTHON" "$HELPER" free "${FREE_ARGS[@]+"${FREE_ARGS[@]}"}"
