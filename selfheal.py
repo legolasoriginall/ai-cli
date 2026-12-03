@@ -14,12 +14,14 @@ Usage:
 CLI:
     ai fix "rm /nonexistent"   # analyze and print a fix
     ai fix --last              # fix the last failed command from the audit log
+    ai fix <cmd> --last        # use <cmd>, but error from last audit-log failure
 """
 
 from __future__ import annotations
 
 import json
 import re
+import sys
 from dataclasses import dataclass
 
 import audit
@@ -223,39 +225,38 @@ def apply_fix(command: str, error: str, context: str = "", assume_yes: bool = Fa
 # ---------------------------------------------------------------------------
 
 def cmd_selfheal(argv: list) -> int:
-    """ai fix <command> [--error TEXT] [--assume-yes]
-
-    Analyze a failed command and propose/execute a fix.
-    """
+    """ai fix <command> [--error TEXT] [--assume-yes] [--last]"""
     if not argv:
-        print("usage: ai fix <command> [--error TEXT] [--assume-yes]", file=__import__("sys").stderr)
+        print("usage: ai fix <command> [--error TEXT] [--assume-yes] [--last]", file=sys.stderr)
         return 2
-    command = argv[0]
-    error = ""
-    assume_yes = False
-    i = 1
+    command = error = ""
+    assume_yes = use_last = False
+    i = 0
     while i < len(argv):
-        if argv[i] == "--error" and i + 1 < len(argv):
-            error = argv[i + 1]
-            i += 2
-        elif argv[i] == "--assume-yes":
-            assume_yes = True
-            i += 1
+        a = argv[i]
+        if a == "--error" and i + 1 < len(argv):
+            error = argv[i + 1]; i += 2
+        elif a == "--assume-yes":
+            assume_yes = True; i += 1
+        elif a == "--last":
+            use_last = True; i += 1
         else:
-            i += 1
-
-    if not error:
-        # Try to find the last failure in the audit log.
+            command = a; i += 1
+    if use_last or not error:
         try:
             log = audit.AUDIT_FILE.read_text(encoding="utf-8") if audit.AUDIT_FILE.exists() else ""
             lines = [l for l in log.splitlines() if '"action": "shell"' in l and '"ok": false' in l]
             if lines:
                 last = json.loads(lines[-1])
-                error = last.get("meta", {}).get("output", "")
-                command = last.get("command", command)
+                if use_last:
+                    command = last.get("detail", command)
+                if not error:
+                    error = last.get("meta", {}).get("output", "")
         except Exception:  # noqa: BLE001
             pass
-
+    if not command:
+        print("usage: ai fix <command> [--error TEXT] [--assume-yes] [--last]", file=sys.stderr)
+        return 2
     result = heal(command, error)
     print(f"category: {result.category}")
     print(f"confidence: {result.confidence:.2f}")

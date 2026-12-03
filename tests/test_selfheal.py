@@ -165,3 +165,68 @@ def test_cmd_selfheal_prints_fix(capsys):
 def test_cmd_selfheal_no_command_errors_out(capsys):
     assert selfheal.cmd_selfheal([]) == 2
     assert "usage" in capsys.readouterr().err
+
+
+def test_cmd_selfheal_last_uses_audit_log(tmp_path, capsys, monkeypatch):
+    """ai fix --last reads command and error from the last failed shell audit entry."""
+    import audit
+
+    audit_log = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(audit, "AUDIT_FILE", audit_log)
+    audit_log.write_text(
+        '{"action": "shell", "detail": "cat missing", "ok": false, "session": "s", '
+        '"meta": {"step": 1, "exit": 1, "output": "cat: '"'"'missing'"'"': No such file or directory"}}\n',
+        encoding="utf-8",
+    )
+
+    selfheal.cmd_selfheal(["--last"])
+    out = capsys.readouterr().out
+    assert "category: not-found" in out
+    assert "fix: ls -la missing 2>&1 || true" in out
+
+
+def test_cmd_selfheal_last_overrides_command(tmp_path, capsys, monkeypatch):
+    """ai fix <cmd> --last uses the audit log's command, not the provided one."""
+    import audit
+
+    audit_log = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(audit, "AUDIT_FILE", audit_log)
+    audit_log.write_text(
+        '{"action": "shell", "detail": "rm /root/secret", "ok": false, "session": "s", '
+        '"meta": {"step": 1, "exit": 1, "output": "rm: cannot remove '"'"'/root/secret'"'"': Permission denied"}}\n',
+        encoding="utf-8",
+    )
+
+    selfheal.cmd_selfheal(["echo hello", "--last"])
+    out = capsys.readouterr().out
+    assert "category: permission" in out
+    assert "fix: ai grant /root/secret write" in out
+
+
+def test_cmd_selfheal_last_with_error_override(tmp_path, capsys, monkeypatch):
+    """ai fix --last --error TEXT uses the provided error with the audit log's command."""
+    import audit
+
+    audit_log = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(audit, "AUDIT_FILE", audit_log)
+    audit_log.write_text(
+        '{"action": "shell", "detail": "rm /root/secret", "ok": false, "session": "s", '
+        '"meta": {"step": 1, "exit": 1, "output": "rm: cannot remove '"'"'/root/secret'"'"': Permission denied"}}\n',
+        encoding="utf-8",
+    )
+
+    selfheal.cmd_selfheal(["--last", "--error", "custom timeout message"])
+    out = capsys.readouterr().out
+    assert "category: timeout" in out
+    assert "fix: timeout 30 rm /root/secret" in out
+
+
+def test_cmd_selfheal_last_no_audit_log(capsys, monkeypatch, tmp_path):
+    """ai fix --last with no audit log falls back to the provided command with no error."""
+    import audit
+
+    monkeypatch.setattr(audit, "AUDIT_FILE", tmp_path / "no-audit.jsonl")
+    selfheal.cmd_selfheal(["ls /tmp", "--last"])
+    out = capsys.readouterr().out
+    assert "category: unknown" in out
+    assert "fix: none" in out
