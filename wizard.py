@@ -130,9 +130,7 @@ def run_wizard(path: Path | None = None) -> str:
     if provider == "opencode" and not shutil.which("opencode") and not shutil.which("opencode2"):
         print("Note: the opencode CLI is not installed — cloud models will be unavailable.")
         print("      Install it, or switch back with: ai config set provider local")
-    if provider == "blockrun":
-        print("Note: BlockRun is remote — do not send secrets or private files.")
-    if provider == "freellmapi":
-        print("Note: freellmapi is remote — do not send secrets or private files.")
+    if provider in ("blockrun", "freellmapi"):
+        print(f"Note: {provider} is remote — do not send secrets or private files.")
     print("\nTry: ai \"hello\"   |   ai --help")
     return saved

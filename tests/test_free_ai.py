@@ -378,3 +378,64 @@ def test_router_route_uses_freellmapi(monkeypatch):
     assert calls[0][0] == "hello"
 
 
+# ---------------------------------------------------------------------------
+# ai_helper.cmd_free / cmd_models with freellmapi
+# ---------------------------------------------------------------------------
+
+
+def test_cmd_free_provider_freellmapi(monkeypatch, capsys):
+    """ai free --provider freellmapi <q> routes only to freellmapi."""
+    import ai_helper
+
+    called = {}
+
+    def fake_auto(prompt, system="", history="", refresh=False, order=None):
+        called.update(prompt=prompt, system=system, history=history, refresh=refresh, order=order)
+        return {"answer": "freellmapi says hi", "provider": "freellmapi",
+                "model": "gpt-4o-mini", "tried": ["freellmapi"], "errors": {}}
+
+    monkeypatch.setattr("free_ai.auto_generate", fake_auto)
+    code = ai_helper.cmd_free(["--provider=freellmapi", "salam"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "freellmapi says hi" in out
+    assert called["order"] == ("freellmapi",)
+
+
+def test_cmd_free_no_failure_reports_provider(monkeypatch, capsys):
+    """ai free --provider freellmapi --no-failover reports the provider error."""
+    import ai_helper
+
+    def fake_auto(prompt, system="", history="", refresh=False, order=None):
+        return {"answer": "", "provider": "", "model": "", "tried": ["freellmapi"],
+                "errors": {"freellmapi": "endpoint down"}}
+
+    monkeypatch.setattr("free_ai.auto_generate", fake_auto)
+    code = ai_helper.cmd_free(["--provider=freellmapi", "--no-failover", "salam"])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "freellmapi" in err and "endpoint down" in err
+
+
+def test_cmd_models_freellmapi(monkeypatch, capsys):
+    """ai models --provider freellmapi lists the catalogue."""
+    import ai_helper
+
+    catalog = {"freellmapi": fa.Provider("freellmapi", True, ["gpt-4o-mini", "gpt-3.5-turbo"], latency_ms=40)}
+    monkeypatch.setattr("free_ai.discover_catalog", lambda refresh=False: catalog)
+    code = ai_helper.cmd_models(["--provider=freellmapi"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "gpt-4o-mini" in out
+    assert "gpt-3.5-turbo" in out
+
+
+def test_cmd_models_unknown_provider_errors(monkeypatch, capsys):
+    import ai_helper
+
+    code = ai_helper.cmd_models(["--provider=nosuchprovider"])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "unknown free provider" in err
+
+

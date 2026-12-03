@@ -77,41 +77,51 @@ def _postprocess(text: str, payload: dict) -> str:
     return text
 
 
+def _cloud_provider_factory(name: str):
+    """Return (generate_fn, default_model, prefix) for a cloud provider name.
+
+    Kept as a registry so adding a new free provider is one entry here plus
+    its provider module — no if/else chain to extend.
+    """
+    if name == "blockrun":
+        from blockrun_provider import DEFAULT_MODEL as DEFAULT, generate as gen
+        return gen, DEFAULT, "blockrun/"
+    if name == "freellmapi":
+        from freellmapi_provider import DEFAULT_MODEL as DEFAULT, generate as gen
+        return gen, DEFAULT, "freellmapi/"
+    if name == "opencode":
+        from opencode_provider import DEFAULT_MODEL as DEFAULT, generate as gen
+        return gen, DEFAULT, "opencode/"
+    raise ValueError(f"unknown cloud provider: {name}")
+
+
 def _generate_cloud(model: str, payload: dict) -> str:
     """Generate with a cloud provider (no torch import needed)."""
-    if model.startswith("blockrun/") or payload.get("provider") == "blockrun":
-        from blockrun_provider import DEFAULT_MODEL as BR_DEFAULT
-        from blockrun_provider import generate as br_generate
+    provider = str(payload.get("provider") or "")
+    prefix = ""
+    name = model
+    if model.startswith("blockrun/"):
+        provider, prefix, name = "blockrun", "blockrun/", model.split("/", 1)[1]
+    elif model.startswith("freellmapi/"):
+        provider, prefix, name = "freellmapi", "freellmapi/", model.split("/", 1)[1]
+    elif model.startswith("opencode/"):
+        provider, prefix, name = "opencode", "opencode/", model.split("/", 1)[1]
 
-        name = model.split("/", 1)[1] if model.startswith("blockrun/") else (model or BR_DEFAULT)
-        return br_generate(
-            payload.get("prompt", ""),
-            model=name or BR_DEFAULT,
-            system=payload.get("system", ""),
-            history=payload.get("history", ""),
-        )
+    if not provider:
+        # Backward-compatible default: unknown cloud model goes to OpenCode.
+        provider, prefix, name = "opencode", "opencode/", model
 
-    if model.startswith("freellmapi/") or payload.get("provider") == "freellmapi":
-        from freellmapi_provider import DEFAULT_MODEL as FL_DEFAULT
-        from freellmapi_provider import generate as fl_generate
-
-        name = model.split("/", 1)[1] if model.startswith("freellmapi/") else (model or FL_DEFAULT)
-        return fl_generate(
-            payload.get("prompt", ""),
-            model=name or FL_DEFAULT,
-            system=payload.get("system", ""),
-            history=payload.get("history", ""),
-        )
-
-    from opencode_provider import generate as oc_generate
-
-    return oc_generate(
-        payload.get("prompt", ""),
-        model=model,
-        system=payload.get("system", ""),
-        history=payload.get("history", ""),
-        session=payload.get("session", ""),
-    )
+    gen, default_model, _prefix = _cloud_provider_factory(provider)
+    model_name = name or default_model
+    kwargs = {
+        "prompt": payload.get("prompt", ""),
+        "model": model_name,
+        "system": payload.get("system", ""),
+        "history": payload.get("history", ""),
+    }
+    if provider == "opencode":
+        kwargs["session"] = payload.get("session", "")
+    return gen(**kwargs)
 
 
 def _handle_generate(args: list) -> int:
@@ -133,7 +143,7 @@ def _handle_generate(args: list) -> int:
 
     if model.startswith("blockrun/") or model.startswith("opencode/") or model.startswith("freellmapi/") or provider in ("blockrun", "opencode", "freellmapi"):
         try:
-            print(_postprocess(_generate_cloud(model or provider, payload), payload))
+            print(_postprocess(_generate_cloud(model, payload), payload))
             return 0
         except Exception as exc:  # noqa: BLE001
             print(f"Error: {exc}", file=sys.stderr)
@@ -471,15 +481,20 @@ def cmd_tool(argv: list) -> int:
 
 
 def cmd_free(argv: list) -> int:
-    """ai free [--list] [--refresh] [question].
+    """ai free [--list] [--refresh] [--provider X] [--no-failover] [question].
 
     With a question, discover and use the best free provider automatically.
+    With --provider, only that provider is tried (no failover to others).
     Without one (or with --list), show what discovery currently sees.
     """
     import free_ai
 
     refresh = "--refresh" in argv
     list_only = "--list" in argv or "--discover" in argv
+    provider = None
+    for a in argv:
+        if a.startswith("--provider="):
+            provider = a.split("=", 1)[1]
     prompt = " ".join(a for a in argv if not a.startswith("--"))
 
     if list_only or not prompt:
@@ -487,17 +502,64 @@ def cmd_free(argv: list) -> int:
         return 0
 
     system = os.environ.get("AI_SYSTEM", "")
-    result = free_ai.auto_generate(prompt, system=system, refresh=refresh)
+    order = (provider,) if provider else None
+    result = free_ai.auto_generate(
+        prompt, system=system, refresh=refresh, order=order
+    )
     if not result["answer"]:
-        print("No free provider answered. Try `ai free --list --refresh`.", file=sys.stderr)
-        for name, error in result["errors"].items():
-            print(f"  {name}: {error}", file=sys.stderr)
+        if provider:
+            print(
+                f"No answer from free provider {provider}. "
+                f"Try `ai free --list --refresh`.",
+                file=sys.stderr,
+            )
+            for name, error in result["errors"].items():
+                print(f"  {name}: {error}", file=sys.stderr)
+        else:
+            print("No free provider answered. Try `ai free --list --refresh`.", file=sys.stderr)
+            for name, error in result["errors"].items():
+                print(f"  {name}: {error}", file=sys.stderr)
         return 1
     print(result["answer"])
     print(
         f"[served by: {result['provider']} / {result['model']}] tried={result['tried']}",
         file=sys.stderr,
     )
+    return 0
+
+
+def cmd_models(argv: list) -> int:
+    """ai models [--provider X] [--refresh].
+
+    List live free models. With --provider, list that provider's catalogue;
+    otherwise list every discovered provider and its models.
+    """
+    import free_ai
+
+    refresh = "--refresh" in argv
+    provider = None
+    for a in argv:
+        if a.startswith("--provider="):
+            provider = a.split("=", 1)[1]
+
+    if provider:
+        catalog = free_ai.discover_catalog(refresh=refresh)
+        p = catalog.get(provider)
+        if p is None:
+            print(f"unknown free provider: {provider}", file=sys.stderr)
+            print("Known: " + ", ".join(free_ai.PROVIDER_NAMES), file=sys.stderr)
+            return 1
+        if not p.models:
+            print(f"no models advertised by {provider} (cached default: {free_ai.DEFAULT_MODELS.get(provider, '')})")
+            return 0
+        for m in p.models:
+            print(m)
+        return 0
+
+    for p in free_ai.discover(refresh=refresh):
+        models = ", ".join(p.models) or "(none cached)"
+        status = "ready" if p.available else "offline"
+        print(f"{p.name:12} [{status}] {models}")
     return 0
 
 
@@ -1416,6 +1478,9 @@ def main(argv=None) -> int:
 
     if command == "free":
         return cmd_free(rest)
+
+    if command == "models":
+        return cmd_models(rest)
 
     if command == "config":
         return cmd_config(rest)

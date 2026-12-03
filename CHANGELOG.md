@@ -4,6 +4,22 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### freellmapi free provider
+
+- Added `freellmapi_provider.py`: an OpenAI-compatible, no-API-key free provider
+  (`https://freellmapi.com/v1/chat/completions`) mirroring `blockrun_provider.py`
+  (pure stdlib, `list_models`, `is_available`, `generate(return_served=True)`).
+- Registered `freellmapi` in `free_ai.py` (probes, default model `gpt-4o-mini`,
+  discover/offline support), `router.py` (default order and `_generate_freellmapi`),
+  `ai_helper.py` (cloud registry, `ai free --provider`, `ai models`, explain) and
+  `pyproject.toml` (`py-modules`).
+- `freellmapi` discovery cache uses a shorter TTL (5 min) than opencode/blockrun
+  (30 min) because free endpoints are flakier.
+- Added `ai free --provider X --no-failover` and `ai models [--provider X]`.
+- Exposed `freellmapi` in the interactive wizard and README.
+- Refactored `ai_helper._generate_cloud` into a provider registry so adding a new
+  cloud provider is one registry entry plus its module.
+
 ### `ai code`: a Claude Code-style coding agent
 
 - Bare `ai` (in a terminal) and `./run` now open a coding REPL instead of a

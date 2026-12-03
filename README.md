@@ -504,9 +504,11 @@ ai config set language Persian
 
 ```bash
 ai free --list                 # وضعیت، تأخیر و تعداد مدلها (بدون ارسال prompt)
-ai free --list --refresh       # نادیده گرفتن کش ۳۰ دقیقهای کشف
+ai free --list --refresh       # نادیده گرفتن کش کشف
 ai free "سؤال شما"             # استفاده خودکار از بهترین مدل رایگان
-ai models                      # فهرست ساده مدلها
+ai free --provider freellmapi "سوال"  # فقط freellmapi تلاش می‌شود (بدون فیلور به دیگران)
+ai models                      # فهرست همه ارائه‌دهندگان و مدلها
+ai models --provider freellmapi  # فهرست مدلهای freellmapi
 ai do "task" --free            # همان کشف خودکار، برای generation مراحل ai do
 ai -m opencode/big-pickle "..."                      # نیازمند CLI ‏opencode
 ai -m blockrun/nvidia/nemotron-3.5-lightning "..."   # نیازی به کلید ندارد
@@ -517,8 +519,8 @@ ai -m freellmapi/gpt-4o-mini "..."                    # نیازی به کلید
 برود، از همان کشف خودکار استفاده میکند — یعنی روی ماشینی که CLI ‏opencode یا دسترسی به BlockRun / freellmapi ندارد، باز هم پاسخ میگیرید. `ai route` هم ترتیب کشفشده را به
 کار میگیرد (مدل محلی همچنان اولویت دارد چون آفلاین و رایگان است).
 
-نتایج کشف در `~/.cache/ai-cli/free-ai-providers.json` با TTL ‏۳۰ دقیقه ذخیره
-می‌شود. `AI_OFFLINE=1` هیچ کاوش شبکه‌ای انجام نمی‌دهد و فقط از کش یا بررسی‌های محلی
+نتایج کشف در `~/.cache/ai-cli/free-ai-providers.json` با TTL ذخیره می‌شود
+(۳۰ دقیقه برای opencode/blockrun، ۵ دقیقه برای freellmapi). `AI_OFFLINE=1` هیچ کاوش شبکه‌ای انجام نمی‌دهد و فقط از کش یا بررسی‌های محلی
 استفاده میکند. این پرچم شامل مدل محلی هم میشود: مدلی که در کش نیست فوراً رد میشود
 (بدون تلاش برای دانلود) و مدل کششده معمولی کار میکند. آمار موفقیت/شکست همان آمار
 `ai usage` است.

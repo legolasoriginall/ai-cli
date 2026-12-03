@@ -68,10 +68,10 @@ instead of waiting longer.
 Say so, plainly:
 
 - **Fluent Persian / long-form writing** → local 1.5B is not enough; use
-  `ai --provider blockrun` (free, no key) and accept that prompts leave the
-  machine.
+  `ai --provider blockrun` or `ai --provider freellmapi` (free, no key) and accept
+  that prompts leave the machine.
 - **Sub-second latency on a phone or 2 GB VM** → nothing local will satisfy
-  this; keep `--provider blockrun`.
+  this; keep `--provider blockrun` or `--provider freellmapi`.
 - **Privacy-critical** → local only, accept the quality ceiling, and disable
   cloud failover: `ai config set failover false`.
 

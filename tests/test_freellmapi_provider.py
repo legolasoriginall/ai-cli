@@ -144,3 +144,64 @@ def test_generate_uses_system_and_history(monkeypatch):
     assert messages[0] == {"role": "system", "content": "system msg"}
     assert "User: prompt" in messages[-1]["content"]
     assert messages[-1]["role"] == "user"
+
+
+# ---------------------------------------------------------------------------
+# ai_helper._generate_cloud routing for freellmapi
+# ---------------------------------------------------------------------------
+
+
+def _install_factory_spy(monkeypatch):
+    """Replace _cloud_provider_factory with a spy that records the requested name."""
+
+    calls = []
+
+    def factory(name: str):
+        calls.append(name)
+
+        def generate(prompt, model="gpt-4o-mini", system="", history="", timeout=120,
+                     return_served=False):
+            return "spy answer", model
+
+        return generate, "gpt-4o-mini", f"{name}/"
+
+    monkeypatch.setattr("ai_helper._cloud_provider_factory", factory)
+    return calls
+
+
+def test_generate_cloud_routes_freellmapi_by_prefix(monkeypatch):
+    calls = _install_factory_spy(monkeypatch)
+
+    import ai_helper
+
+    text = ai_helper._generate_cloud("freellmapi/gpt-4o-mini", {"prompt": "hi"})
+    assert text == "spy answer"
+    assert calls == ["freellmapi"]
+
+
+def test_generate_cloud_routes_freellmapi_by_provider(monkeypatch):
+    calls = _install_factory_spy(monkeypatch)
+
+    import ai_helper
+
+    text = ai_helper._generate_cloud("gpt-4o-mini", {"prompt": "hi", "provider": "freellmapi"})
+    assert text == "spy answer"
+    assert calls == ["freellmapi"]
+
+
+def test_generate_cloud_freellmapi_uses_default_model_when_empty(monkeypatch):
+    calls = _install_factory_spy(monkeypatch)
+
+    import ai_helper
+
+    ai_helper._generate_cloud("", {"prompt": "hi", "provider": "freellmapi"})
+    assert calls == ["freellmapi"]
+
+
+def test_generate_cloud_routes_opencode_when_no_prefix(monkeypatch):
+    calls = _install_factory_spy(monkeypatch)
+
+    import ai_helper
+
+    ai_helper._generate_cloud("some-model", {"prompt": "hi"})
+    assert calls == ["opencode"]

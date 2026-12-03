@@ -35,6 +35,18 @@ CACHE_FILE = Path(
 )
 CACHE_TTL = 1800  # seconds; a provider's reachability does not change by the minute
 
+# Per-provider cache TTL overrides. Free endpoints can be flaky, so freellmapi
+# is re-probed more often than the others.
+PROVIDER_TTL = {
+    "freellmapi": 300,
+    "blockrun": CACHE_TTL,
+    "opencode": CACHE_TTL,
+}
+
+
+def _provider_ttl(name: str) -> int:
+    return PROVIDER_TTL.get(name, CACHE_TTL)
+
 # Default models used when a caller asks for a provider but not a model.
 DEFAULT_MODELS = {
     "opencode": "opencode/hy4-flash-free",
@@ -230,6 +242,29 @@ def discover(refresh: bool = False, probes: dict | None = None) -> list[Provider
     if not refresh:
         cached = _load_cache()
         if cached is not None:
+            try:
+                fetched = float(json.loads(CACHE_FILE.read_text(encoding="utf-8")).get("fetched", 0))
+            except (OSError, ValueError, AttributeError):
+                fetched = 0
+            age = time.time() - fetched
+            stale = [p.name for p in cached if age > _provider_ttl(p.name)]
+            if stale:
+                # Re-probe only the providers whose per-provider TTL expired;
+                # keep the rest from the cache so one flaky endpoint does not
+                # force a full re-discovery.
+                by_name = {p.name: p for p in cached}
+                for name in stale:
+                    probe = PROBES.get(name)
+                    if probe is None:
+                        continue
+                    try:
+                        by_name[name] = probe()
+                    except Exception as exc:  # noqa: BLE001 - a probe must not abort discovery
+                        by_name[name] = Provider(
+                            name=name, reason=f"probe failed: {str(exc)[:160]}"
+                        )
+                cached = list(by_name.values())
+                _save_cache(cached)
             return _rank(cached)
 
     results: list[Provider] = []
