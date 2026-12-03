@@ -208,3 +208,203 @@ def test_violations_text_formatting():
     assert "/etc/shadow (read)" in text
     assert "/tmp/allowed/x (write)" in text
     assert ap._violations_text([]) == ""
+
+
+# --- extracted per-step shell helpers ---
+
+class _FakeSave:
+    """Capture checkpoint calls for assertions."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, phase, next_step, context_value, done=False, action="", output=""):
+        self.calls.append(
+            {
+                "phase": phase,
+                "next_step": next_step,
+                "context": context_value,
+                "done": done,
+                "action": action,
+                "output": output,
+            }
+        )
+
+
+def test_blocked_step_records_audit_step_context_and_checkpoint(tmp_path, monkeypatch):
+    """_blocked_step must audit, append a failed step, update context, and save."""
+    import audit
+
+    audit_log = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(audit, "AUDIT_FILE", audit_log)
+
+    save = _FakeSave()
+    messages = []
+    result = ap.AutoResult(goal="test")
+    context = "initial context"
+
+    new_context = ap._blocked_step(
+        "rm -rf /",
+        "recursive delete of a critical path",
+        "sess",
+        1,
+        "loop",
+        result,
+        context,
+        save,
+        messages.append,
+        output_text="skipped: the same command already failed repeatedly",
+    )
+
+    assert new_context.startswith("initial context")
+    assert "[Step 1] $ rm -rf /" in new_context
+    assert "The command was not allowed: recursive delete of a critical path" in new_context
+    assert len(result.steps) == 1
+    assert result.steps[0].ok is False
+    assert result.steps[0].output == "skipped: the same command already failed repeatedly"
+    assert len(save.calls) == 1
+    assert save.calls[0]["phase"] == "BLOCKED"
+    assert save.calls[0]["action"] == "rm -rf /"
+    assert audit_log.exists()
+    lines = audit_log.read_text(encoding="utf-8").splitlines()
+    assert any('"action": "blocked"' in line for line in lines)
+
+
+def test_dry_run_shell_step_reports_without_executing(tmp_path, monkeypatch):
+    """_dry_run_shell_step must not run the command; only record + checkpoint."""
+    import audit
+
+    audit_log = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(audit, "AUDIT_FILE", audit_log)
+
+    # No permissions file -> check_command returns enforced=False, no violations.
+    monkeypatch.setattr(ap.permissions, "PERMS_FILE", tmp_path / "no-perms.json")
+
+    save = _FakeSave()
+    messages = []
+    result = ap.AutoResult(goal="test")
+    context = "ctx"
+
+    new_context, note = ap._dry_run_shell_step("echo hello", 1, result, context, save, messages.append, "sess")
+
+    assert note == "would execute"
+    assert len(result.steps) == 1
+    assert result.steps[0].ok is True
+    assert len(save.calls) == 1
+    assert save.calls[0]["phase"] == "DRYRUN"
+    assert "[dry-run] would execute; not executed" in result.steps[0].output
+
+
+def test_run_and_audit_shell_executes_and_audits(tmp_path, monkeypatch):
+    """_run_and_audit_shell must run the command and record shell audit."""
+    import audit
+
+    audit_log = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(audit, "AUDIT_FILE", audit_log)
+    monkeypatch.setattr(ap.permissions, "PERMS_FILE", tmp_path / "no-perms.json")
+
+    output, code = ap._run_and_audit_shell("echo HELLO_AUDIT", 10, "sess", 1)
+    assert code == 0
+    assert "HELLO_AUDIT" in output
+
+    lines = audit_log.read_text(encoding="utf-8").splitlines()
+    assert any('"action": "shell"' in line for line in lines)
+
+
+def test_finalize_shell_step_appends_output_and_checkpoints(tmp_path, monkeypatch):
+    """_finalize_shell_step must append output, truncate, and save."""
+    import audit
+
+    audit_log = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(audit, "AUDIT_FILE", audit_log)
+
+    save = _FakeSave()
+    messages = []
+    result = ap.AutoResult(goal="test")
+    context = "ctx"
+
+    new_context = ap._finalize_shell_step(
+        1, "echo hi", "hi output", 0, context, result, save, messages.append
+    )
+
+    assert "[Step 1] $ echo hi" in new_context
+    assert "[Exit: 0]" in new_context
+    assert "hi output" in new_context
+    assert len(result.steps) == 1
+    assert result.steps[0].ok is True
+    assert len(save.calls) == 1
+    assert save.calls[0]["phase"] == "shell"
+
+
+# --- _run_shell_command end-to-end ---
+
+def test_run_shell_command_dry_run_breaks(tmp_path, monkeypatch):
+    """_run_shell_command with dry_run=True must return action='break' and not execute."""
+    import audit
+
+    audit_log = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(audit, "AUDIT_FILE", audit_log)
+    monkeypatch.setattr(ap.permissions, "PERMS_FILE", tmp_path / "no-perms.json")
+
+    save = _FakeSave()
+    messages = []
+    result = ap.AutoResult(goal="test")
+
+    context, action = ap._run_shell_command(
+        1, "echo hello", "ctx", result, save, messages.append, "sess",
+        assume_yes=False, confirmer=None, dry_run=True, timeout=10,
+    )
+
+    assert action == "break"
+    assert len(result.steps) == 1
+    assert result.steps[0].ok is True
+
+
+def test_run_shell_command_blocked_command_continues(tmp_path, monkeypatch):
+    """_run_shell_command with a dangerous command must return action=None and block."""
+    import audit
+
+    audit_log = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(audit, "AUDIT_FILE", audit_log)
+    monkeypatch.setattr(ap.permissions, "PERMS_FILE", tmp_path / "no-perms.json")
+
+    save = _FakeSave()
+    messages = []
+    result = ap.AutoResult(goal="test")
+
+    context, action = ap._run_shell_command(
+        1, "rm -rf /", "ctx", result, save, messages.append, "sess",
+        assume_yes=False, confirmer=lambda cmd, reason: False, dry_run=False, timeout=10,
+    )
+
+    assert action is None
+    assert len(result.steps) == 1
+    assert result.steps[0].ok is False
+    assert "not confirmed" in result.steps[0].error or "not confirmed" in result.steps[0].output
+
+
+def test_run_shell_command_allowed_executes(tmp_path, monkeypatch):
+    """_run_shell_command with a safe command must execute and return action=None."""
+    import audit
+
+    audit_log = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(audit, "AUDIT_FILE", audit_log)
+    monkeypatch.setattr(ap.permissions, "PERMS_FILE", tmp_path / "no-perms.json")
+
+    save = _FakeSave()
+    messages = []
+    result = ap.AutoResult(goal="test")
+
+    context, action = ap._run_shell_command(
+        1, "echo ALLOWED_OK", "ctx", result, save, messages.append, "sess",
+        assume_yes=False, confirmer=None, dry_run=False, timeout=10,
+    )
+
+    assert action is None
+    assert len(result.steps) == 1
+    assert result.steps[0].ok is True
+    assert "ALLOWED_OK" in result.steps[0].output
+    assert "[Step 1] $ echo ALLOWED_OK" in context
+    # Checkpoint phases: ALLOW then shell
+    phases = [c["phase"] for c in save.calls]
+    assert "ALLOW" in phases and "shell" in phases
