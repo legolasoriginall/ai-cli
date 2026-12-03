@@ -35,6 +35,7 @@ from ai_client import generate, is_ready, is_running
 from ai_utils import compose_prompt, extract_bash_command
 from linux_expert import summarize_output
 from session import load_session, save_session
+from sysdiag import cmd_logwatch, cmd_netdiag, cmd_sysinfo
 
 # Keys accepted in a JSON generate payload.
 PAYLOAD_KEYS = (
@@ -1535,6 +1536,15 @@ def main(argv=None) -> int:
         result = rec.recover_audit_verify(rest[0] if rest else None)
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0 if result.get("ok") else 1
+
+    if command == "sysinfo":
+        return cmd_sysinfo(rest)
+
+    if command == "netdiag":
+        return cmd_netdiag(rest)
+
+    if command == "logwatch":
+        return cmd_logwatch(rest)
 
     print(f"Unknown command: {command}", file=sys.stderr)
     return 2

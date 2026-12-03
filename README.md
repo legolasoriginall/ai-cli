@@ -621,6 +621,21 @@ ai auto "نصب یک پکیج" --dry-run
 ai auto "راه‌اندازی nginx" --max-time 300   # سقف زمان اجرا (ثانیه)
 ai auto "کار موردنظر" --no-verify           # پذیرش TASK_COMPLETE بدون بررسی
 ```
+## تشخیص سیستم و شبکه
+
+```bash
+# نمای کلی سیستم: CPU، رم، دیسک، بار، پروسه‌های فعال
+ai sysinfo
+ai sysinfo --json   # برای اسکریپت‌ها
+
+# تشخیص شبکه: DNS، پورت، پینگ، آدرس خارجی، اینترفیس‌ها
+ai netdiag example.com 443
+ai netdiag --json
+
+# بررسی لاگ: فیلتر خطاها، جستجو، تعداد خطوط
+ai logwatch /var/log/syslog --errors
+ai logwatch /var/log/nginx/error.log --grep "502" --lines 20
+```
 
 # خروجی لحظه‌ای
 ai -p "Write a Python script" --max-tokens 30 --stream
