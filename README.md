@@ -461,7 +461,7 @@ bash {SKILL_DIR}/scripts/check.sh
 
 ```bash
 ai -m <model>              # شناسه Hugging Face یا مدل ابری
-ai --provider local|opencode|blockrun
+ai --provider local|opencode|blockrun|freellmapi
 ai --max-tokens 400        # پیش‌فرض ۳۰۰
 ai --temperature 0         # ۰ = قطعی (بهترین برای دستور bash)
 ai --stream                # چاپ توکن‌به‌توکن
@@ -510,11 +510,11 @@ ai models                      # فهرست ساده مدلها
 ai do "task" --free            # همان کشف خودکار، برای generation مراحل ai do
 ai -m opencode/big-pickle "..."                      # نیازمند CLI ‏opencode
 ai -m blockrun/nvidia/nemotron-3.5-lightning "..."   # نیازی به کلید ندارد
+ai -m freellmapi/gpt-4o-mini "..."                    # نیازی به کلید ندارد (freellmapi)
 ```
 
 همچنین وقتی مدل محلی شکست بخورد، مسیر پیشفرض به جای اینکه فقط سراغ OpenCode
-برود، از همان کشف خودکار استفاده میکند — یعنی روی ماشینی که CLI ‏opencode ندارد ولی
-به BlockRun دسترسی دارد، باز هم پاسخ میگیرید. `ai route` هم ترتیب کشفشده را به
+برود، از همان کشف خودکار استفاده میکند — یعنی روی ماشینی که CLI ‏opencode یا دسترسی به BlockRun / freellmapi ندارد، باز هم پاسخ میگیرید. `ai route` هم ترتیب کشفشده را به
 کار میگیرد (مدل محلی همچنان اولویت دارد چون آفلاین و رایگان است).
 
 نتایج کشف در `~/.cache/ai-cli/free-ai-providers.json` با TTL ‏۳۰ دقیقه ذخیره
@@ -673,7 +673,7 @@ ai auto "کار موردنظر" --yes
 | `--temperature` | دمای نمونه‌گیری | `0.8` |
 | `--top-p` | top-p sampling | `0.95` |
 | `--stream` | خروجی لحظه‌ای (provider محلی) | خاموش |
-| `--provider` | `local` \| `opencode` \| `blockrun` | `local` |
+| `--provider` | `local` \| `opencode` \| `blockrun` \| `freellmapi` | `local` |
 | `--session` | شناسه session در OpenCode | — |
 | `--no-failover` | غیرفعال‌کردن fallback ابری | خاموش |
 | `--execute` | اجرای دستور Bash تولیدشده | خاموش |

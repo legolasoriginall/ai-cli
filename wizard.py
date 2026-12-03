@@ -17,6 +17,7 @@ FREE_MODELS = [
     ("opencode/hy4-flash-free", "Free via the opencode CLI"),
     ("opencode/big-pickle", "Free via the opencode CLI"),
     ("blockrun/nvidia/nemotron-3.5-lightning", "Free via BlockRun (no key, remote)"),
+    ("freellmapi/gpt-4o-mini", "Free via freellmapi (no key, remote)"),
 ]
 
 LANGUAGES = [
@@ -42,9 +43,14 @@ def choose_provider(current: str) -> str:
     print("  1) local    — Hugging Face model on this machine (offline, private)")
     print("  2) opencode — free cloud models (needs the opencode CLI)")
     print("  3) blockrun — free cloud models (no key, prompts are sent remotely)")
-    default = {"opencode": "2", "blockrun": "3"}.get(current, "1")
-    choice = prompt("Select (1/2/3)", default)
-    return {"2": "opencode", "3": "blockrun"}.get(choice, "local")
+    print("  4) freellmapi — free cloud models (no key, prompts are sent remotely)")
+    default = {"opencode": "2", "blockrun": "3", "freellmapi": "4"}.get(current, "1")
+    choice = prompt("Select (1/2/3/4)", default)
+    return {
+        "2": "opencode",
+        "3": "blockrun",
+        "4": "freellmapi",
+    }.get(choice, "local")
 
 
 def choose_model(provider: str, current: str) -> str:
@@ -126,5 +132,7 @@ def run_wizard(path: Path | None = None) -> str:
         print("      Install it, or switch back with: ai config set provider local")
     if provider == "blockrun":
         print("Note: BlockRun is remote — do not send secrets or private files.")
+    if provider == "freellmapi":
+        print("Note: freellmapi is remote — do not send secrets or private files.")
     print("\nTry: ai \"hello\"   |   ai --help")
     return saved
