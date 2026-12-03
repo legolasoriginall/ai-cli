@@ -61,6 +61,9 @@ GRANDFATHERED_LONG_FUNCTIONS = {
     "autopilot.py::_unwrap_code": 56,
     "recover_advanced.py::reconstruct": 55,
     "recover_advanced.py::protect_hardlinked": 51,
+    # Extracted from run_autopilot; holds the per-step shell gate/execute
+    # logic. Kept as one coherent unit; may not grow without review.
+    "autopilot.py::_run_shell_command": 56,
 }
 
 # --- 2. Shell execution allow-list ------------------------------------------

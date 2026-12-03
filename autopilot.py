@@ -1214,96 +1214,13 @@ def run_autopilot(
             # dry-run, and only then execution.
             save("PRECHECK", i, context, action=command)
 
-            # Stagnation guard: the same failing command repeated is a loop,
-            # and repeating it again only burns steps.
-            if is_loop(result.steps, command):
-                reason = "the same command already failed repeatedly"
-                audit.record("blocked", command, ok=False, session=session, meta={"step": i, "reason": "loop"})
-                step = Step(i, command=command, output=f"skipped: {reason}", error=reason, ok=False)
-                result.steps.append(step)
-                if on_step:
-                    on_step(step)
-                context += (
-                    f"\n[Step {i}] $ {command}\n[System] You already ran this exact command and it "
-                    "failed. Do not repeat it: use a different tool, path, or approach.\n"
-                )
-                save("BLOCKED", i + 1, context, action=command, output=reason)
-                continue
-
-            if dry_run:
-                # The dry-run branch reports what *would* happen, so it needs the
-                # permission and danger checks separately (evaluate() combines them
-                # into a single blocked decision). Run both once here.
-                violations, danger = _gate_details(command)
-                if violations:
-                    note = f"would be blocked by permissions: {_violations_text(violations)}"
-                elif danger:
-                    note = f"would require confirmation ({danger})"
-                else:
-                    note = "would execute"
-                step = Step(i, command=command, output=f"[dry-run] {note}; not executed", ok=not violations)
-                result.steps.append(step)
-                if on_step:
-                    on_step(step)
-                audit.record("plan", command, session=session, meta={"step": i, "dry_run": True, "note": note})
-                save("DRYRUN", i + 1, context, action=command, output=note)
-                break
-
-            # The real path uses the shared gate (`evaluate`) so it cannot drift
-            # from `ai agent` and `ai linux`. `evaluate()` re-checks permissions
-            # and danger internally — that is intentional: it is the single source
-            # of truth for every model->shell execution path.
-            decision = evaluate(command, assume_yes=assume_yes, confirmer=confirmer)
-            if not decision.allowed:
-                reason = decision.reason
-                audit.record("blocked", command, ok=False, session=session, meta={"step": i, "reason": reason})
-                step = Step(i, command=command, output=f"blocked: {reason}", error=reason, ok=False)
-                result.steps.append(step)
-                if on_step:
-                    on_step(step)
-                context += (
-                    f"\n[Step {i}] $ {command}\n[System] The command was not allowed: {reason}.\n"
-                )
-                save("BLOCKED", i + 1, context, action=command, output=reason)
-                continue
-
-            # ALLOW: precheck, permissions and confirmation all passed.
-            save("ALLOW", i, context, action=command)
-            audit.record("allow", command, session=session, meta={"step": i, "dangerous": decision.danger})
-            output, code = run_command(command, timeout)
-            audit.record(
-                "shell",
-                command,
-                ok=(code == 0),
-                session=session,
-                meta={"step": i, "exit": code, "output": output[:500]},
+            context, action = _run_shell_command(
+                i, command, context, result, save, on_step,
+                session, assume_yes, confirmer, dry_run, timeout,
             )
-            step = Step(i, command=command, output=output, ok=(code == 0))
-            result.steps.append(step)
-            if on_step:
-                on_step(step)
-
-            # Truncate long output to keep context small.
-            from ai_utils import truncate_history
-            from linux_expert import summarize_output
-
-            short_output = summarize_output(output)
-            context += f"\n[Step {i}] $ {command}\n[Exit: {code}]\n[Output: {short_output}]\n"
-            if code != 0:
-                context += f"[System] {diagnose_failure(command, output)}\n"
-            context = truncate_history(context, max_chars=6000, keep_last_turns=8)
-            # shell phase + updated step + next step.
-            save("shell", i + 1, context, action=command, output=output)
-
-            # A run that keeps failing will not recover by trying more steps.
-            if consecutive_failures(result.steps) >= 5:
-                audit.record(
-                    "stop", "too many consecutive failures", ok=False, session=session, meta={"step": i}
-                )
-                result.stopped_reason = "5 commands failed in a row; stopping instead of burning more steps"
-                save("PRECHECK", i + 1, context, action="stopped: consecutive failures")
+            if action == "break":
                 break
-
+            # Time budget: stop a run that is burning wall-clock time.
             if max_time and (time.monotonic() - started_at) >= max_time:
                 audit.record("stop", "time budget exhausted", ok=False, session=session, meta={"step": i})
                 result.stopped_reason = f"time budget of {max_time}s exhausted"
@@ -1322,6 +1239,155 @@ def run_autopilot(
     # On non-completion, the last PRECHECK/ALLOW/action checkpoint remains active
     # for `ai resume`. Do not overwrite next_step with an incorrect value.
     return result
+
+
+def _blocked_step(
+    command: str,
+    reason: str,
+    session: str,
+    i: int,
+    step_kind: str,
+    result: AutoResult,
+    context: str,
+    save,
+    on_step,
+    output_text: str | None = None,
+) -> str:
+    """Record a blocked command (audit + step + context message + checkpoint)."""
+    audit.record("blocked", command, ok=False, session=session, meta={"step": i, "reason": step_kind})
+    output = output_text or f"blocked: {reason}"
+    step = Step(i, command=command, output=output, error=reason, ok=False)
+    result.steps.append(step)
+    if on_step:
+        on_step(step)
+    context += f"\n[Step {i}] $ {command}\n[System] The command was not allowed: {reason}.\n"
+    save("BLOCKED", i + 1, context, action=command, output=reason)
+    return context
+
+
+def _run_and_audit_shell(command: str, timeout: int, session: str, i: int) -> tuple[str, int]:
+    """Run a shell command and record it in the audit log."""
+    output, code = run_command(command, timeout)
+    audit.record(
+        "shell",
+        command,
+        ok=(code == 0),
+        session=session,
+        meta={"step": i, "exit": code, "output": output[:500]},
+    )
+    return output, code
+
+
+def _finalize_shell_step(
+    i: int,
+    command: str,
+    output: str,
+    code: int,
+    context: str,
+    result: AutoResult,
+    save,
+    on_step,
+) -> str:
+    """Append command output to context, truncate, and checkpoint."""
+    step = Step(i, command=command, output=output, ok=(code == 0))
+    result.steps.append(step)
+    if on_step:
+        on_step(step)
+
+    from ai_utils import truncate_history
+    from linux_expert import summarize_output
+
+    short_output = summarize_output(output)
+    context += f"\n[Step {i}] $ {command}\n[Exit: {code}]\n[Output: {short_output}]\n"
+    if code != 0:
+        context += f"[System] {diagnose_failure(command, output)}\n"
+    context = truncate_history(context, max_chars=6000, keep_last_turns=8)
+    save("shell", i + 1, context, action=command, output=output)
+    return context
+
+
+def _dry_run_shell_step(
+    command: str,
+    i: int,
+    result: AutoResult,
+    context: str,
+    save,
+    on_step,
+    session: str,
+) -> tuple[str, str]:
+    """Report what a dry-run *would* do; return (context, note)."""
+    violations, danger = _gate_details(command)
+    if violations:
+        note = f"would be blocked by permissions: {_violations_text(violations)}"
+    elif danger:
+        note = f"would require confirmation ({danger})"
+    else:
+        note = "would execute"
+    step = Step(i, command=command, output=f"[dry-run] {note}; not executed", ok=not violations)
+    result.steps.append(step)
+    if on_step:
+        on_step(step)
+    audit.record("plan", command, session=session, meta={"step": i, "dry_run": True, "note": note})
+    save("DRYRUN", i + 1, context, action=command, output=note)
+    return context, note
+
+
+def _run_shell_command(
+    i: int,
+    command: str,
+    context: str,
+    result: AutoResult,
+    save,
+    on_step,
+    session: str,
+    assume_yes: bool,
+    confirmer,
+    dry_run: bool,
+    timeout: int,
+) -> tuple[str, str | None]:
+    """Run one gated shell command step.
+
+    Returns ``(context, action)`` where ``action`` is ``"break"`` to stop the
+    step loop (dry-run or stop conditions) or ``None`` to continue. Every
+    execution passes through ``evaluate()`` — the single source of truth for
+    the permission + dangerous-command gate — so this path cannot drift from
+    ``ai agent`` and ``ai linux``.
+    """
+    # Stagnation guard: the same failing command repeated is a loop.
+    if is_loop(result.steps, command):
+        reason = "the same command already failed repeatedly"
+        context = _blocked_step(
+            command, reason, session, i, "loop", result, context, save, on_step,
+            output_text=f"skipped: {reason}",
+        )
+        return context, None
+
+    if dry_run:
+        context, _note = _dry_run_shell_step(command, i, result, context, save, on_step, session)
+        return context, "break"
+
+    # Real execution path: the shared gate is the single source of truth.
+    decision = evaluate(command, assume_yes=assume_yes, confirmer=confirmer)
+    if not decision.allowed:
+        context = _blocked_step(command, decision.reason, session, i, decision.reason, result, context, save, on_step)
+        return context, None
+
+    # ALLOW: precheck, permissions and confirmation all passed.
+    save("ALLOW", i, context, action=command)
+    audit.record("allow", command, session=session, meta={"step": i, "dangerous": decision.danger})
+    output, code = _run_and_audit_shell(command, timeout, session, i)
+    context = _finalize_shell_step(i, command, output, code, context, result, save, on_step)
+
+    # Stopper: too many consecutive failures.
+    if consecutive_failures(result.steps) >= 5:
+        audit.record(
+            "stop", "too many consecutive failures", ok=False, session=session, meta={"step": i}
+        )
+        result.stopped_reason = "5 commands failed in a row; stopping instead of burning more steps"
+        save("PRECHECK", i + 1, context, action="stopped: consecutive failures")
+        return context, "break"
+
+    return context, None
 
 
 def format_result(result: AutoResult) -> str:
