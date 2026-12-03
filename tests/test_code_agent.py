@@ -663,3 +663,77 @@ def test_websearch_parses_single_quoted_lite_markup(tmp_path, monkeypatch):
     assert "A title" in out
     assert "https://a.example/x" in out
     assert "A snippet" in out
+
+
+def test_theme_toggles_ansi_colours(tmp_path, monkeypatch):
+    monkeypatch.setitem(code_agent.COLOR, "enabled", False)
+    assert code_agent.paint("Read", "36") == "Read"
+    code_agent.apply_slash("/theme color", make_state(tmp_path), lambda message: None)
+    assert code_agent.paint("Read", "36") == "\033[36mRead\033[0m"
+    code_agent.apply_slash("/theme plain", make_state(tmp_path), lambda message: None)
+    assert code_agent.paint("Read", "36") == "Read"
+
+
+def test_show_call_renders_coloured_bullet(tmp_path, monkeypatch):
+    monkeypatch.setitem(code_agent.COLOR, "enabled", True)
+    messages = []
+    code_agent.show_call(messages.append, code_agent.ToolCall("read", "a.txt"))
+    assert "●" in messages[0]
+    assert "\033[36mRead\033[0m" in messages[0]
+
+
+def test_discover_tools_lists_and_filters(tmp_path):
+    state = make_state(tmp_path)
+    out = code_agent.execute(state, code_agent.ToolCall("discover_tools", "web"))
+    assert "websearch" in out and "webfetch" in out
+    assert "session_search:" not in out
+    assert code_agent.tool_discover(state, "nothing-matches") == "(no matching tools)"
+
+
+def test_bg_and_jobs(tmp_path, monkeypatch):
+    monkeypatch.setattr(code_agent, "JOBS", {})
+    monkeypatch.setattr(code_agent, "JOB_DIR", tmp_path / "jobs")
+    state = make_state(tmp_path)
+    out = code_agent.execute(state, code_agent.ToolCall("bg", "echo hello"))
+    assert out.startswith("Started job1")
+    process = code_agent.JOBS["job1"]["process"]
+    for _ in range(50):
+        if process.poll() is not None:
+            break
+        import time
+
+        time.sleep(0.05)
+    jobs = code_agent.execute(state, code_agent.ToolCall("jobs", ""))
+    assert "exit 0" in jobs and "hello" in jobs
+
+
+def test_slash_tools_and_jobs(tmp_path, monkeypatch):
+    monkeypatch.setattr(code_agent, "JOBS", {})
+    messages = []
+    code_agent.apply_slash("/tools web", make_state(tmp_path), messages.append)
+    assert "websearch" in "\n".join(messages)
+    code_agent.apply_slash("/jobs", make_state(tmp_path), messages.append)
+    assert "no background jobs" in "\n".join(messages)
+
+
+def test_slash_initiative_loads_context(tmp_path):
+    state = make_state(tmp_path, history="User: old\n")
+    messages = []
+    code_agent.apply_slash(
+        "/initiative", state, messages.append, lambda payload: "1. run tests"
+    )
+    assert "1. run tests" in state.context
+    assert any("Next steps" in message for message in messages)
+
+
+def test_build_context_respects_prompt_budget(tmp_path, monkeypatch):
+    import memory as memory_mod
+    import skills as skills_mod
+
+    monkeypatch.setattr(memory_mod, "format_context", lambda query: "M" * 9000)
+    monkeypatch.setattr(skills_mod, "catalogue", lambda: "S" * 9000)
+    state = make_state(tmp_path, history="H" * 9000, context="C" * 9000)
+    ctx = code_agent.build_context(state, "task")
+    assert len(ctx) < 13000
+    assert "Task: task" in ctx
+    assert code_agent.trim_context(["P", "A", "B", "T"], 3) == ["P", "B", "T"]

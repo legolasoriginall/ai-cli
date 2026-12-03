@@ -49,6 +49,11 @@ All notable changes to this project are documented here.
   as `webfetch`.
 - Added `code_agent` to `py-modules` so wheel installs ship the coding agent
   too (the installer already copied `*.py`).
+- Added AlphaCode-style UX: coloured `● Tool(...)` lines with `/theme`,
+  `/tools [filter]` (tool discovery), `/initiative` (next-step suggestions),
+  and `bg` / `jobs` for background commands with gated execution.
+- Context is now budget-capped (12000 chars, 4000 in `--short`) so long
+  sessions and skill catalogues cannot crowd out the task itself.
 - Inspired by AlphaCode: the agent now runs relevant tests after edits and
   ends with a Changed / Verified / Remaining report; `ai run "task"` and
   `ai code --resume [name]` mirror its one-shot and resume workflow.

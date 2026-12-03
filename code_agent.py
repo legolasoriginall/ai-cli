@@ -28,6 +28,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -77,6 +78,14 @@ new text
 ```
 ```mcp
 server tool {"arg": "value"}
+```
+```discover_tools
+optional filter
+```
+```bg
+python3 long_task.py
+```
+```jobs
 ```
 ```session_search
 earlier bug fix
@@ -166,6 +175,10 @@ HELP = """Commands:
   /mcp                  list configured MCP servers and their tools
   /websearch <query>    search the public web, load hits into context
   /plugins              list installed plugins
+  /tools [filter]       list the tools available to the model
+  /jobs                 show background jobs and their output
+  /initiative           ask the model for the next 1-3 steps
+  /theme color|plain    toggle ANSI colours
   /poke                 ask the model to continue the last task
   /compact              shrink the conversation to the last few turns
   /clear                clear history and loaded context
@@ -177,9 +190,40 @@ HELP = """Commands:
 """
 
 TOOL_KINDS = {
-    "read", "list", "grep", "bash", "batch", "webfetch", "websearch",
-    "todo", "write", "edit", "multiedit", "mcp", "session_search",
+    "read", "list", "grep", "bash", "batch", "bg", "jobs", "webfetch",
+    "websearch", "todo", "write", "edit", "multiedit", "mcp",
+    "session_search", "discover_tools",
 }
+TOOL_DESCRIPTIONS = {
+    "read": "Read a numbered file (up to 300 lines)",
+    "list": "List a directory",
+    "grep": "Regex search inside the project",
+    "bash": "Run one gated shell command",
+    "batch": "Run several gated commands in order",
+    "bg": "Start a gated command in the background",
+    "jobs": "Inspect background jobs and their output",
+    "webfetch": "Fetch and clean a public web page",
+    "websearch": "Keyless public web search",
+    "todo": "Set or show the step checklist",
+    "write": "Create or replace a file (backed up)",
+    "edit": "Replace one exact text fragment (backed up)",
+    "multiedit": "Apply several backed-up edits at once",
+    "mcp": "Call a configured MCP server tool",
+    "session_search": "Search past coding sessions",
+    "discover_tools": "List the tools available in this agent",
+}
+CALL_COLORS = {
+    "read": "36", "list": "34", "grep": "35", "bash": "31", "batch": "31",
+    "bg": "31", "jobs": "31", "webfetch": "33", "websearch": "33",
+    "todo": "32", "write": "32", "edit": "32", "multiedit": "32",
+    "mcp": "36", "session_search": "34", "discover_tools": "34",
+}
+COLOR = {
+    "enabled": bool(os.environ.get("AI_COLOR"))
+    and not os.environ.get("NO_COLOR"),
+}
+JOBS: dict[str, dict] = {}
+JOB_DIR = Path(tempfile.gettempdir()) / "ai-cli-jobs"
 _BLOCK = re.compile(r"```([A-Za-z_][A-Za-z0-9_]*)[ \t]*\r?\n(.*?)```", re.DOTALL)
 MAX_OUTPUT = 4000
 MAX_LINES = 300
@@ -193,6 +237,13 @@ SKIP_DIRS = {
     ".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".venv",
     "venv", "node_modules", "build", "dist", ".tox",
 }
+
+
+def paint(text: str, ansi: str) -> str:
+    """Wrap text in ANSI colour only when colour output is enabled."""
+    if not COLOR["enabled"]:
+        return text
+    return f"\033[{ansi}m{text}\033[0m"
 
 
 @dataclass
@@ -548,6 +599,55 @@ def tool_session_search(state: State, body: str) -> str:
     return "\n".join(hits)[:MAX_OUTPUT] or "(no matching sessions)"
 
 
+def tool_discover(state: State, body: str) -> str:
+    filt = (body or "").strip().lower()
+    lines = [
+        f"- {name}: {desc}"
+        for name, desc in sorted(TOOL_DESCRIPTIONS.items())
+        if not filt or filt in name or filt in desc.lower()
+    ]
+    return "\n".join(lines) or "(no matching tools)"
+
+
+def tool_bg(state: State, body: str) -> str:
+    command = (body or "").strip()
+    if not command:
+        raise ValueError("bg needs a command")
+    decision = evaluate(command, assume_yes=state.yes)
+    if not decision.allowed:
+        audit.record("blocked", command, ok=False, meta={"reason": decision.reason, "source": "code-bg"})
+        return f"blocked: {decision.reason}"
+    JOB_DIR.mkdir(parents=True, exist_ok=True)
+    job_id = f"job{len(JOBS) + 1}"
+    log = JOB_DIR / f"{job_id}.log"
+    handle = log.open("wb")
+    try:
+        process = subprocess.Popen(
+            shlex.split(command), stdout=handle,
+            stderr=subprocess.STDOUT, cwd=state.cwd,
+        )
+    except OSError as exc:
+        handle.close()
+        raise ValueError(f"bg failed: {exc}") from exc
+    JOBS[job_id] = {"command": command, "process": process, "log": log}
+    audit.record("shell", command, ok=True, meta={"source": "code-bg", "job": job_id})
+    return f"Started {job_id}: {command} (inspect with /jobs or jobs tool)"
+
+
+def tool_jobs(state: State, body: str = "") -> str:
+    if not JOBS:
+        return "(no background jobs)"
+    lines = []
+    for job_id, job in JOBS.items():
+        status = job["process"].poll()
+        label = "running" if status is None else f"exit {status}"
+        tail = ""
+        if job["log"].exists():
+            tail = job["log"].read_text(encoding="utf-8", errors="replace")[-300:].strip()
+        lines.append(f"{job_id} [{label}] {job['command']}\n  {tail}")
+    return "\n".join(lines)[:MAX_OUTPUT]
+
+
 def tool_bash(state: State, command: str) -> str:
     command = command.strip()
     decision = evaluate(command, assume_yes=state.yes)
@@ -606,6 +706,12 @@ def execute(state: State, call: ToolCall) -> str:
             return tool_batch(state, call.body)
         if call.kind == "mcp":
             return tool_mcp(state, call.body)
+        if call.kind == "discover_tools":
+            return tool_discover(state, call.body)
+        if call.kind == "bg":
+            return tool_bg(state, call.body)
+        if call.kind == "jobs":
+            return tool_jobs(state, call.body)
         if call.kind == "session_search":
             return tool_session_search(state, call.body)
         if call.kind == "multiedit":
@@ -635,12 +741,15 @@ def show_call(output, call: ToolCall) -> None:
     label = {
         "read": "Read", "list": "List", "grep": "Grep",
         "webfetch": "Fetch", "websearch": "WebSearch",
-        "todo": "Todo", "bash": "Bash", "batch": "Batch", "write": "Write",
-        "edit": "Edit", "multiedit": "MultiEdit", "mcp": "MCP",
-        "session_search": "SessionSearch",
+        "todo": "Todo", "bash": "Bash", "batch": "Batch", "bg": "Bg",
+        "jobs": "Jobs", "write": "Write", "edit": "Edit",
+        "multiedit": "MultiEdit", "mcp": "MCP",
+        "session_search": "SessionSearch", "discover_tools": "Tools",
     }
+    ansi = CALL_COLORS.get(call.kind, "37")
     detail = call.body.splitlines()[0] if call.body and call.kind != "bash" else call.body.strip()
-    output(f"  {label.get(call.kind, call.kind)}({detail[:100]})")
+    name = paint(label.get(call.kind, call.kind), ansi)
+    output(f"  {paint('●', ansi)} {name}({detail[:100]})")
 
 
 def show_result(output, text: str) -> None:
@@ -726,7 +835,20 @@ def build_context(state: State, goal: str) -> str:
         except ImportError:
             pass
     parts.append(f"Task: {goal}")
-    return "\n\n".join(parts)
+    budget = 4000 if state.short else 12000
+    return "\n\n".join(trim_context(parts, budget))
+
+
+def trim_context(parts: list[str], budget: int) -> list[str]:
+    """Drop the oldest optional blocks first so the task always fits."""
+    project, task = parts[0], parts[-1]
+    total = len(project) + len(task)
+    kept = []
+    for part in reversed(parts[1:-1]):
+        if total + len(part) <= budget:
+            kept.append(part)
+            total += len(part)
+    return [project] + list(reversed(kept)) + [task]
 
 
 def persist(state: State, output=None) -> str:
@@ -835,9 +957,34 @@ def slash_websearch(rest: str, state: State, output) -> None:
     state.context += f"\n[web search: {rest.strip()}]\n{result[:MAX_OUTPUT]}\n"
 
 
+def slash_extras(cmd: str, rest: str, state: State, output) -> bool:
+    if cmd == "/theme":
+        choice = rest.strip().lower()
+        if choice in ("color", "on"):
+            COLOR["enabled"] = True
+        elif choice in ("plain", "off"):
+            COLOR["enabled"] = False
+        elif choice == "auto":
+            COLOR["enabled"] = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+        else:
+            output("  Usage: /theme color|plain|auto")
+            return True
+        output(f"  Theme: {'color' if COLOR['enabled'] else 'plain'}")
+        return True
+    if cmd == "/tools":
+        show_result(output, tool_discover(state, rest))
+        return True
+    if cmd == "/jobs":
+        show_result(output, tool_jobs(state))
+        return True
+    return False
+
+
 def slash_view(cmd: str, rest: str, state: State, output) -> bool:
     """Handle read-only / informational slash commands."""
     arg = rest.split()[0] if rest.split() else ""
+    if slash_extras(cmd, rest, state, output):
+        return True
     if cmd == "/help":
         output(HELP)
     elif cmd == "/diff":
@@ -902,6 +1049,23 @@ def slash_model(cmd: str, rest: str, state: State, output, generate) -> bool:
         else:
             output("  /plan needs a model in this context.")
         return True
+    if cmd == "/initiative":
+        if not generate:
+            output("  /initiative needs a model in this context.")
+            return True
+        try:
+            advice = ask(
+                state, generate,
+                f"Project: {state.cwd}\nRecent: {state.history[-1000:]}\n"
+                "Suggest 1-3 concrete next steps.",
+                "Reply with 1-3 short next steps. No tool blocks.",
+            )
+        except Exception as exc:  # noqa: BLE001 - advisory command must not kill the REPL
+            output(f"  initiative error: {exc}")
+            return True
+        state.context += f"\n[initiative]\n{advice[:MAX_OUTPUT]}\n"
+        output("  Next steps:\n" + advice[:1000])
+        return True
     if cmd == "/poke":
         if not state.last_goal:
             output("  No previous task to continue.")
@@ -960,13 +1124,15 @@ def apply_slash(line: str, state: State, output, generate=None) -> str:
 
 
 def banner(state: State) -> None:
+    top = paint("╭─ ai code ───────────────────────────────────", "36")
+    bottom = paint("╰─────────────────────────────────────────────", "36")
     output_banner = (
-        "╭─ ai code ───────────────────────────────────\n"
+        f"{top}\n"
         f"│ model  {state.model}\n"
         f"│ dir    {state.cwd}\n"
         f"│ prompt {'short' if state.short else 'full'}\n"
         "│ /help for commands  ·  /exit to quit\n"
-        "╰─────────────────────────────────────────────"
+        f"{bottom}"
     )
     print(output_banner)
 

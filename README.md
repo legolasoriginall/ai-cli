@@ -29,7 +29,7 @@ ai --execute --dry-run "نمایش مصرف دیسک /var"
   ...خلاصهٔ مدل
 ```
 
-ابزارها: `read`، `list`، `grep` (جستجوی regex درونپروژه)، `bash`، `batch`، `webfetch`، `websearch`، `session_search`، `mcp`، `write`، `edit`، `multiedit`، `todo`. هر تغییر فایل قبل از نوشتن
+ابزارها: `read`، `list`، `grep` (جستجوی regex درونپروژه)، `bash`، `batch`، `webfetch`، `websearch`، `session_search`، `mcp`، `discover_tools`، `bg`، `jobs`، `write`، `edit`، `multiedit`، `todo`. هر تغییر فایل قبل از نوشتن
 backup میگیرد (`ai recover <path>`). دستورات خطرناک قبل از اجرا تأیید میخواهند
 (`/yes` آنها را تأیید خودکار میکند). مسیرهای خارج از پوشهٔ پروژه نیاز به
 `ai grant <path> [read|write]` دارند.
@@ -60,6 +60,14 @@ context میکند، ابزار `todo` چکلیست مراحل را نگه می�
 دستورات موجود `ai` را از داخل REPL و از همان گیت امنیتی اجرا میکنند. ابزار
 `webfetch` صفحات عمومی را میخواند و با بررسی IP، مانع هدفهای لوکال/خصوصی و
 redirect به آنها میشود (SSRF heuristic).
+
+رنگ خروجی شبیه AlphaCode با نقطهٔ رنگی قبل از هر ابزار (`● Read`) نمایش داده
+میشود؛ `/theme color` و `/theme plain` آنرا کنترل میکنند (`NO_COLOR` هم رعایت
+میشود). `/tools [filter]` فهرست ابزارها را میدهد، `bg` دستورات طولانی را در
+پسزمینه اجرا میکند و `/jobs` خروجی آنها را نشان میدهد، و `/initiative` از مدل
+میخواهد ۱ تا ۳ گام بعدی را پیشنهاد دهد. حجم context هم بهطور خودکار محدود میشود
+(۱۲ هزار کاراکتر در حالت عادی و ۴ هزار در حالت `--short`) تا پرامپتهای طولانی
+مدلهای رایگان را خفه نکنند.
 
 ابزار `websearch` بدون کلید API جستجوی عمومی میکند (endpoint رایگان DuckDuckGo،
 با fallback به Instant Answer) و نتایج را همانند `/websearch` وارد context مدل
