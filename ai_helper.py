@@ -98,18 +98,17 @@ def _cloud_provider_factory(name: str):
 def _generate_cloud(model: str, payload: dict) -> str:
     """Generate with a cloud provider (no torch import needed)."""
     provider = str(payload.get("provider") or "")
-    prefix = ""
     name = model
     if model.startswith("blockrun/"):
-        provider, prefix, name = "blockrun", "blockrun/", model.split("/", 1)[1]
+        provider, name = "blockrun", model.split("/", 1)[1]
     elif model.startswith("freellmapi/"):
-        provider, prefix, name = "freellmapi", "freellmapi/", model.split("/", 1)[1]
+        provider, name = "freellmapi", model.split("/", 1)[1]
     elif model.startswith("opencode/"):
-        provider, prefix, name = "opencode", "opencode/", model.split("/", 1)[1]
+        provider, name = "opencode", model.split("/", 1)[1]
 
     if not provider:
         # Backward-compatible default: unknown cloud model goes to OpenCode.
-        provider, prefix, name = "opencode", "opencode/", model
+        provider, name = "opencode", model
 
     gen, default_model, _prefix = _cloud_provider_factory(provider)
     model_name = name or default_model

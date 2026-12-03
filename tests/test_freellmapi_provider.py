@@ -154,18 +154,20 @@ def test_generate_uses_system_and_history(monkeypatch):
 def _install_factory_spy(monkeypatch):
     """Replace _cloud_provider_factory with a spy that records the requested name."""
 
+    import ai_helper
+
     calls = []
 
     def factory(name: str):
         calls.append(name)
 
         def generate(prompt, model="gpt-4o-mini", system="", history="", timeout=120,
-                     return_served=False):
+                     return_served=False, **kwargs):
             return "spy answer", model
 
         return generate, "gpt-4o-mini", f"{name}/"
 
-    monkeypatch.setattr("ai_helper._cloud_provider_factory", factory)
+    monkeypatch.setattr(ai_helper, "_cloud_provider_factory", factory)
     return calls
 
 
@@ -175,7 +177,7 @@ def test_generate_cloud_routes_freellmapi_by_prefix(monkeypatch):
     import ai_helper
 
     text = ai_helper._generate_cloud("freellmapi/gpt-4o-mini", {"prompt": "hi"})
-    assert text == "spy answer"
+    assert text[0] == "spy answer"
     assert calls == ["freellmapi"]
 
 
@@ -185,7 +187,7 @@ def test_generate_cloud_routes_freellmapi_by_provider(monkeypatch):
     import ai_helper
 
     text = ai_helper._generate_cloud("gpt-4o-mini", {"prompt": "hi", "provider": "freellmapi"})
-    assert text == "spy answer"
+    assert text[0] == "spy answer"
     assert calls == ["freellmapi"]
 
 

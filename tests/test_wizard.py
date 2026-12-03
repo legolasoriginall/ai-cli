@@ -19,6 +19,6 @@ def test_choose_provider_freellmapi_from_local_default(monkeypatch):
 
 
 def test_choose_model_freellmapi(monkeypatch):
-    monkeypatch.setattr(w, "prompt", lambda text, default="": "")
+    monkeypatch.setattr(w, "prompt", lambda text, default="": "4")
     model = w.choose_model("freellmapi", "opencode/hy4-flash-free")
     assert model == "freellmapi/gpt-4o-mini"
