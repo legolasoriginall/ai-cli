@@ -219,7 +219,7 @@ SETUP & DIAGNOSTICS
   ai tools [query]                  Search the Linux command catalogue (232 tools)
   ai tool <name>                    Expert guidance, gotchas and safe example
   ai do "task" [--yes] [--free]     Alias of ai auto: really plan, run and verify
-  ai wifi <init|scan|audit|hints>  Passive, authorised WiFi assessment
+  ai wifi <init|scan|audit|diff>   Passive, authorised WiFi assessment
   ai free [--list] [--refresh] [q]   Auto-find and use the best free AI model
   ai test                           Run the bundled test suite
   ai usage                          Provider success/failure statistics
