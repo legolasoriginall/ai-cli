@@ -48,8 +48,8 @@ else
         CURL_RETRY_FLAGS+=(--retry-all-errors)
     fi
     TEMP_SOURCE="$(mktemp -d "${TMPDIR:-/tmp}/ai-cli-install.XXXXXX")"
-    SOURCE_DIR="$TEMP_SOURCE/src"
-    mkdir -p "$SOURCE_DIR"
+    EXTRACT_DIR="$TEMP_SOURCE/extracted"
+    mkdir -p "$EXTRACT_DIR"
     fetch_ok=0
     for url in "$ARCHIVE_URL" "$FALLBACK_URL"; do
         [[ -n "$url" ]] || continue
@@ -72,7 +72,19 @@ else
         echo "  Fast alternative: git clone --depth 1 $REPO_URL && cd ai-cli && bash install.sh" >&2
         exit 1
     fi
-    tar -xzf "$TEMP_SOURCE/archive.tar.gz" -C "$SOURCE_DIR" --strip-components=1
+    tar -xzf "$TEMP_SOURCE/archive.tar.gz" -C "$EXTRACT_DIR"
+    # GitHub tarballs contain one top-level directory; a plain `git archive`
+    # (used by mirrors and by AI_CLI_REPO_ARCHIVE_URL) contains none. Stripping
+    # unconditionally used to delete the launcher in the second case.
+    if [[ -f "$EXTRACT_DIR/ai" ]]; then
+        SOURCE_DIR="$EXTRACT_DIR"
+    else
+        SOURCE_DIR="$(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1 -type d -print -quit 2>/dev/null || true)"
+    fi
+    if [[ ! -f "$SOURCE_DIR/ai" || ! -f "$SOURCE_DIR/ai_engine.py" ]]; then
+        echo "Error: the downloaded archive does not look like ai-cli source." >&2
+        exit 1
+    fi
 fi
 
 PREFIX="${PREFIX:-/usr/local}"
@@ -250,6 +262,7 @@ esac
 if [[ "$LITE" -eq 0 && "$CPU_OK" -eq 0 && "$PYPI_OK" -eq 0 && "${AI_CLI_SKIP_PREFLIGHT:-0}" != "1" ]]; then
     echo "Error: neither https://download.pytorch.org/whl/cpu nor $PIP_URL is reachable." >&2
     echo "  Set AI_CLI_LITE=1 to install the CLI without local models, or fix the proxy." >&2
+    echo "  If pip works through a proxy but curl cannot see the index, set AI_CLI_SKIP_PREFLIGHT=1." >&2
     exit 1
 fi
 

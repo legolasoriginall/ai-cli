@@ -202,6 +202,7 @@ def _installer_env(
     ensurepip_fail: bool,
     curl_fail: bool,
     skip_preflight: bool,
+    lite: str | None,
 ) -> dict[str, str]:
     env = os.environ.copy()
     env["PATH"] = f"{tmp_path / 'fakebin'}{os.pathsep}{env.get('PATH', '')}"
@@ -226,6 +227,8 @@ def _installer_env(
         env["FAKE_CURL_FAIL"] = "1"
     if skip_preflight:
         env["AI_CLI_SKIP_PREFLIGHT"] = "1"
+    if lite is not None:
+        env["AI_CLI_LITE"] = lite
     return env
 
 
@@ -253,6 +256,7 @@ def _run_installer(
     curl_fail: bool = False,
     skip_preflight: bool = False,
     real_venv: bool = False,
+    lite: str | None = None,
 ) -> tuple[subprocess.CompletedProcess, str]:
     _installer_fakebin(tmp_path, real_venv)
     log = tmp_path / "calls.log"
@@ -269,6 +273,7 @@ def _run_installer(
         ensurepip_fail=ensurepip_fail,
         curl_fail=curl_fail,
         skip_preflight=skip_preflight,
+        lite=lite,
     )
     if old_venv:
         env["FAKE_VENV_OLD"] = "1"
@@ -363,9 +368,17 @@ def test_installer_smoke_test_with_a_real_pip_less_venv(tmp_path: Path) -> None:
     assert pip_check.returncode == 0, pip_check.stderr
 
 
-def test_installer_fails_fast_when_both_indexes_are_unreachable(tmp_path: Path) -> None:
-    """A dead mirror must not burn four long pip retries."""
+def test_installer_falls_back_to_lite_when_both_indexes_are_unreachable(tmp_path: Path) -> None:
+    """A dead mirror must not burn pip retries: install the usable CLI first."""
     result, calls = _run_installer(tmp_path, curl_fail=True)
+    assert result.returncode == 0, result.stderr
+    assert "Lite install" in result.stdout
+    assert "pip install" not in calls
+
+
+def test_installer_full_mode_fails_fast_when_both_indexes_are_unreachable(tmp_path: Path) -> None:
+    """An explicit AI_CLI_LITE=0 still fails early with an actionable message."""
+    result, calls = _run_installer(tmp_path, curl_fail=True, lite="0")
     assert result.returncode != 0
     assert "neither" in result.stderr
     assert "AI_CLI_SKIP_PREFLIGHT" in result.stderr
