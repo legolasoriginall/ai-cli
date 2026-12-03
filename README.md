@@ -35,6 +35,12 @@ ai --version
 
 نصب بدون root: `PREFIX=$HOME/.local bash install.sh` (مسیر `~/.local/bin` را به `PATH` اضافه کنید).
 
+اگر نصب پیغام `No module named pip` داد، نصاب به طور خودکار pip را داخل همان venv
+بازسازی میکند (اول `ensurepip`، سپس `get-pip.py`، سپس pip میزبان). اگر هر سه شکست کردند،
+یعنی پشتیبانی venv در سیستم ناقص است: `apt install python3-venv python3-pip`، سپس
+`rm -rf ~/.local/lib/ai-cli/venv` و دوباره نصاب را اجرا کنید. دلیل تکرار چهارباره خطا
+در نسخههای قدیمی همین بود که pip نبود و نصاب بدون بررسی، همان دستور را چهار بار تکرار میکرد.
+
 بعد از نصب:
 ```bash
 ai init          # ویزارد: انتخاب provider، مدل، زبان پاسخ

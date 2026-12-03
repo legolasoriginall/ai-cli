@@ -12,9 +12,13 @@ if [[ -n "$SCRIPT_PATH" && -f "$SCRIPT_PATH" ]]; then
 fi
 
 TEMP_SOURCE=""
+TEMP_BOOTSTRAP=""
 cleanup_source() {
     if [[ -n "$TEMP_SOURCE" && -d "$TEMP_SOURCE" ]]; then
         rm -rf "$TEMP_SOURCE"
+    fi
+    if [[ -n "$TEMP_BOOTSTRAP" && -f "$TEMP_BOOTSTRAP" ]]; then
+        rm -f "$TEMP_BOOTSTRAP"
     fi
 }
 trap cleanup_source EXIT
@@ -107,10 +111,64 @@ fi
 
 VENV_PY="$VENV_DIR/bin/python"
 
+# A venv can be created with exit 0 and still have no pip: Debian/Ubuntu ship
+# ensurepip in a separate package, and an earlier half-finished install leaves
+# a reusable venv whose interpreter works but whose pip does not. Retrying the
+# dependency commands in that state only prints "No module named pip" over and
+# over, so check once here and restore pip before doing any real work.
+venv_has_pip() {
+    "$VENV_PY" -m pip --version >/dev/null 2>&1
+}
+
+bootstrap_venv_pip() {
+    venv_has_pip && return 0
+    echo "Virtualenv has no pip; restoring it ..." >&2
+
+    # 1) ensurepip is part of CPython on most builds.
+    if "$VENV_PY" -m ensurepip --upgrade --default-pip >/dev/null 2>&1 && venv_has_pip; then
+        echo "  pip restored with ensurepip" >&2
+        return 0
+    fi
+
+    # 2) PyPA's get-pip.py — network is already required for the dependencies.
+    if command -v curl >/dev/null 2>&1; then
+        TEMP_BOOTSTRAP="$(mktemp "${TMPDIR:-/tmp}/ai-cli-get-pip.XXXXXX.py")"
+        if curl -fsSL --retry 3 --retry-delay 2 https://bootstrap.pypa.io/get-pip.py \
+                -o "$TEMP_BOOTSTRAP" >/dev/null 2>&1 && \
+           "$VENV_PY" "$TEMP_BOOTSTRAP" >/dev/null 2>&1 && venv_has_pip; then
+            echo "  pip restored with get-pip.py" >&2
+            rm -f "$TEMP_BOOTSTRAP"
+            TEMP_BOOTSTRAP=""
+            return 0
+        fi
+        rm -f "$TEMP_BOOTSTRAP"
+        TEMP_BOOTSTRAP=""
+    fi
+
+    # 3) A host pip can target another interpreter (pip >= 22.3).
+    if "$PYTHON_BIN" -m pip --version >/dev/null 2>&1 && \
+       "$PYTHON_BIN" -m pip --python "$VENV_PY" install --quiet pip >/dev/null 2>&1 && \
+       venv_has_pip; then
+        echo "  pip restored with the host pip" >&2
+        return 0
+    fi
+
+    return 1
+}
+
+if ! bootstrap_venv_pip; then
+    echo "Error: pip is missing from the virtualenv and could not be restored." >&2
+    echo "  Install the venv support first: apt install python3-venv python3-pip" >&2
+    echo "  Then remove the broken venv and re-run: rm -rf \"$VENV_DIR\"" >&2
+    echo "  Or set AI_CLI_PYTHON to a Python 3.11+ whose ensurepip works." >&2
+    exit 1
+fi
+
 # Install all dependencies inside the venv (isolated from system).
 # NOTE: do NOT run `pip install --upgrade pip setuptools wheel` here — on Debian
 # those packages are often apt-managed without a RECORD file and pip would
-# fail with "uninstall-no-record-file". The venv pip from ensurepip is enough.
+# fail with "uninstall-no-record-file". Bootstrapping above uses ensurepip into
+# the venv, which is the supported way to get its own pip.
 echo "Installing dependencies in venv (CPU-only build) ..."
 # IMPORTANT: install torch from the official CPU-only index first. The default
 # PyPI torch wheel bundles ~3.3 GB of NVIDIA CUDA libraries, which are useless
@@ -135,6 +193,11 @@ pip_install() {
 attempt=1
 while [[ "$attempt" -le 4 ]]; do
     deps_ok && break
+    if ! venv_has_pip; then
+        echo "Error: pip disappeared from the virtualenv during installation." >&2
+        echo "  Remove $VENV_DIR and re-run install.sh." >&2
+        exit 1
+    fi
     echo "  installing dependencies (attempt $attempt/4) ..." >&2
     pip_install --index-url https://download.pytorch.org/whl/cpu torch || true
     pip_install "transformers>=4.40.0" "huggingface-hub>=0.20.0" \
@@ -145,9 +208,10 @@ done
 
 if ! deps_ok; then
     echo "Error: dependencies failed to install after 4 attempts" >&2
-    echo "Retry manually with:" >&2
+    echo "Check your connection to https://download.pytorch.org/whl/cpu and PyPI, then retry:" >&2
     echo "  $VENV_PY -m pip install --index-url https://download.pytorch.org/whl/cpu torch" >&2
     echo "  $VENV_PY -m pip install transformers huggingface-hub numpy regex tokenizers safetensors" >&2
+    echo "If pip itself is missing, install python3-venv and remove $VENV_DIR first." >&2
     exit 1
 fi
 

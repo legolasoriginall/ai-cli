@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Installer: recover a venv without pip
+
+- **`install.sh` no longer loops four times on `No module named pip`.** A venv
+  can be created successfully yet lack pip when `ensurepip` is packaged
+  separately (Debian/Ubuntu) or a previous install left a partial venv. The
+  installer now checks once and restores pip via `ensurepip`, then PyPA's
+  `get-pip.py`, then a host pip targeting the venv. If none works it fails
+  immediately with the exact `python3-venv` fix instead of retrying the same
+  broken command. A mid-install disappearance of pip is also detected.
+
 ### Autopilot generation: opt-in free providers and a local hang guard
 
 - **`ai do --free` and `ai auto --free`** now run the plan → execute → verify

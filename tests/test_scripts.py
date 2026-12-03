@@ -128,12 +128,23 @@ exit 1
 
 FAKE_VENV_PY = """#!/usr/bin/env bash
 set -euo pipefail
+MARK="${FAKE_PIP_MARK:-}"
+pip_ok() { [[ -z "$MARK" || -f "$MARK" ]]; }
 if [[ "${1:-}" == "-c" ]]; then
     if [[ "${FAKE_VENV_OLD:-0}" == "1" ]]; then exit 1; fi
     exit 0
 fi
+if [[ "${1:-}" == "-m" && "${2:-}" == "ensurepip" ]]; then
+    if [[ "${FAKE_ENSUREPIP_FAIL:-0}" == "1" ]]; then exit 1; fi
+    [[ -n "$MARK" ]] && touch "$MARK"
+    exit 0
+fi
 if [[ "${1:-}" == "-m" && "${2:-}" == "pip" ]]; then
     shift 2
+    if ! pip_ok; then
+        echo "No module named pip" >&2
+        exit 1
+    fi
     echo "pip $*" >> "${FAKE_LOG:?}"
     if [[ "${1:-}" == "check" && "${FAKE_PIP_CHECK_FAIL:-0}" == "1" && \
           ! -f "${FAKE_PIP_CHECK_MARK:?}" ]]; then
@@ -142,8 +153,58 @@ if [[ "${1:-}" == "-m" && "${2:-}" == "pip" ]]; then
     fi
     exit 0
 fi
+# get-pip.py is executed as a script path, not with -m.
+if [[ "${1:-}" == *get-pip*.py ]]; then
+    [[ -n "$MARK" ]] && touch "$MARK"
+    exit 0
+fi
 exit 0
 """
+
+FAKE_CURL = """#!/usr/bin/env bash
+set -euo pipefail
+[[ "${FAKE_CURL_FAIL:-0}" == "1" ]] && exit 1
+out=""
+while [[ $# -gt 0 ]]; do
+    if [[ "$1" == "-o" ]]; then out="${2:-}"; shift 2; else shift; fi
+done
+[[ -n "$out" ]] && printf '#!/usr/bin/env bash\\nexit 0\\n' > "$out"
+exit 0
+"""
+
+
+def _installer_env(
+    tmp_path: Path,
+    *,
+    old_python: bool,
+    repair_pip_check: bool,
+    legacy_slim: bool,
+    no_pip: bool,
+    ensurepip_fail: bool,
+    curl_fail: bool,
+) -> dict[str, str]:
+    env = os.environ.copy()
+    env["PATH"] = f"{tmp_path / 'fakebin'}{os.pathsep}{env.get('PATH', '')}"
+    env["FAKE_LOG"] = str(tmp_path / "calls.log")
+    env["FAKE_VENV_PY"] = str(tmp_path / "fake_venv_python")
+    env["PREFIX"] = str(tmp_path / "prefix")
+    env["AI_CLI_VENV"] = str(tmp_path / "venv")
+    env.pop("AI_CLI_SLIM", None)
+    if legacy_slim:
+        env["AI_CLI_SLIM"] = "1"
+    if old_python:
+        env["FAKE_OLD_PYTHON"] = "1"
+    if repair_pip_check:
+        env["FAKE_PIP_CHECK_FAIL"] = "1"
+        env["FAKE_PIP_CHECK_MARK"] = str(tmp_path / "pipcheck.mark")
+    if no_pip:
+        # Absence of the marker means `python -m pip` prints "No module named pip".
+        env["FAKE_PIP_MARK"] = str(tmp_path / "venv-pip.available")
+    if ensurepip_fail:
+        env["FAKE_ENSUREPIP_FAIL"] = "1"
+    if curl_fail:
+        env["FAKE_CURL_FAIL"] = "1"
+    return env
 
 
 def _run_installer(
@@ -153,35 +214,33 @@ def _run_installer(
     old_venv: bool = False,
     repair_pip_check: bool = False,
     legacy_slim: bool = False,
+    no_pip: bool = False,
+    ensurepip_fail: bool = False,
+    curl_fail: bool = False,
 ) -> tuple[subprocess.CompletedProcess, str]:
     fakebin = tmp_path / "fakebin"
     fakebin.mkdir()
     venv_py = tmp_path / "fake_venv_python"
     _write_executable(venv_py, FAKE_VENV_PY)
     _write_executable(fakebin / "python3", FAKE_PYTHON3)
-
+    _write_executable(fakebin / "curl", FAKE_CURL)
     log = tmp_path / "calls.log"
     log.write_text("", encoding="utf-8")
-
-    env = os.environ.copy()
-    env["PATH"] = f"{fakebin}{os.pathsep}{env.get('PATH', '')}"
-    env["FAKE_LOG"] = str(log)
-    env["FAKE_VENV_PY"] = str(venv_py)
-    env["PREFIX"] = str(tmp_path / "prefix")
-    env["AI_CLI_VENV"] = str(tmp_path / "venv")
-    env.pop("AI_CLI_SLIM", None)
-    if legacy_slim:
-        env["AI_CLI_SLIM"] = "1"
-    if old_python:
-        env["FAKE_OLD_PYTHON"] = "1"
     if old_venv:
-        env["FAKE_VENV_OLD"] = "1"
         (tmp_path / "venv" / "bin").mkdir(parents=True)
         _write_executable(tmp_path / "venv" / "bin" / "python", FAKE_VENV_PY)
-    if repair_pip_check:
-        env["FAKE_PIP_CHECK_FAIL"] = "1"
-        env["FAKE_PIP_CHECK_MARK"] = str(tmp_path / "pipcheck.mark")
 
+    env = _installer_env(
+        tmp_path,
+        old_python=old_python,
+        repair_pip_check=repair_pip_check,
+        legacy_slim=legacy_slim,
+        no_pip=no_pip,
+        ensurepip_fail=ensurepip_fail,
+        curl_fail=curl_fail,
+    )
+    if old_venv:
+        env["FAKE_VENV_OLD"] = "1"
     result = subprocess.run(
         ["bash", "install.sh"],
         cwd=ROOT,
@@ -237,6 +296,33 @@ def test_installer_ignores_legacy_slim_flag(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert "pip uninstall" not in calls
     assert calls.count("pip check") == 1
+
+
+def test_installer_restores_pip_with_ensurepip(tmp_path: Path) -> None:
+    """A pip-less venv (no python3-venv on Debian) must be repaired, not retried."""
+    result, calls = _run_installer(tmp_path, no_pip=True)
+    assert result.returncode == 0, result.stderr
+    assert "pip restored with ensurepip" in result.stderr
+    assert "No module named pip" not in result.stderr
+    assert calls.count("pip check") == 1
+
+
+def test_installer_restores_pip_with_get_pip_when_ensurepip_is_missing(tmp_path: Path) -> None:
+    """get-pip.py is the fallback when the distro stripped ensurepip."""
+    result, calls = _run_installer(tmp_path, no_pip=True, ensurepip_fail=True)
+    assert result.returncode == 0, result.stderr
+    assert "pip restored with get-pip.py" in result.stderr
+    assert calls.count("pip check") == 1
+
+
+def test_installer_fails_fast_when_pip_cannot_be_restored(tmp_path: Path) -> None:
+    """No pip, no ensurepip and no network: say so once, do not loop four times."""
+    result, calls = _run_installer(tmp_path, no_pip=True, ensurepip_fail=True, curl_fail=True)
+    assert result.returncode != 0
+    assert "could not be restored" in result.stderr
+    assert "python3-venv" in result.stderr
+    assert "after 4 attempts" not in result.stderr
+    assert "pip install" not in calls
 
 
 # ---------- shared safety guard (ai agent / ai linux) ----------
