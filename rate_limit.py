@@ -1,14 +1,15 @@
 """Free-tier rate-limit awareness for OpenCode models."""
 
 import json
+import os
 import re
 import time
 from pathlib import Path
 
 LIMIT_FILE = Path(
-    __import__("os").environ.get(
+    os.environ.get(
         "AI_OPENCODE_LIMIT_FILE",
-        __import__("os").path.expanduser("~/.cache/ai-cli/opencode-limit.json"),
+        os.path.expanduser("~/.cache/ai-cli/opencode-limit.json"),
     )
 )
 
