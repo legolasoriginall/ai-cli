@@ -19,11 +19,17 @@ The model produces fenced blocks; see CODE_SYSTEM for the exact protocol.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
+import shlex
+import socket
 import subprocess
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,7 +37,7 @@ import audit
 import permissions
 import recover
 from autopilot import evaluate, run_command
-from session import load_session, save_session
+from session import list_sessions, load_session, save_session
 
 CODE_SYSTEM = """You are an AI coding assistant working inside a terminal project.
 Answer briefly and use tools when you need to inspect or change files.
@@ -51,6 +57,13 @@ relative/path/or/directory   (optional, defaults to .)
 ```bash
 python3 -m pytest -q
 ```
+```webfetch
+https://example.com/docs
+```
+```todo
+- [ ] step one
+- [x] step two
+```
 ```write
 relative/path/to/file.py
 ---
@@ -68,7 +81,11 @@ Workflow (inspired by AlphaCode): understand -> act -> observe -> verify.
 Keep changes small and scoped. After changing files, run the relevant tests
 with bash and read their real output before claiming success. If a check
 fails, fix the cause and re-run it. Review your own diff with `git diff --stat`
-when the project is a git repo.
+when the project is a git repo. Keep changes small; do not bundle unrelated
+edits or change the public API without being asked. Before reporting,
+self-review: is the objective covered, is there evidence, is the diff scoped,
+are edge cases handled? Report adjacent issues separately instead of fixing them
+silently. Use `todo` for multi-step work and `webfetch` for public docs.
 
 End with a short report containing three lines:
   Changed: <what you changed>
@@ -112,6 +129,13 @@ HELP = """Commands:
   /yes                  toggle automatic approval of dangerous commands
   /grant <path> [kind]  allow read|write outside the project
   /diff                 review changes (git diff --stat, then git diff)
+  /plan                 ask the model for a short plan, load it into context
+  /todo                 show the current step checklist
+  /swarm "<goal>"       split a large goal across parallel agents
+  /doctor               run the setup check
+  /models               list free models
+  /sessions             list saved coding sessions
+  /poke                 ask the model to continue the last task
   /compact              shrink the conversation to the last few turns
   /clear                clear history and loaded context
   /skills [name]        list skills, or load one into the model context
@@ -121,11 +145,12 @@ HELP = """Commands:
   /exit                 save and quit (Ctrl+D works too)
 """
 
-TOOL_KINDS = {"read", "list", "grep", "bash", "write", "edit"}
+TOOL_KINDS = {"read", "list", "grep", "bash", "webfetch", "todo", "write", "edit"}
 _BLOCK = re.compile(r"```([A-Za-z]+)[ \t]*\r?\n(.*?)```", re.DOTALL)
 MAX_OUTPUT = 4000
 MAX_LINES = 300
 MAX_FILE_BYTES = 1_000_000
+MAX_FETCH = 200_000
 SKIP_DIRS = {
     ".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".venv",
     "venv", "node_modules", "build", "dist", ".tox",
@@ -148,6 +173,8 @@ class State:
     history: str = ""
     context: str = ""
     short: bool = False
+    todo: str = ""
+    last_goal: str = ""
 
 
 class Emitter:
@@ -281,6 +308,68 @@ def tool_grep(state: State, body: str) -> str:
     return "\n".join(matches)[:MAX_OUTPUT] or "(no matches)"
 
 
+def safe_url(raw: str) -> bool:
+    """Only public http(s) targets; no credentials, private or loopback IPs."""
+    try:
+        parts = urllib.parse.urlsplit((raw or "").strip())
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return False
+    if parts.username or parts.password or "@" in parts.netloc:
+        return False
+    host = parts.hostname.lower().strip("[]")
+    candidates = []
+    try:
+        candidates.append(ipaddress.ip_address(host))
+    except ValueError:
+        try:
+            for info in socket.getaddrinfo(host, parts.port or None):
+                candidates.append(ipaddress.ip_address(info[4][0]))
+        except (OSError, ValueError):
+            return False
+    return all(
+        not ip.is_private and not ip.is_loopback and not ip.is_link_local
+        and not ip.is_reserved and not ip.is_multicast
+        for ip in candidates
+    )
+
+
+class GuardedRedirect(urllib.request.HTTPRedirectHandler):
+    """Re-apply the SSRF check after every redirect."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not safe_url(newurl):
+            raise ValueError("redirect to a blocked address")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def tool_webfetch(state: State, body: str) -> str:
+    url = first_line(body).strip()
+    if not safe_url(url):
+        raise ValueError("blocked or invalid URL (public http(s) only, no credentials)")
+    try:
+        opener = urllib.request.build_opener(GuardedRedirect())
+        with opener.open(url, timeout=10) as response:
+            data = response.read(MAX_FETCH)
+            charset = response.headers.get_content_charset() or "utf-8"
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise ValueError(f"fetch failed: {exc}") from exc
+    text = data.decode(charset, errors="replace")
+    text = re.sub(r"(?is)<(script|style).*?</\1>", " ", text)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return re.sub(r"\s+", " ", text).strip()[:MAX_OUTPUT] or "(empty page)"
+
+
+def tool_todo(state: State, body: str) -> str:
+    lines = [line for line in body.splitlines() if line.strip()][:30]
+    if not lines:
+        return state.todo or "(no todo)"
+    state.todo = "\n".join(lines)[:MAX_OUTPUT]
+    done = sum(1 for line in lines if line.lstrip().startswith(("- [x]", "- [X]")))
+    return f"Todo updated: {done}/{len(lines)} steps checked."
+
+
 def tool_bash(state: State, command: str) -> str:
     command = command.strip()
     decision = evaluate(command, assume_yes=state.yes)
@@ -325,6 +414,10 @@ def execute(state: State, call: ToolCall) -> str:
             return tool_list(state, call.body)
         if call.kind == "grep":
             return tool_grep(state, call.body)
+        if call.kind == "webfetch":
+            return tool_webfetch(state, call.body)
+        if call.kind == "todo":
+            return tool_todo(state, call.body)
         if call.kind == "read":
             return tool_read(state, call.body)
         if call.kind == "write":
@@ -338,8 +431,8 @@ def execute(state: State, call: ToolCall) -> str:
 
 def show_call(output, call: ToolCall) -> None:
     label = {
-        "read": "Read", "list": "List", "grep": "Grep",
-        "bash": "Bash", "write": "Write", "edit": "Edit",
+        "read": "Read", "list": "List", "grep": "Grep", "webfetch": "Fetch",
+        "todo": "Todo", "bash": "Bash", "write": "Write", "edit": "Edit",
     }
     detail = call.body.splitlines()[0] if call.body and call.kind != "bash" else call.body.strip()
     output(f"  {label.get(call.kind, call.kind)}({detail[:100]})")
@@ -384,6 +477,14 @@ def show_diff(state: State, output) -> None:
             show_result(output, text)
 
 
+def cli_tool(state: State, output, command: str, inject: bool = True) -> None:
+    """Run an existing ai command through the same safety gate as model tools."""
+    result = tool_bash(state, command)
+    show_result(output, result)
+    if inject:
+        state.context += f"\n[{command}]\n{result[:MAX_OUTPUT]}\n"
+
+
 def compact_history(history: str, keep: int = 2000) -> str:
     """Keep the tail of a long transcript so a long session stays usable."""
     if len(history) <= keep:
@@ -395,12 +496,52 @@ def call_target(call: ToolCall) -> str:
     return call.body.strip() if call.kind == "bash" else first_line(call.body)
 
 
+def build_context(state: State, goal: str) -> str:
+    """AlphaCode step 2: gather project, session, memory and skill context."""
+    parts = [f"Project directory: {state.cwd}"]
+    if state.todo:
+        parts.append("Todo:\n" + state.todo)
+    if state.context:
+        parts.append(state.context)
+    if state.history:
+        parts.append("Previous conversation:\n" + compact_history(state.history, 2000))
+    try:
+        import memory
+        recalled = memory.format_context(goal)
+        if recalled:
+            parts.append(recalled)
+    except ImportError:
+        pass
+    if not state.short:
+        try:
+            import skills
+            catalogue = skills.catalogue()
+            if catalogue:
+                parts.append(catalogue)
+        except ImportError:
+            pass
+    parts.append(f"Task: {goal}")
+    return "\n\n".join(parts)
+
+
+def persist(state: State, output=None) -> str:
+    """Save the session continuously, not only when the REPL exits."""
+    path = save_session(
+        state.session, state.history,
+        {
+            "model": state.model, "cwd": str(state.cwd), "context": state.context,
+            "todo": state.todo, "short": state.short,
+        },
+    )
+    if output:
+        output(f"  Session saved: {path}")
+    return path
+
+
 def run_turn(state: State, generate, goal: str, output, max_iter: int, emit=None) -> None:
     """One agentic turn: alternate model replies and tool results."""
-    context = f"Project directory: {state.cwd}\n"
-    if state.context:
-        context += state.context + "\n"
-    context += f"Task: {goal}"
+    state.last_goal = goal
+    context = build_context(state, goal)
     for _ in range(max_iter):
         try:
             reply = ask(state, generate, context)
@@ -489,12 +630,55 @@ def slash_view(cmd: str, rest: str, state: State, output) -> bool:
         show_skills(arg, state, output)
     elif cmd == "/memory":
         show_memory(rest, state, output)
+    elif cmd == "/todo":
+        output("  " + (state.todo.replace("\n", "\n  ") if state.todo else "No todo yet."))
+    elif cmd == "/swarm" and rest.strip():
+        cli_tool(state, output, f"ai swarm {shlex.quote(rest.strip())}")
+    elif cmd in ("/doctor", "/models"):
+        cli_tool(state, output, f"ai {cmd[1:]}")
+    elif cmd == "/sessions":
+        rows = list_sessions()
+        if not rows:
+            output("  No saved coding sessions.")
+        for row in rows[:20]:
+            output(f"  {row['name']}  ({row['turns']} turns, {row['updated']})")
     else:
         return False
     return True
 
 
-def apply_slash(line: str, state: State, output) -> str:
+def make_plan(state: State, generate, goal: str, output) -> None:
+    """AlphaCode step 3: produce a short checkable plan and keep it in context."""
+    system = "Reply with a short numbered plan of at most 6 steps. No tool blocks."
+    try:
+        plan = ask(state, generate, f"Task: {goal}", system)
+    except Exception as exc:  # noqa: BLE001 - a failed plan must not kill the REPL
+        output(f"  plan error: {exc}")
+        return
+    state.context += f"\n[plan for {goal}]\n{plan[:MAX_OUTPUT]}\n"
+    output("  Plan loaded into context:\n" + plan[:1000])
+
+
+def slash_model(cmd: str, rest: str, state: State, output, generate) -> bool:
+    """Slash commands that need a live model call."""
+    if cmd == "/plan":
+        if generate:
+            make_plan(state, generate, rest.strip() or state.last_goal or "the task", output)
+        else:
+            output("  /plan needs a model in this context.")
+        return True
+    if cmd == "/poke":
+        if not state.last_goal:
+            output("  No previous task to continue.")
+        elif generate:
+            run_turn(state, generate, state.last_goal + " — continue and verify", output, 12)
+        else:
+            output("  /poke needs a model in this context.")
+        return True
+    return False
+
+
+def apply_slash(line: str, state: State, output, generate=None) -> str:
     """Handle a slash command. Returns 'exit' to quit, 'ok' when handled."""
     parts = line.split()
     cmd = parts[0].lower() if parts else ""
@@ -504,6 +688,8 @@ def apply_slash(line: str, state: State, output) -> str:
     if cmd in ("/exit", "/quit"):
         return "exit"
     if slash_view(cmd, rest, state, output):
+        return "ok"
+    if slash_model(cmd, rest, state, output, generate):
         return "ok"
     if cmd == "/model" and arg:
         state.model = arg
@@ -568,6 +754,12 @@ def load_resume(state: State, resume: str, output) -> None:
     """Load a saved session into the state, or say it was not found."""
     if not resume:
         return
+    if resume == "latest":
+        rows = list_sessions()
+        if not rows:
+            output("  No saved sessions — starting fresh.")
+            return
+        resume = rows[0]["name"]
     data = load_session(resume)
     if not data:
         output(f"  No saved session named '{resume}' — starting fresh.")
@@ -578,6 +770,8 @@ def load_resume(state: State, resume: str, output) -> None:
     meta = data.get("metadata", {})
     if meta.get("model"):
         state.model = meta["model"]
+    state.todo = meta.get("todo", "")
+    state.short = bool(meta.get("short", state.short))
 
 
 def repl(state: State, generate, output, max_iter: int, read, emit) -> None:
@@ -591,10 +785,11 @@ def repl(state: State, generate, output, max_iter: int, read, emit) -> None:
         if not line:
             continue
         if line.startswith("/"):
-            if apply_slash(line, state, output) == "exit":
+            if apply_slash(line, state, output, generate) == "exit":
                 break
             continue
         run_turn(state, generate, line, output, max_iter, emit)
+        persist(state, output)
 
 
 def run_code_agent(
@@ -620,20 +815,20 @@ def run_code_agent(
     sink = (lambda _s: None) if fmt else output
     if task:
         run_turn(state, generate, task, sink, max_iter, emitter.emit)
+        path = persist(state)
+        emitter.emit("session", path=str(path))
         emitter.finish()
         return 1 if emitter.had_error else 0
     is_tty = sys.stdin.isatty() if interactive is None else interactive
     if not is_tty:
         run_turn(state, generate, sys.stdin.read().strip(), sink, max_iter, emitter.emit)
+        persist(state)
         emitter.finish()
         return 1 if emitter.had_error else 0
     if not fmt:
         banner(state)
     repl(state, generate, sink, max_iter, input_fn or input, emitter.emit)
-    path = save_session(
-        state.session, state.history,
-        {"model": state.model, "cwd": str(state.cwd), "context": state.context},
-    )
+    path = persist(state)
     emitter.emit("session", path=str(path))
     sink(f"Session saved: {path} (resume with: ai code /resume {state.session})")
     emitter.finish()

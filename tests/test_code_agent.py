@@ -338,7 +338,7 @@ def test_json_format_emits_one_valid_document(tmp_path):
     )
     data = json.loads(buf.getvalue())
     assert rc == 0
-    assert [e["type"] for e in data["events"]] == ["tool", "final"]
+    assert [e["type"] for e in data["events"]] == ["tool", "final", "session"]
     assert data["events"][0]["tool"] == "read"
     assert "Verified: read a.txt" in data["events"][1]["text"]
 
@@ -354,5 +354,137 @@ def test_ndjson_format_streams_one_event_per_line(tmp_path):
     )
     assert rc == 1
     lines = [line for line in buf.getvalue().splitlines() if line.strip()]
-    assert len(lines) == 1
-    assert json.loads(lines[0]) == {"type": "error", "error": "boom"}
+    events = [json.loads(line) for line in lines]
+    assert [e["type"] for e in events] == ["error", "session"]
+    assert events[0]["error"] == "boom"
+
+
+def test_build_context_gathers_history_memory_skills_and_todo(tmp_path, monkeypatch):
+    import memory as memory_mod
+    import skills as skills_mod
+
+    monkeypatch.setattr(memory_mod, "format_context", lambda q: f"[memory for {q}]")
+    monkeypatch.setattr(skills_mod, "catalogue", lambda: "[skill catalogue]")
+    state = make_state(
+        tmp_path, history="User: old\n", todo="- [ ] step", context="[extra]"
+    )
+    ctx = code_agent.build_context(state, "do it")
+    assert "User: old" in ctx
+    assert "[memory for do it]" in ctx
+    assert "[skill catalogue]" in ctx
+    assert "- [ ] step" in ctx
+    assert "Task: do it" in ctx
+    short = make_state(tmp_path, short=True)
+    assert "[skill catalogue]" not in code_agent.build_context(short, "do it")
+
+
+def test_resume_restores_todo_and_short(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        code_agent, "load_session",
+        lambda name: {
+            "history": "User: old\n",
+            "metadata": {
+                "model": "opencode/x", "todo": "- [x] done", "short": True,
+            },
+        },
+    )
+    state = make_state(tmp_path)
+    code_agent.load_resume(state, "s", lambda message: None)
+    assert state.todo == "- [x] done"
+    assert state.short is True
+
+
+def test_todo_tool_tracks_checklist(tmp_path):
+    state = make_state(tmp_path)
+    out = code_agent.execute(
+        state, code_agent.ToolCall("todo", "- [ ] one\n- [x] two")
+    )
+    assert "1/2" in out
+    assert state.todo.count("- [") == 2
+    assert code_agent.execute(state, code_agent.ToolCall("todo", "")) == state.todo
+
+
+def test_webfetch_blocks_private_and_non_http_targets(tmp_path):
+    state = make_state(tmp_path)
+    blocked = (
+        "http://127.0.0.1:8080/",
+        "http://localhost/x",
+        "file:///etc/passwd",
+        "http://user:pass@example.com/",
+    )
+    for url in blocked:
+        out = code_agent.execute(state, code_agent.ToolCall("webfetch", url))
+        assert out.startswith("error: blocked or invalid URL"), (url, out)
+    assert code_agent.safe_url("https://1.1.1.1/docs") is True
+
+
+def test_slash_plan_loads_context(tmp_path):
+    state = make_state(tmp_path)
+    messages = []
+    code_agent.apply_slash(
+        "/plan fix the bug", state, messages.append, lambda payload: "1. read\n2. edit"
+    )
+    assert "1. read" in state.context
+    assert any("Plan loaded" in message for message in messages)
+
+
+def test_slash_doctor_and_swarm_use_gated_bash(tmp_path, monkeypatch):
+    state = make_state(tmp_path)
+    commands = []
+    monkeypatch.setattr(
+        code_agent, "tool_bash",
+        lambda st, cmd: (commands.append(cmd), "ok output")[1],
+    )
+    messages = []
+    code_agent.apply_slash("/doctor", state, messages.append)
+    code_agent.apply_slash("/swarm analyze", state, messages.append)
+    assert commands == ["ai doctor", "ai swarm analyze"]
+    assert "ok output" in "\n".join(messages)
+
+
+def test_slash_todo_and_sessions(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        code_agent, "list_sessions",
+        lambda: [{"name": "s1", "turns": 2, "updated": "now"}],
+    )
+    state = make_state(tmp_path, todo="- [ ] step")
+    messages = []
+    code_agent.apply_slash("/todo", state, messages.append)
+    code_agent.apply_slash("/sessions", state, messages.append)
+    assert any("step" in message for message in messages)
+    assert any("s1" in message for message in messages)
+
+
+def test_session_saved_after_each_turn(tmp_path, monkeypatch):
+    saves = []
+    monkeypatch.setattr(
+        code_agent, "save_session",
+        lambda name, hist, meta: (saves.append((name, meta)), "session.json")[1],
+    )
+    lines = iter(["do something", "/exit"])
+    code_agent.run_code_agent(
+        lambda payload: "done",
+        interactive=True,
+        cwd=tmp_path,
+        input_fn=lambda prompt: next(lines),
+        output=lambda message: None,
+    )
+    assert len(saves) >= 2
+    assert "todo" in saves[0][1]
+
+
+def test_code_system_includes_alpha_coding_contract():
+    assert "```webfetch" in code_agent.CODE_SYSTEM
+    assert "```todo" in code_agent.CODE_SYSTEM
+    assert "self-review" in code_agent.CODE_SYSTEM
+
+
+def test_load_resume_latest_picks_newest_session(tmp_path, monkeypatch):
+    monkeypatch.setattr(code_agent, "list_sessions", lambda: [{"name": "newest"}])
+    monkeypatch.setattr(
+        code_agent, "load_session",
+        lambda name: {"history": "User: newest\n", "metadata": {}},
+    )
+    state = make_state(tmp_path)
+    code_agent.load_resume(state, "latest", lambda message: None)
+    assert state.session == "newest"

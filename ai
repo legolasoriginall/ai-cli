@@ -184,7 +184,8 @@ USAGE
   ai -p "question" -s "be terse"    Explicit prompt + system instruction
   ai [code]                         Claude Code-style coding agent (REPL)
   ai code "task" | ai run "task"    Run one coding task, then exit
-  ai code --resume [name]           Resume a saved coding session
+  ai repl                           Alias of ai code (simple REPL)
+  ai code --resume [name]           Resume a saved coding session (or the latest)
   ai code --short                   Compact tool prompt (weaker/free models)
   ai code --json|--ndjson           Machine-readable events for CI/scripts
   ai chat                           Interactive chat (history is saved)
@@ -414,10 +415,14 @@ run_once() {
 # ---------------------------------------------------------------------------
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        code|run)          MODE="code"; shift; CODE_RESUME=""
+        code|run|repl)     MODE="code"; shift; CODE_RESUME=""
                            while [[ $# -gt 0 ]]; do
                                case "$1" in
-                                   --resume) need_value "$1" "${2:-}"; CODE_RESUME="$2"; shift 2 ;;
+                                   --resume) if [[ -n "${2:-}" && "$2" != -* ]]; then
+                                                 CODE_RESUME="$2"; shift 2
+                                             else
+                                                 CODE_RESUME="latest"; shift
+                                             fi ;;
                                    --short)  CODE_SHORT=1; shift ;;
                                    --json)   CODE_FMT=json; shift ;;
                                    --ndjson) CODE_FMT=ndjson; shift ;;

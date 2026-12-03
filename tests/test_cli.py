@@ -434,4 +434,18 @@ def test_code_resume_flag_reaches_agent(tmp_path):
     )
     assert "No saved session named" not in result.stdout
     lines = [line for line in result.stdout.splitlines() if line.strip()]
-    assert lines and all(json.loads(line)["type"] in ("error", "final") for line in lines)
+    assert lines and all(json.loads(line)["type"] in ("error", "final", "session") for line in lines)
+
+
+def test_code_repl_alias_and_bare_resume(tmp_path):
+    (tmp_path / "newest.json").write_text(
+        json.dumps({"history": "User: old\n", "metadata": {}}), encoding="utf-8"
+    )
+    result = run_ai(
+        "repl", "--resume", "--ndjson", "continue",
+        env={"AI_SESSION_DIR": str(tmp_path)},
+    )
+    assert "No saved sessions" not in result.stdout
+    assert "No saved session named" not in result.stdout
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    assert lines and all(json.loads(line)["type"] in ("error", "final", "session") for line in lines)

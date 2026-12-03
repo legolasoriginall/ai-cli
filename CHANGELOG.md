@@ -27,6 +27,18 @@ All notable changes to this project are documented here.
   JSON document or a stream of JSON lines, with human output suppressed.
 - Fixed an off-by-one in the launcher that prevented `ai code --resume` from
   ever reaching the agent.
+- AlphaCode loop, continued: each turn now gathers project/session/memory/skill
+  context automatically (so `--resume` really restores continuity), and the
+  session is persisted after every turn instead of only on exit.
+- Added `/plan` (short model-produced plan injected into context), a `todo`
+  tool with `/todo` display, and `/poke` to continue the last task.
+- Added `/swarm`, `/doctor`, `/models` and `/sessions` slash commands that run
+  the existing ai commands through the same safety gate.
+- Added a `webfetch` tool with an SSRF guard: public http(s) only, no embedded
+  credentials, private/loopback IPs blocked on the initial request and on
+  every redirect.
+- `ai repl` is now an alias of `ai code`; `ai code --resume` (no name) resumes
+  the newest saved session.
 - Inspired by AlphaCode: the agent now runs relevant tests after edits and
   ends with a Changed / Verified / Remaining report; `ai run "task"` and
   `ai code --resume [name]` mirror its one-shot and resume workflow.
