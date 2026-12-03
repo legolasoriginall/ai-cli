@@ -19,6 +19,7 @@ Design notes
 import argparse
 import json
 import os
+import queue
 import re
 import sys
 import time
@@ -282,6 +283,46 @@ def batch_generate(
     return model.complete(
         [{"role": "user", "content": full_prompt}], max_new_tokens, temperature, top_p
     )
+
+
+def batch_generate_with_timeout(
+    model_id: str,
+    full_prompt: str,
+    max_new_tokens: int,
+    temperature: float,
+    top_p: float,
+    timeout: float,
+) -> str:
+    """``batch_generate`` that fails instead of hanging the calling CLI.
+
+    A local model can stall inside native code where signals cannot interrupt
+    it. A daemon worker plus a one-slot queue keeps the process responsive:
+    the caller gets a normal exception, the autopilot records a failed step,
+    and the user can retry with ``--free``. The worker is deliberately a raw
+    daemon thread — a ``ThreadPoolExecutor`` would join it at interpreter exit
+    and hang the process anyway.
+    """
+    answers: queue.Queue = queue.Queue(maxsize=1)
+
+    def worker() -> None:
+        try:
+            answers.put((
+                True,
+                batch_generate(model_id, full_prompt, max_new_tokens, temperature, top_p),
+            ))
+        except BaseException as exc:  # noqa: BLE001 - forward every failure to the caller
+            answers.put((False, exc))
+
+    Thread(target=worker, daemon=True, name="ai-local-generation").start()
+    try:
+        ok, value = answers.get(timeout=timeout)
+    except queue.Empty:
+        raise TimeoutError(
+            f"local model did not answer within {timeout}s; retry with --free"
+        ) from None
+    if not ok:
+        raise value
+    return value
 
 
 # ---------------------------------------------------------------------------

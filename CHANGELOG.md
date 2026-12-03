@@ -4,6 +4,23 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Autopilot generation: opt-in free providers and a local hang guard
+
+- **`ai do --free` and `ai auto --free`** now run the plan → execute → verify
+  loop on `free_ai.auto_generate` instead of the local model, with the same
+  automatic provider failover as `ai free`. No local server is started on that
+  path. `--local` forces the old behaviour, and `AI_AUTO_FREE=1` makes the free
+  path the default for users who explicitly opt in. Free remains opt-in because
+  every goal and command output is sent to the answering provider — see
+  `SECURITY.md`.
+- **`free_ai.generate_for_agent()`** adapts the discovery report to the
+  `generate(prompt, system=...)` shape the autopilot and agents expect. Total
+  failure now raises an error naming every tried provider and its reason, so a
+  failed step is diagnosable instead of silently empty.
+- **A hung local model no longer hangs the run.** `ai_engine.batch_generate_with_timeout()`
+  answers (or fails) within `AUTO_TIMEOUT` — 120 seconds by default — using a
+  daemon worker so the CLI can still exit. The error suggests `--free`.
+
 ### Linux expertise, real execution, and authorised WiFi assessment
 
 - **Catalogue expanded from 110 to 232 commands.** `linux_kb_extra.py` adds

@@ -71,3 +71,50 @@ def test_wrap_system_prompt():
 
 def test_wrap_system_prompt_empty():
     assert wrap_system_prompt("", "hi") == "hi"
+
+
+def test_batch_generate_with_timeout_returns_the_answer(monkeypatch):
+    import ai_engine
+
+    monkeypatch.setattr(
+        ai_engine, "batch_generate", lambda *args: "```bash\nuname -r\n```"
+    )
+    assert (
+        ai_engine.batch_generate_with_timeout("m", "p", 80, 0.8, 0.95, 2)
+        == "```bash\nuname -r\n```"
+    )
+
+
+def test_batch_generate_with_timeout_propagates_model_errors(monkeypatch):
+    import ai_engine
+
+    def explode(*args):
+        raise RuntimeError("model refused")
+
+    monkeypatch.setattr(ai_engine, "batch_generate", explode)
+    try:
+        ai_engine.batch_generate_with_timeout("m", "p", 80, 0.8, 0.95, 2)
+    except RuntimeError as exc:
+        assert "model refused" in str(exc)
+    else:
+        raise AssertionError("a model error must reach the caller")
+
+
+def test_batch_generate_with_timeout_fails_fast_on_a_hung_model(monkeypatch):
+    import time
+
+    import ai_engine
+
+    def hang(*args):
+        time.sleep(0.3)
+        return "too late"
+
+    monkeypatch.setattr(ai_engine, "batch_generate", hang)
+    started = time.monotonic()
+    try:
+        ai_engine.batch_generate_with_timeout("m", "p", 80, 0.8, 0.95, 0.02)
+    except TimeoutError as exc:
+        assert "--free" in str(exc)
+    else:
+        raise AssertionError("a hung model must raise TimeoutError")
+    assert time.monotonic() - started < 0.25

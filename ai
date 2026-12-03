@@ -145,6 +145,11 @@ AUTO_YES=0
 AUTO_VERIFY=1
 AUTO_MAX_TIME=0
 AUTO_TIMEOUT=120
+# Which model answers `ai auto` / `ai do`. Local stays the default: a free
+# provider receives the goal and every command output, which is a privacy
+# decision the user must make explicitly (--free or AI_AUTO_FREE=1).
+AUTO_FREE=0
+[[ "${AI_AUTO_FREE:-0}" =~ ^(1|true|yes)$ ]] && AUTO_FREE=1
 
 # ---------------------------------------------------------------------------
 # Help
@@ -164,6 +169,8 @@ USAGE
   ai auto "task" --dry-run          Preview the first action only
   ai auto "task" --no-verify        Accept TASK_COMPLETE without a check
   ai auto "task" --max-time 300     Stop after 300s of wall-clock time
+  ai auto "task" --free             Use auto-discovered free providers instead
+  ai auto "task" --local            Force the local model (default)
   ai swarm "task" [n]               Parallel sub-agents merged into one answer
   echo "text" | ai                  Read the prompt from stdin
   ai -f notes.md -p "summarise"     Attach a file to the prompt
@@ -179,6 +186,7 @@ MODEL & PROVIDER
   --session <id>                    Cloud session id (opencode continuity)
   --no-failover                     Do not fall back to a free cloud model
   --yes, -y                         Approve dangerous commands (auto/agent/linux)
+  --free, --local                   Provider choice for ai auto/ai do (opt-in free)
   --agent-max-iter <n>              Max agent iterations (default 10)
 
 COMMANDS (the model may propose; you decide)
@@ -193,7 +201,7 @@ SETUP & DIAGNOSTICS
   ai models                         List free cloud models
   ai tools [query]                  Search the Linux command catalogue (230+ tools)
   ai tool <name>                    Expert guidance, gotchas and safe example
-  ai do "task" [--yes]              Alias of ai auto: really plan, run and verify
+  ai do "task" [--yes] [--free]     Alias of ai auto: really plan, run and verify
   ai wifi <init|scan|audit|hints>  Passive, authorised WiFi assessment
   ai free [--list] [--refresh] [q]   Auto-find and use the best free AI model
   ai test                           Run the bundled test suite
@@ -391,6 +399,8 @@ while [[ $# -gt 0 ]]; do
                 case "$1" in
                     --dry-run) DRY_RUN=1; shift ;;
                     --yes|-y) AUTO_YES=1; shift ;;
+                    --free) AUTO_FREE=1; shift ;;
+                    --local) AUTO_FREE=0; shift ;;
                     --no-verify) AUTO_VERIFY=0; shift ;;
                     --verify) AUTO_VERIFY=1; shift ;;
                     --max-time)
@@ -791,9 +801,11 @@ case "$MODE" in
         "$PYTHON" -m pytest -q "$TEST_DIR"
         ;;
     auto)
-        [[ -z "$PROMPT" ]] && die 'usage: ai auto "task" [steps] [--dry-run] [--yes] [--no-verify] [--max-time N]'
-        is_cloud || start_server_if_needed || true
-        "$PYTHON" - "$LIB_DIR" "$PROMPT" "$AUTO_STEPS" "$PROVIDER" "$MODEL" "$DRY_RUN" "$AUTO_YES" "$AUTO_VERIFY" "$AUTO_MAX_TIME" "$AUTO_TIMEOUT" <<'PY'
+        [[ -z "$PROMPT" ]] && die 'usage: ai auto "task" [steps] [--dry-run] [--yes] [--no-verify] [--max-time N] [--free|--local]'
+        # Free providers need no local model or server; starting one is exactly
+        # the slow path this option exists to avoid.
+        [[ "$AUTO_FREE" == "1" ]] || is_cloud || start_server_if_needed || true
+        "$PYTHON" - "$LIB_DIR" "$PROMPT" "$AUTO_STEPS" "$PROVIDER" "$MODEL" "$DRY_RUN" "$AUTO_YES" "$AUTO_VERIFY" "$AUTO_MAX_TIME" "$AUTO_TIMEOUT" "$AUTO_FREE" <<'PY'
 import os
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -807,6 +819,7 @@ assume_yes = sys.argv[7] == "1"
 verify = sys.argv[8] == "1"
 max_time = int(sys.argv[9])
 timeout = int(sys.argv[10])
+use_free = sys.argv[11] == "1"
 
 def on_step(step):
     status = "OK" if step.ok else "FAIL"
@@ -814,12 +827,17 @@ def on_step(step):
     if step.output:
         print("  " + step.output[:200].replace("\n", "\n  "), flush=True)
 
-if provider == "opencode" or model.startswith("opencode/"):
+if use_free:
+    from free_ai import generate_for_agent
+    print("[free] auto-discovered providers: the goal and command output leave this host",
+          file=sys.stderr, flush=True)
+    generate = lambda p, system="": generate_for_agent(p, system=system)
+elif provider == "opencode" or model.startswith("opencode/"):
     from opencode_provider import generate as gen
     generate = lambda p, system="": gen(p, model=model, system=system)
 else:
-    from ai_engine import batch_generate
-    generate = lambda p, system="": batch_generate(model, p, 80, 0.8, 0.95)
+    from ai_engine import batch_generate_with_timeout
+    generate = lambda p, system="": batch_generate_with_timeout(model, p, 80, 0.8, 0.95, timeout)
 
 result = run_autopilot(goal, generate, max_steps=steps, on_step=on_step, checkpoint_file=os.environ.get('AI_CHECKPOINT_FILE'), provider=provider, model=model, dry_run=dry_run, assume_yes=assume_yes, verify=verify, max_time=max_time, timeout=timeout)
 print("\n" + result.summary)

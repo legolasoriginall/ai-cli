@@ -5,9 +5,11 @@ The launcher is where bugs hide: argument parsing, stdin handling and the
 touch the network or a model.
 """
 
+import json
 import os
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -242,6 +244,35 @@ def test_do_requires_a_task_without_loading_a_model():
     result = run_ai("do")
     assert result.returncode == 2
     assert "usage: ai auto" in result.stderr
+
+
+def test_help_documents_free_autopilot_provider():
+    result = run_ai("--help")
+    assert result.returncode == 0
+    assert "--free" in result.stdout
+    assert "ai auto \"task\" --free" in result.stdout
+
+
+def test_do_free_uses_the_free_generation_path(tmp_path):
+    """`ai do --free` must reach free_ai, not the local model or server."""
+    cache = tmp_path / "providers.json"
+    cache.write_text(json.dumps({
+        "fetched": time.time(),
+        "providers": [
+            {"name": "opencode", "available": False, "models": [], "reason": "test offline"},
+            {"name": "blockrun", "available": False, "models": [], "reason": "test offline"},
+        ],
+    }), encoding="utf-8")
+    env = {
+        "AI_FREE_AI_CACHE": str(cache),
+        "AI_CHECKPOINT_FILE": str(tmp_path / "checkpoint.json"),
+    }
+    result = run_ai("do", "say hi", "--free", "--dry-run", env=env, timeout=30)
+    assert result.returncode == 1
+    # This message comes only from free_ai.generate_for_agent, so it proves the
+    # launcher selected the free path without loading a local model.
+    assert "no free provider answered" in result.stdout
+    assert "leave this host" in result.stderr
 
 
 def test_wifi_help_names_the_active_boundary():

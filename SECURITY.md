@@ -289,6 +289,15 @@ their service. Ranking by latency optimises for availability, not for data
 handling. The tool prints the chosen provider, but it cannot make the trust
 decision for the user.
 
+**`ai do --free` / `ai auto --free` extends that data flow to command output.**
+The autopilot sends the goal *and the output of each executed command* back to
+the model to decide the next step. On the free path that output leaves the host
+too, so this is strictly opt-in: local remains the default, the launcher prints
+a stderr notice before the first call, and `--local` overrides even
+`AI_AUTO_FREE=1`. `AI_OFFLINE=1` still suppresses network probes. A hung local
+model fails with a suggestion to use `--free`; it does **not** silently fail
+over to a remote provider, because a timeout is not consent to disclose data.
+
 ---
 
 ### 3.3 `ai wifi` — a radio surface that must stay passive

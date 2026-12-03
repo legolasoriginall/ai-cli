@@ -123,6 +123,38 @@ def test_auto_generate_treats_empty_answer_as_failure(monkeypatch):
     assert calls == ["first", "second"]
 
 
+def test_generate_for_agent_returns_only_the_answer(monkeypatch):
+    seen = {}
+
+    def fake_auto(prompt, system="", history="", refresh=False):
+        seen.update(prompt=prompt, system=system, history=history, refresh=refresh)
+        return {"answer": "```bash\nuptime\n```", "provider": "blockrun", "tried": ["blockrun"]}
+
+    monkeypatch.setattr(fa, "auto_generate", fake_auto)
+    assert fa.generate_for_agent("task", system="sys", history="hist", refresh=True) == "```bash\nuptime\n```"
+    assert seen == {"prompt": "task", "system": "sys", "history": "hist", "refresh": True}
+
+
+def test_generate_for_agent_raises_with_tried_and_errors(monkeypatch):
+    monkeypatch.setattr(fa, "auto_generate", lambda *a, **k: {
+        "answer": "", "tried": ["opencode", "blockrun"],
+        "errors": {"opencode": "usage limit", "blockrun": "timeout"},
+    })
+    with pytest.raises(RuntimeError) as exc:
+        fa.generate_for_agent("task")
+    message = str(exc.value)
+    assert "opencode, blockrun" in message
+    assert "usage limit" in message and "timeout" in message
+
+
+def test_generate_for_agent_handles_no_registered_provider(monkeypatch):
+    monkeypatch.setattr(fa, "auto_generate", lambda *a, **k: {
+        "answer": "", "tried": [], "errors": {},
+    })
+    with pytest.raises(RuntimeError, match=r"tried: none"):
+        fa.generate_for_agent("task")
+
+
 def test_offline_mode_skips_network_probes(monkeypatch):
     monkeypatch.setenv("AI_OFFLINE", "1")
     monkeypatch.setattr("opencode_provider.is_available", lambda: False)

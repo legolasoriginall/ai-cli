@@ -270,6 +270,33 @@ def auto_generate(
     return {"answer": "", "provider": "", "model": "", "tried": tried, "errors": errors}
 
 
+def generate_for_agent(
+    prompt: str,
+    system: str = "",
+    history: str = "",
+    refresh: bool = False,
+) -> str:
+    """A ``generate(prompt, system=...)`` callable backed by free providers.
+
+    ``run_autopilot`` (and the ReAct agent) expect one string back and treat an
+    exception as a failed step. :func:`auto_generate` instead returns a report
+    dictionary, so callers would have to repeat the "no provider answered"
+    check and lose the tried/errors detail. This adapter keeps failover in one
+    place and turns total failure into an actionable error.
+    """
+    result = auto_generate(
+        prompt, system=system, history=history, refresh=refresh
+    )
+    if result["answer"]:
+        return result["answer"]
+    tried = ", ".join(result["tried"]) or "none"
+    errors = "; ".join(
+        f"{name}: {error}" for name, error in result["errors"].items()
+    )
+    detail = f" ({errors})" if errors else ""
+    raise RuntimeError(f"no free provider answered (tried: {tried}){detail}")
+
+
 def _record_usage(name: str, ok: bool) -> None:
     """Reuse the router's local counters instead of keeping a second set."""
     try:
@@ -314,5 +341,6 @@ __all__ = [
     "discover_order",
     "best",
     "auto_generate",
+    "generate_for_agent",
     "format_discovery",
 ]
