@@ -170,6 +170,9 @@ jobs:
           bash ai config show >/dev/null
           bash ai session list >/dev/null
           bash ai doctor --json >/dev/null 2>&1 || bash ai doctor >/dev/null
+          # ai fix (self-heal) must be exercised end-to-end through the CLI, not
+          # only via unit tests: categorize a not-found failure and print a fix.
+          bash ai fix "rm /nonexistent" --error "No such file or directory" 2>&1 | grep -q "category: not-found"
           echo "no model installed in CI; generation paths are covered by unit tests"
 
       - name: Skills smoke test

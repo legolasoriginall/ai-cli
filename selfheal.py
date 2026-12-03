@@ -8,8 +8,8 @@ agent can self-correct without asking the user.
 Usage:
     from selfheal import heal
     fix = heal("rm /nonexistent", "rm: cannot remove '/nonexistent': No such file or directory", context)
-    # fix.command == "ls /nonexistent 2>&1 || echo 'path does not exist'"
-    # fix.reason == "path does not exist; verify before removing"
+    # fix.command == "ls -la /nonexistent 2>&1 || true"
+    # fix.reason == "path /nonexistent does not exist; verify before operating on it"
 
 CLI:
     ai fix "rm /nonexistent"   # analyze and print a fix
@@ -23,6 +23,11 @@ import re
 from dataclasses import dataclass
 
 import audit
+
+try:
+    import autopilot
+except ImportError:  # pragma: no cover - autopilot ships with ai-cli
+    autopilot = None
 
 
 @dataclass
@@ -190,9 +195,9 @@ def apply_fix(command: str, error: str, context: str = "", assume_yes: bool = Fa
         return result
 
     # Safety: the fix still goes through the same gate as any other command.
-    from autopilot import evaluate
-
-    decision = evaluate(result.command, assume_yes=assume_yes, confirmer=confirmer)
+    if autopilot is None:
+        return result
+    decision = autopilot.evaluate(result.command, assume_yes=assume_yes, confirmer=confirmer)
     if not decision.allowed:
         audit.record(
             "blocked", result.command, ok=False, session="selfheal",
@@ -204,8 +209,8 @@ def apply_fix(command: str, error: str, context: str = "", assume_yes: bool = Fa
 
     audit.record("allow", result.command, session="selfheal",
                  meta={"reason": result.reason, "original": command})
-    output, code = __import__("autopilot").run_command(result.command, timeout)
-    __import__("autopilot").audit.record(
+    output, code = autopilot.run_command(result.command, timeout)
+    autopilot.audit.record(
         "shell", result.command, ok=(code == 0), session="selfheal",
         meta={"step": 0, "exit": code, "output": output[:500]},
     )
