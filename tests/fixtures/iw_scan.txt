@@ -1,0 +1,83 @@
+BSS 3c:37:86:aa:11:02(on wlan0)
+	last seen: 842.391s [boottime]
+	TSF: 2231014385671 usec (0d, 00:37:10)
+	freq: 2437
+	beacon interval: 100 TUs
+	capability: ESS Privacy ShortSlotTime (0x0411)
+	signal: -47.00 dBm
+	last seen: 120 ms ago
+	Information elements from Probe Response frame:
+	SSID: HomeNet
+	Supported rates: 1.0* 2.0* 5.5* 11.0* 6.0 9.0 12.0 18.0
+	DS Parameter set: channel 6
+	Country: US	Environment: Indoor/Outdoor
+	Power constraint: 0 dB
+	TPC report: TX power: 17 dBm
+	ERP: <no flags>
+	Extended supported rates: 24.0 36.0 48.0 54.0
+	RSN:	 * Version: 1
+		 * Group cipher: CCMP
+		 * Pairwise ciphers: CCMP
+		 * Authentication suites: PSK
+		 * Capabilities: 16-PTKSA-RC 1-GTKSA-RC MFP-capable (0x008c)
+	BSS Load:
+		 * station count: 3
+		 * channel utilisation: 31/255
+		 * available admission capacity: 0 [*32us]
+BSS 3c:37:86:aa:11:03(on wlan0)
+	last seen: 842.391s [boottime]
+	freq: 2437
+	beacon interval: 100 TUs
+	capability: ESS ShortSlotTime (0x0401)
+	signal: -61.00 dBm
+	last seen: 210 ms ago
+	SSID: Cafe-Guest
+	Supported rates: 1.0* 2.0* 5.5* 11.0*
+	DS Parameter set: channel 6
+BSS d8:07:b6:bb:22:10(on wlan0)
+	last seen: 841.002s [boottime]
+	freq: 5180
+	beacon interval: 100 TUs
+	capability: ESS Privacy (0x0411)
+	signal: -52.00 dBm
+	last seen: 60 ms ago
+	SSID: Office-5G
+	DS Parameter set: channel 36
+	RSN:	 * Version: 1
+		 * Group cipher: CCMP
+		 * Pairwise ciphers: CCMP
+		 * Authentication suites: SAE
+		 * Capabilities: 16-PTKSA-RC 1-GTKSA-RC MFP-required (0x00cc)
+BSS d8:07:b6:bb:22:11(on wlan0)
+	last seen: 840.115s [boottime]
+	freq: 2412
+	capability: ESS Privacy (0x0411)
+	signal: -70.00 dBm
+	SSID:
+	DS Parameter set: channel 1
+	RSN:	 * Version: 1
+		 * Group cipher: CCMP
+		 * Pairwise ciphers: CCMP
+		 * Authentication suites: PSK
+		 * Capabilities: 16-PTKSA-RC 1-GTKSA-RC (0x00c0)
+BSS 00:1d:7e:cc:33:20(on wlan0)
+	last seen: 838.500s [boottime]
+	freq: 2412
+	capability: ESS Privacy ShortSlotTime (0x0411)
+	signal: -78.00 dBm
+	SSID: OldRouter
+	DS Parameter set: channel 1
+	WPA:	 * Version: 1
+		 * Group cipher: TKIP
+		 * Pairwise ciphers: TKIP
+		 * Authentication suites: PSK
+	WPS:	 * Version: 1.0
+		 * Wi-Fi Protected Setup State: 2 (Configured)
+		 * AP setup locked: 0x00
+BSS 00:1d:7e:cc:33:21(on wlan0)
+	last seen: 837.001s [boottime]
+	freq: 2437
+	capability: ESS Privacy (0x0411)
+	signal: -81.00 dBm
+	SSID: LegacyWEP
+	DS Parameter set: channel 6

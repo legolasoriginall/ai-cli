@@ -245,7 +245,7 @@ ai wifi hints HomeNet               # دستورهای عمیقتر برای ا�
 |---|---|
 | Encryption | شبکه باز، WEP، WPA/TKIP؛ WPA3 وضعیت مطلوب است |
 | WPS | فعال بودن WPS (حمله PIN) |
-| PMF | نبود 802.11w (امکان deauth غیرمجاز) |
+| PMF | نبود 802.11w، یا «capable ولی نه required» (قابل downgrade) |
 | SSID مخفی | اطلاعاتی، نه یک کنترل امنیتی |
 
 **گیت scope** دقیقاً مثل `ai pentest`: بدون فایل مجوز هیچ چیز بررسی نمیشود، فایل

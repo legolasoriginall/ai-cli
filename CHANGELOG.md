@@ -4,6 +4,23 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### WiFi parsing: two false findings found by a real `iw` capture
+
+- **An open access point is no longer reported as WEP.** The parser searched
+  the whole scan for the word "Privacy", so one encrypted AP in range turned
+  every open network into "WEP" — and hid the critical "no encryption" finding.
+  The flag is now tracked per BSS from its own `capability:` line.
+- **PMF is detected in real `iw` output.** 802.11w state appears as
+  `MFP-capable` / `MFP-required` inside the RSN capabilities line; the parser
+  only understood a "Management Frame Protection … supported" sentence, so every
+  real WPA2 network was flagged as unprotected. `pmf_required` now separates
+  "required" from "capable", and a WPA2 AP that advertises only capable gets a
+  low finding: clients can still skip PMF, so the protection is downgradeable.
+- `ai wifi scan`/`audit` render `PMF: required | capable (optional) | not
+  advertised` instead of a bare boolean.
+- A realistic six-AP capture (`tests/fixtures/iw_scan.txt`: WPA2, open, WPA3-SAE,
+  hidden SSID, WPA+TKIP+WPS, WEP) now drives the parser and audit tests.
+
 ### Knowledge is built at install time and visible in `ai doctor`
 
 - **The installer builds the offline help index once.** `ai kb show` used to be
