@@ -1,7 +1,9 @@
-from src.app import hello
+from src.app import greet
 
-def test_hello():
-    assert hello("World") == "Hello, World!"
+def test_greet():
+    result = greet("World")
+    assert result == "Hello, World!"
 
-def test_hello_custom():
-    assert hello("Alice") == "Hello, Alice!"
+def test_greet_name():
+    result = greet("Alice")
+    assert result == "Hello, Alice!"
