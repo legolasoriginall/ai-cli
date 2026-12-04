@@ -1192,8 +1192,10 @@ def run_autopilot(
                 save("PRECHECK", i, context, action=command or response, output="invalid command")
                 continue
 
-            # PRECHECK, then permissions, dangerous-command confirmation,
-            # dry-run, and only then execution.
+            # PRECHECK, then the shared safety gate (permissions +
+            # dangerous-command confirmation), dry-run, and only then execution.
+            # One call to evaluate() so the gate cannot drift between autopilot,
+            # `ai agent` and `ai linux` (see CODE_REVIEW.md §3.4).
             save("PRECHECK", i, context, action=command)
 
             # Stagnation guard: the same failing command repeated is a loop,
@@ -1212,20 +1214,25 @@ def run_autopilot(
                 save("BLOCKED", i + 1, context, action=command, output=reason)
                 continue
 
-            policy = permissions.check_command(command)
-            violations = "; ".join(
-                f"{item['path']} ({item['kind']})" for item in policy["violations"]
-            )
-            danger = dangerous_reason(command)
+            decision = evaluate(command, assume_yes=assume_yes, confirmer=confirmer)
 
             if dry_run:
-                if violations:
+                # evaluate() already ran the permission check; re-run it here
+                # only to compose a human-readable dry-run note.
+                violations = "; ".join(
+                    f"{v['path']} ({v['kind']})" for v in (
+                        permissions.check_command(command)["violations"]
+                    )
+                )
+                if not decision.allowed:
+                    note = f"would be blocked: {decision.reason}"
+                elif decision.danger:
+                    note = f"would require confirmation ({decision.danger})"
+                elif violations:
                     note = f"would be blocked by permissions: {violations}"
-                elif danger:
-                    note = f"would require confirmation ({danger})"
                 else:
                     note = "would execute"
-                step = Step(i, command=command, output=f"[dry-run] {note}; not executed", ok=not violations)
+                step = Step(i, command=command, output=f"[dry-run] {note}; not executed", ok=decision.allowed)
                 result.steps.append(step)
                 if on_step:
                     on_step(step)
@@ -1233,24 +1240,6 @@ def run_autopilot(
                 save("DRYRUN", i + 1, context, action=command, output=note)
                 break
 
-            # The dry-run branch above reports what *would* happen, so it needs
-            # the two checks separately. The real path uses the shared gate so
-            # it cannot drift from `ai agent` and `ai linux`.
-            if violations:
-                reason = f"path access not granted: {violations}"
-                audit.record("blocked", command, ok=False, session=session, meta={"step": i, "reason": reason})
-                step = Step(i, command=command, output=f"blocked: {reason}", error=reason, ok=False)
-                result.steps.append(step)
-                if on_step:
-                    on_step(step)
-                context += (
-                    f"\n[Step {i}] $ {command}\n[System] Blocked by permissions: {reason}. "
-                    "Ask the user to run `ai grant <path> write` first.\n"
-                )
-                save("BLOCKED", i + 1, context, action=command, output=reason)
-                continue
-
-            decision = evaluate(command, assume_yes=assume_yes, confirmer=confirmer)
             if not decision.allowed:
                 reason = decision.reason
                 audit.record("blocked", command, ok=False, session=session, meta={"step": i, "reason": reason})
@@ -1258,16 +1247,22 @@ def run_autopilot(
                 result.steps.append(step)
                 if on_step:
                     on_step(step)
-                context += (
-                    f"\n[Step {i}] $ {command}\n[System] The user did not confirm this dangerous "
-                    f"command ({decision.danger}). Choose a safer approach.\n"
-                )
+                if reason.startswith("path access not granted"):
+                    context += (
+                        f"\n[Step {i}] $ {command}\n[System] Blocked by permissions: {reason}. "
+                        "Ask the user to run `ai grant <path> write` first.\n"
+                    )
+                else:
+                    context += (
+                        f"\n[Step {i}] $ {command}\n[System] The user did not confirm this dangerous "
+                        f"command ({decision.danger}). Choose a safer approach.\n"
+                    )
                 save("BLOCKED", i + 1, context, action=command, output=reason)
                 continue
 
             # ALLOW: precheck, permissions and confirmation all passed.
             save("ALLOW", i, context, action=command)
-            audit.record("allow", command, session=session, meta={"step": i, "dangerous": danger})
+            audit.record("allow", command, session=session, meta={"step": i, "dangerous": decision.danger})
             output, code = run_command(command, timeout)
             audit.record(
                 "shell",

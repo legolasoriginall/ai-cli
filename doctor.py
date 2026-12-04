@@ -17,6 +17,20 @@ REQUIRED_MODULES = [
 # Only these modules are needed to actually run a model.
 REQUIRED_FOR_RUN = {"torch", "transformers", "huggingface_hub", "tokenizers", "safetensors"}
 
+# ai-cli's own modules that must import for the tool to work at all.
+CORE_MODULES = [
+    "ai_engine", "ai_helper", "ai_config", "ai_utils", "ai_client",
+    "permissions", "audit", "skills", "pentest",
+]
+
+# Paths the launcher and runtime actually consult.
+DEFAULT_PATHS = [
+    os.path.expanduser("~/.ai-cli.json"),
+    os.path.expanduser("~/.ai-cli/permissions.json"),
+    os.path.expanduser("~/.local/share/ai-cli/help_index.json"),
+    os.path.expanduser("~/.cache/ai-cli/free-ai-providers.json"),
+]
+
 
 def check_modules() -> dict:
     result = {}
@@ -90,6 +104,34 @@ def check_tools() -> dict:
     return {name: shutil.which(name) for name in names}
 
 
+def check_core_modules() -> dict:
+    """Import ai-cli's own modules and report which are loadable.
+
+    A module that fails to import means the corresponding `ai` subcommand is
+    broken at runtime, even when every heavy dependency is present.
+    """
+    result = {}
+    for name in CORE_MODULES:
+        try:
+            importlib.import_module(name)
+            result[name] = {"ok": True}
+        except Exception as exc:  # noqa: BLE001
+            result[name] = {"ok": False, "error": str(exc)}
+    return result
+
+
+def check_paths(paths: list | None = None) -> dict:
+    """Report whether the config/data paths the runtime reads actually exist."""
+    out = {}
+    for path in paths or DEFAULT_PATHS:
+        p = Path(path)
+        try:
+            out[str(p)] = {"exists": p.exists()}
+        except OSError:
+            out[str(p)] = {"exists": False, "error": "stat failed"}
+    return out
+
+
 def check_knowledge() -> dict:
     """Report the offline knowledge that makes answers specific.
 
@@ -160,8 +202,26 @@ def check_hardware() -> dict:
     return info
 
 
+def _collect_issues(report: dict) -> list:
+    """Flatten actionable problems so callers can decide what to fix first."""
+    issues = []
+    py = report.get("python", {})
+    if not py.get("ok"):
+        issues.append(f"Python {py.get('version', '?')} < {py.get('required', '3.11+')}")
+    for name, info in report.get("modules", {}).items():
+        if not info.get("ok") and info.get("required"):
+            issues.append(f"missing required module: {name}")
+    for name, info in report.get("core_modules", {}).items():
+        if not info.get("ok"):
+            issues.append(f"core module fails to import: {name}")
+    srv = report.get("server", {})
+    if srv.get("running") and not srv.get("ready"):
+        issues.append("model server is running but not ready (model still loading)")
+    return issues
+
+
 def run_doctor() -> dict:
-    return {
+    report = {
         "python": check_python(),
         "modules": check_modules(),
         "server": check_server(),
@@ -169,7 +229,12 @@ def run_doctor() -> dict:
         "knowledge": check_knowledge(),
         "tools": check_tools(),
         "hardware": check_hardware(),
+        "core_modules": check_core_modules(),
+        "paths": check_paths(),
     }
+    report["healthy"] = not _collect_issues(report)
+    report["issues"] = _collect_issues(report)
+    return report
 
 
 def _format_knowledge(knowledge: dict) -> list:
@@ -234,8 +299,6 @@ def format_report(report: dict) -> str:
         lines.append(f"  launcher   {install.get('launcher')}")
         lines.append(f"  modules    {install.get('lib_dir')}")
         lines.append(f"  config     {install.get('config')}")
-    for path, info in report.get("paths", {}).items():
-        lines.append(f"  {path}: {'found' if info.get('exists') else 'not found'}")
     lines.append("")
 
     knowledge = _format_knowledge(report.get("knowledge", {}))
@@ -247,6 +310,25 @@ def format_report(report: dict) -> str:
         lines.append("Tools:")
         for name, path in tools.items():
             lines.append(f"  {name:10} {path or 'not found'}")
+
+    paths = report.get("paths", {})
+    if paths:
+        lines.append("")
+        lines.append("Paths:")
+        for path, info in sorted(paths.items()):
+            lines.append(f"  {path}: {'found' if info.get('exists') else 'not found'}")
+
+    core = report.get("core_modules", {})
+    if core:
+        broken = [n for n, i in core.items() if not i.get("ok")]
+        if broken:
+            lines.append("")
+            lines.append("Core modules failing to import: " + ", ".join(broken))
+
+    issues = report.get("issues", [])
+    healthy = report.get("healthy", True)
+    lines.append("")
+    lines.append(f"Overall: {'healthy' if healthy else 'issues: ' + '; '.join(issues)}")
     return "\n".join(lines)
 
 
