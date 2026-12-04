@@ -36,6 +36,15 @@ import pytest
         ("command timed out", "timeout"),
         ("connection refused", "network"),
         ("network unreachable", "network"),
+        ("no module named 'requests'", "module-not-found"),
+        ("ModuleNotFoundError: No module named 'yaml'", "module-not-found"),
+        ("import error: no module named foo", "module-not-found"),
+        ("address already in use", "address-in-use"),
+        ("port is already in use: 8080", "address-in-use"),
+        ("no space left on device", "disk-full"),
+        ("disk full", "disk-full"),
+        ("not a git repository", "git-not-repo"),
+        ("not a git repo", "git-not-repo"),
         ("totally unknown error", "unknown"),
     ],
 )
@@ -94,6 +103,34 @@ def test_heal_no_command_for_unknown_error():
     assert result.command is None
     assert result.category == "unknown"
     assert result.confidence == 0.0
+
+
+def test_heal_module_not_found():
+    result = selfheal.heal("python3 script.py", "ModuleNotFoundError: No module named 'requests'")
+    assert result.command == "pip install requests"
+    assert result.category == "module-not-found"
+    assert result.confidence == 0.8
+
+
+def test_heal_address_in_use():
+    result = selfheal.heal("python3 server.py", "address already in use: 8080")
+    assert result.command == "ss -tlnp | grep :8080 || true"
+    assert result.category == "address-in-use"
+    assert result.confidence == 0.75
+
+
+def test_heal_disk_full():
+    result = selfheal.heal("cp file /mnt/", "no space left on device")
+    assert result.command == "df -h | sort -hr -k5 | head -10"
+    assert result.category == "disk-full"
+    assert result.confidence == 0.8
+
+
+def test_heal_git_not_repo():
+    result = selfheal.heal("git status", "not a git repository")
+    assert result.command == "git init || true"
+    assert result.category == "git-not-repo"
+    assert result.confidence == 0.7
 
 
 # ---------------------------------------------------------------------------

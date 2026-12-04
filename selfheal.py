@@ -54,6 +54,14 @@ def _categorize(command: str, error: str) -> str:
         return "command-not-found"
     if "no such file or directory" in e or "not found" in e:
         return "not-found"
+    if "module not found" in e or "import error" in e or "no module named" in e:
+        return "module-not-found"
+    if "address already in use" in e or "port is already in use" in e:
+        return "address-in-use"
+    if "no space left" in e or "disk full" in e:
+        return "disk-full"
+    if "not a git repository" in e or "not a git repo" in e:
+        return "git-not-repo"
     if "syntax error" in e or "unexpected" in e:
         return "syntax"
     if "timed out" in e or "timeout" in e:
@@ -150,6 +158,66 @@ def _fix_network(command: str, error: str) -> HealResult | None:
     )
 
 
+def _fix_module_not_found(command: str, error: str) -> HealResult | None:
+    """ModuleNotFoundError / ImportError -> suggest installing the missing module."""
+    e = error.lower()
+    m = re.search(r"(?:no module named|import error|module not found)[:\s]+['\"]([^'\"]+)['\"]", e)
+    module = m.group(1) if m else ""
+    if module:
+        return HealResult(
+            command=f"pip install {module}",
+            reason=f"Python module '{module}' is not installed; install it with pip",
+            confidence=0.8,
+            category="module-not-found",
+        )
+    return HealResult(
+        command="",
+        reason="module not found; check the import name and install it with pip",
+        confidence=0.5,
+        category="module-not-found",
+    )
+
+
+def _fix_address_in_use(command: str, error: str) -> HealResult | None:
+    """Address already in use -> suggest killing the process or changing the port."""
+    e = error.lower()
+    m = re.search(r"(?:address already in use|port is already in use)[^\d]*(\d+)", e)
+    port = m.group(1) if m else ""
+    if port:
+        return HealResult(
+            command=f"ss -tlnp | grep :{port} || true",
+            reason=f"port {port} is already in use; find and stop the process, or use a different port",
+            confidence=0.75,
+            category="address-in-use",
+        )
+    return HealResult(
+        command="",
+        reason="address already in use; stop the conflicting process or change the port",
+        confidence=0.5,
+        category="address-in-use",
+    )
+
+
+def _fix_disk_full(command: str, error: str) -> HealResult | None:
+    """No space left on device -> suggest cleaning up disk space."""
+    return HealResult(
+        command="df -h | sort -hr -k5 | head -10",
+        reason="disk is full; check which filesystem is full and free up space",
+        confidence=0.8,
+        category="disk-full",
+    )
+
+
+def _fix_git_not_repo(command: str, error: str) -> HealResult | None:
+    """Not a git repository -> suggest git init or correct path."""
+    return HealResult(
+        command="git init || true",
+        reason="not a git repository; run 'git init' here or change to a git repository",
+        confidence=0.7,
+        category="git-not-repo",
+    )
+
+
 _STRATEGIES = {
     "permission": _fix_permission,
     "not-found": _fix_not_found,
@@ -157,6 +225,10 @@ _STRATEGIES = {
     "syntax": _fix_syntax,
     "timeout": _fix_timeout,
     "network": _fix_network,
+    "module-not-found": _fix_module_not_found,
+    "address-in-use": _fix_address_in_use,
+    "disk-full": _fix_disk_full,
+    "git-not-repo": _fix_git_not_repo,
 }
 
 
