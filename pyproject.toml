@@ -1,10 +1,47 @@
 [build-system]
-requires = ["setuptools>=61.0"]
-build-backend = "setuptools.backends._legacy:_Backend"
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
 
 [project]
-name = "app"
-version = "0.1.0"
+name = "ai-cli"
+version = "6.0.0"
+description = "Free AI CLI for Linux: local Hugging Face models or free cloud models"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+dependencies = [
+    "torch>=2.0.0",
+    "transformers>=4.40.0",
+    "huggingface-hub>=0.20.0",
+]
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[project.optional-dependencies]
+test = ["pytest>=7", "pyflakes"]
+
+# The `ai` command is a bash script installed by install.sh, not a Python entry point.
+
+[tool.setuptools]
+py-modules = ["code_agent", "ai_engine", "ai_utils", "ai_server", "ai_client", "ai_helper", "ai_config", "wizard", "prompts", "swarm", "rate_limit", "mcp_client", "blockrun_provider", "memory", "router", "plugins", "permissions", "recover", "recover_advanced", "recover_mcp_server", "recover_full_test", "recover_ci_summary", "autopilot", "linux_expert", "linux_kb", "bench", "shell_integration", "doctor", "session", "skills", "audit", "opencode_provider", "redaction", "server_auth", "pentest", "pentest_probes", "pentest_report", "free_ai", "linux_kb_extra", "linux_guides", "wifi_pentest", "hooks", "schedule", "patcher", "evidence"]
+
+# Skills ship next to the modules inside the wheel, so the layout is identical
+# whether you run from a git checkout, an editable install or a wheel:
+#   site-packages/skills/disk-triage/SKILL.md
+# `data-files` is not used on purpose: setuptools flattens globs and the copies
+# land outside site-packages where `skills.py` cannot find them.
+
+# The folders under skills/ are data, declared below. They are NOT a package,
+# and the package name must not collide with the skills.py module.
+[tool.setuptools.data-files]
+"lib/ai-cli/skills/disk-triage" = ["skills/disk-triage/SKILL.md"]
+"lib/ai-cli/skills/disk-triage/scripts" = ["skills/disk-triage/scripts/*.sh"]
+"lib/ai-cli/skills/service-triage" = ["skills/service-triage/SKILL.md"]
+"lib/ai-cli/skills/log-dig" = ["skills/log-dig/SKILL.md"]
+"lib/ai-cli/skills/network-triage" = ["skills/network-triage/SKILL.md"]
+"lib/ai-cli/skills/package-repair" = ["skills/package-repair/SKILL.md"]
+"lib/ai-cli/skills/backup-restore" = ["skills/backup-restore/SKILL.md"]
+"lib/ai-cli/skills/llmfit-advisor" = ["skills/llmfit-advisor/SKILL.md"]
+"lib/ai-cli/skills/pentest" = ["skills/pentest/SKILL.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
