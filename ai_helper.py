@@ -37,7 +37,7 @@ from linux_expert import summarize_output
 from session import load_session, save_session
 from sysdiag import (
     cmd_crontabdiag, cmd_gitdiag, cmd_logwatch, cmd_netdiag, cmd_perfdiag,
-    cmd_pkgdiag, cmd_servicediag, cmd_sysinfo, cmd_userdiag,
+    cmd_pkgdiag, cmd_servicediag, cmd_sysdiag, cmd_sysinfo, cmd_userdiag,
 )
 from selfheal import cmd_selfheal
 
