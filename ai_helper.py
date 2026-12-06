@@ -617,7 +617,15 @@ def cmd_memory(argv: list) -> int:
 def cmd_plugins(argv: list) -> int:
     import plugins as plug
 
-    action = argv[0] if argv else "list"
+    assume_yes = False
+    args = []
+    for arg in argv:
+        if arg == "--yes" or arg == "-y":
+            assume_yes = True
+        else:
+            args.append(arg)
+    
+    action = args[0] if args else "list"
     if action in ("list", "ls"):
         items = plug.list_plugins()
         if not items:
@@ -626,11 +634,11 @@ def cmd_plugins(argv: list) -> int:
             print(f"  {item['name']} {item['args']}: {item['desc']}")
         return 0
     if action == "run":
-        name = argv[1] if len(argv) > 1 else ""
-        out, code = plug.run_plugin(name, argv[2:])
+        name = args[1] if len(args) > 1 else ""
+        out, code = plug.run_plugin(name, args[2:], assume_yes=assume_yes)
         print(out)
         return code
-    print("Usage: ai plugins [list|run] [name] [args...]", file=sys.stderr)
+    print("Usage: ai plugins [list|run] [name] [args...] [--yes]", file=sys.stderr)
     return 1
 
 

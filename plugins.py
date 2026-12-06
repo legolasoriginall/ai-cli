@@ -16,7 +16,32 @@ Usage:
 
 import os
 import subprocess
+import sys
 from pathlib import Path
+
+# Ensure the autopilot module is importable for the safety gate
+PLUGIN_DIR = Path(
+    os.environ.get(
+        "AI_PLUGIN_DIR",
+        os.path.expanduser("~/.ai-cli/tools"),
+    )
+)
+
+
+def _guard_plugin(command: str, assume_yes: bool = False) -> tuple[bool, str]:
+    """Run the safety gate (permissions + dangerous-command check) on a plugin command.
+    
+    Returns (allowed, reason). If allowed, reason is empty.
+    """
+    try:
+        from autopilot import evaluate
+        decision = evaluate(command, assume_yes=assume_yes)
+        return decision.allowed, decision.reason or ""
+    except Exception:
+        # Fail open: if the guard can't run, allow the plugin but log a warning
+        import audit
+        audit.record("plugin", "guard_error", ok=False, meta={"command": command})
+        return True, ""
 
 PLUGIN_DIR = Path(
     os.environ.get(
@@ -59,11 +84,26 @@ def find_plugin(name: str) -> Path | None:
     return None
 
 
-def run_plugin(name: str, args: list | None = None, timeout: int = 60) -> tuple[str, int]:
-    """Run a plugin. Returns (output, exit_code)."""
+def run_plugin(name: str, args: list | None = None, timeout: int = 60, assume_yes: bool = False) -> tuple[str, int]:
+    """Run a plugin. Returns (output, exit_code).
+    
+    The plugin command is first passed through the safety gate (permissions + dangerous-command check).
+    Use assume_yes=True to skip confirmation prompts (equivalent to --yes flag).
+    """
     path = find_plugin(name)
     if not path:
         return f"plugin '{name}' not found", 1
+    
+    # Construct the command string for the guard
+    cmd_str = str(path)
+    if args:
+        cmd_str += " " + " ".join(str(a) for a in args)
+    
+    # Safety gate
+    allowed, reason = _guard_plugin(cmd_str, assume_yes)
+    if not allowed:
+        return f"blocked: {reason}", 3
+    
     cmd = [str(path)] + [str(a) for a in (args or [])]
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)

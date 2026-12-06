@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -71,7 +72,7 @@ def _first_prose_line(text: str) -> str:
     return ""
 
 
-def verify_completion(goal: str, steps: list["Step"], generate, timeout: int = 60) -> tuple[bool, str, str]:
+def verify_completion(goal: str, steps: list["Step"], generate, timeout: int = 60, sandbox: bool = False) -> tuple[bool, str, str]:
     """Confirm a TASK_COMPLETE claim by running a read-only check.
 
     Returns `(verified, check_command, detail)`. The check never modifies the
@@ -107,7 +108,7 @@ def verify_completion(goal: str, steps: list["Step"], generate, timeout: int = 6
     if dangerous_reason(command):
         return (True, command, "verification skipped (the check itself is destructive)")
 
-    output, code = run_command(command, timeout)
+    output, code = run_command(command, timeout, sandbox=sandbox)
     detail = f"check exited {code}" + (f": {output[:200]}" if output else "")
     return (code == 0, command, detail)
 
@@ -702,12 +703,58 @@ def build_context(goal: str) -> str:
     return "\n".join(parts)
 
 
-def run_command(command: str, timeout: int = 120, env: dict | None = None) -> tuple[str, int]:
+def _sandbox_available() -> tuple[str, list[str]] | None:
+    """Check if a sandbox tool is available. Returns (tool_name, base_args) or None.
+    
+    Prefers bwrap (bubblewrap) over systemd-run for lighter isolation.
+    """
+    # bwrap: --ro-bind / / --proc /proc --dev /dev --tmpfs /tmp --unshare-all
+    # But we need a minimal working set for shell commands
+    if shutil.which("bwrap"):
+        return ("bwrap", [
+            "--ro-bind", "/", "/",
+            "--proc", "/proc",
+            "--dev", "/dev",
+            "--tmpfs", "/tmp",
+            "--unshare-all",
+            "--die-with-parent",
+        ])
+    if shutil.which("systemd-run"):
+        # systemd-run --user --scope -p MemoryMax=500M -p CPUQuota=50% --pipe
+        return ("systemd-run", ["--user", "--scope", "--pipe", "--wait"])
+    return None
+
+
+def run_command(command: str, timeout: int = 120, env: dict | None = None, sandbox: bool = False) -> tuple[str, int]:
     """Run a shell command and return (output, exit_code).
 
     ``env`` is optional; when given it replaces the environment (used by
     lifecycle hooks to inherit the terminal environment plus hook metadata).
+    
+    If ``sandbox=True`` and a sandbox tool (bwrap or systemd-run) is available,
+    the command is run inside a lightweight sandbox.
     """
+    if sandbox:
+        sandbox_info = _sandbox_available()
+        if sandbox_info:
+            tool, base_args = sandbox_info
+            if tool == "bwrap":
+                # bwrap needs the command as separate args after --
+                full_cmd = base_args + ["--", "/bin/bash", "-c", command]
+            else:  # systemd-run
+                full_cmd = base_args + ["/bin/bash", "-c", command]
+            try:
+                result = subprocess.run(
+                    full_cmd, capture_output=True, text=True,
+                    timeout=timeout, env=env,
+                )
+                return (result.stdout + result.stderr).strip(), result.returncode
+            except subprocess.TimeoutExpired:
+                return f"TIMEOUT after {timeout}s", 124
+            except Exception as exc:  # noqa: BLE001
+                return str(exc), 1
+    
+    # Non-sandboxed execution (original behavior)
     try:
         result = subprocess.run(
             command, shell=True, capture_output=True, text=True,
@@ -902,6 +949,7 @@ def _verify_claim(
     generate,
     on_step,
     save,
+    sandbox: bool = False,
 ) -> tuple[str, bool]:
     """Run the read-only check behind a TASK_COMPLETE claim.
 
@@ -910,7 +958,7 @@ def _verify_claim(
     whether to believe it.
     """
     save("PRECHECK", i, context, action="verify")
-    verified, check, detail = verify_completion(result.goal, result.steps, generate)
+    verified, check, detail = verify_completion(result.goal, result.steps, generate, sandbox=sandbox)
     result.verified = verified
     result.verify_command = check
     result.verify_detail = detail
@@ -976,6 +1024,7 @@ def _handle_task_complete(
     dry_run: bool,
     on_step,
     save,
+    sandbox: bool = False,
 ) -> tuple[str, str]:
     """Handle a TASK_COMPLETE claim. Returns `(new_context, action)`.
 
@@ -993,7 +1042,7 @@ def _handle_task_complete(
         return _reject_premature_claim(i, result, context, session, save), "continue"
 
     if verify and not dry_run:
-        context, passed = _verify_claim(i, result, context, session, generate, on_step, save)
+        context, passed = _verify_claim(i, result, context, session, generate, on_step, save, sandbox=sandbox)
         if not passed:
             return context, "continue"
 
@@ -1021,6 +1070,7 @@ def run_autopilot(
     confirmer=None,
     verify: bool = True,
     max_time: int = 0,
+    sandbox: bool = False,
 ) -> AutoResult:
     """Autonomously execute a goal using `generate(prompt, system=...)`.
 
@@ -1092,7 +1142,7 @@ def run_autopilot(
 
             if "TASK_COMPLETE" in upper:
                 context, action = _handle_task_complete(
-                    i, result, context, session, generate, verify, dry_run, on_step, save
+                    i, result, context, session, generate, verify, dry_run, on_step, save, sandbox=sandbox
                 )
                 if action == "break":
                     break
@@ -1165,7 +1215,7 @@ def run_autopilot(
 
                     # ALLOW: plugin name/args passed precheck/validation and may proceed.
                     save("ALLOW", i, context, action=f"PLUGIN {pname}", output=" ".join(parts[2:]))
-                    output, code = _plug.run_plugin(pname, parts[2:])
+                    output, code = _plug.run_plugin(pname, parts[2:], assume_yes=assume_yes)
                     audit.record("plugin", pname, ok=(code == 0), session=session, meta={"step": i, "output": output[:500]})
                     step = Step(i, command=response, output=output, ok=(code == 0))
                     result.steps.append(step)
@@ -1268,7 +1318,7 @@ def run_autopilot(
             # ALLOW: precheck, permissions and confirmation all passed.
             save("ALLOW", i, context, action=command)
             audit.record("allow", command, session=session, meta={"step": i, "dangerous": danger})
-            output, code = run_command(command, timeout)
+            output, code = run_command(command, timeout, sandbox=sandbox)
             audit.record(
                 "shell",
                 command,
@@ -1361,11 +1411,24 @@ def format_result(result: AutoResult) -> str:
 
 def main() -> int:
     if len(sys.argv) < 2:
-        print("Usage: autopilot.py '<goal>'", file=sys.stderr)
+        print("Usage: autopilot.py [--sandbox] '<goal>'", file=sys.stderr)
         return 2
+    
+    sandbox = False
+    args = []
+    for arg in sys.argv[1:]:
+        if arg == "--sandbox":
+            sandbox = True
+        else:
+            args.append(arg)
+    
+    if not args:
+        print("Usage: autopilot.py [--sandbox] '<goal>'", file=sys.stderr)
+        return 2
+    
     from opencode_provider import generate as oc
 
-    result = run_autopilot(sys.argv[1], lambda p, system="": oc(p, system=system))
+    result = run_autopilot(args[0], lambda p, system="": oc(p, system=system), sandbox=sandbox)
     print(result.summary)
     return 0 if result.done else 1
 

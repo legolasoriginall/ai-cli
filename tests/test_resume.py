@@ -124,7 +124,7 @@ def test_plugin_phase_and_checkpoint(tmp_path, monkeypatch):
     monkeypatch.setattr(ra, "checkpoint", recording_checkpoint)
     import plugins
 
-    monkeypatch.setattr(plugins, "run_plugin", lambda name, args: ("PLUGIN_OK", 0))
+    monkeypatch.setattr(plugins, "run_plugin", lambda name, args, timeout=60, assume_yes=False: ("PLUGIN_OK", 0))
     calls = {"n": 0}
 
     def gen(prompt, system=""):

@@ -441,7 +441,7 @@ while [[ $# -gt 0 ]]; do
         linux)             MODE="linux"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift ;;
         do|auto)
             MODE="auto"; shift
-            PROMPT=""; AUTO_STEPS=""; AUTO_VERIFY=1; AUTO_MAX_TIME=0
+            PROMPT=""; AUTO_STEPS=""; AUTO_VERIFY=1; AUTO_MAX_TIME=0; AUTO_SANDBOX=0
             while [[ $# -gt 0 ]]; do
                 case "$1" in
                     --dry-run) DRY_RUN=1; shift ;;
@@ -458,6 +458,7 @@ while [[ $# -gt 0 ]]; do
                         need_value --timeout "${2:-}"
                         AUTO_TIMEOUT="$2"; shift 2 ;;
                     --timeout=*) AUTO_TIMEOUT="${1#*=}"; shift ;;
+                    --sandbox) AUTO_SANDBOX=1; shift ;;
                     *)
                         if [[ -z "$PROMPT" ]]; then
                             PROMPT="$1"
@@ -890,11 +891,11 @@ PY
         "$PYTHON" -m pytest -q "$TEST_DIR"
         ;;
     auto)
-        [[ -z "$PROMPT" ]] && die 'usage: ai auto "task" [steps] [--dry-run] [--yes] [--no-verify] [--max-time N] [--free|--local]'
+        [[ -z "$PROMPT" ]] && die 'usage: ai auto "task" [steps] [--dry-run] [--yes] [--no-verify] [--max-time N] [--free|--local] [--sandbox]'
         # Free providers need no local model or server; starting one is exactly
         # the slow path this option exists to avoid.
         [[ "$AUTO_FREE" == "1" ]] || is_cloud || start_server_if_needed || true
-        "$PYTHON" - "$LIB_DIR" "$PROMPT" "$AUTO_STEPS" "$PROVIDER" "$MODEL" "$DRY_RUN" "$AUTO_YES" "$AUTO_VERIFY" "$AUTO_MAX_TIME" "$AUTO_TIMEOUT" "$AUTO_FREE" <<'PY'
+        "$PYTHON" - "$LIB_DIR" "$PROMPT" "$AUTO_STEPS" "$PROVIDER" "$MODEL" "$DRY_RUN" "$AUTO_YES" "$AUTO_VERIFY" "$AUTO_MAX_TIME" "$AUTO_TIMEOUT" "$AUTO_FREE" "$AUTO_SANDBOX" <<'PY'
 import os
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -909,6 +910,7 @@ verify = sys.argv[8] == "1"
 max_time = int(sys.argv[9])
 timeout = int(sys.argv[10])
 use_free = sys.argv[11] == "1"
+sandbox = sys.argv[12] == "1"
 
 def on_step(step):
     status = "OK" if step.ok else "FAIL"
@@ -928,7 +930,7 @@ else:
     from ai_engine import batch_generate_with_timeout
     generate = lambda p, system="": batch_generate_with_timeout(model, p, 80, 0.8, 0.95, timeout)
 
-result = run_autopilot(goal, generate, max_steps=steps, on_step=on_step, checkpoint_file=os.environ.get('AI_CHECKPOINT_FILE'), provider=provider, model=model, dry_run=dry_run, assume_yes=assume_yes, verify=verify, max_time=max_time, timeout=timeout)
+result = run_autopilot(goal, generate, max_steps=steps, on_step=on_step, checkpoint_file=os.environ.get('AI_CHECKPOINT_FILE'), provider=provider, model=model, dry_run=dry_run, assume_yes=assume_yes, verify=verify, max_time=max_time, timeout=timeout, sandbox=sandbox)
 print("\n" + result.summary)
 sys.exit(0 if result.done else 1)
 PY
@@ -1340,6 +1342,11 @@ PY
                 echo "Would run: $response"
                 exit 0
             fi
+            # Safety gate: same permission/dangerous-command check as ai agent and ai linux.
+            guard_out="$("$PYTHON" "$HELPER" guard "$response" "${AUTO_YES:-0}" execute 2>&1)" || {
+                echo "$guard_out" >&2
+                exit 1
+            }
             echo "+ $response" >&2
             bash -c "$response"
             exit $?
