@@ -304,6 +304,7 @@ class AudioProcessor(MediaProcessor):
     
     def __init__(self, config: dict = None):
         super().__init__(config)
+        self.backends = {}
         self._init_backends()
     
     def _init_backends(self) -> None:
@@ -406,6 +407,7 @@ class VideoProcessor(MediaProcessor):
     
     def __init__(self, config: dict = None):
         super().__init__(config)
+        self.backends = {}
         self._init_backends()
     
     def _init_backends(self) -> None:
@@ -483,9 +485,9 @@ class MultiModalProcessor:
     
     def __init__(self, config: dict = None):
         self.config = config or {}
-        self.vision = VisionProcessor(config.get("vision", {}))
-        self.audio = AudioProcessor(config.get("audio", {}))
-        self.video = VideoProcessor(config.get("video", {}))
+        self.vision = VisionProcessor(self.config.get("vision", {}))
+        self.audio = AudioProcessor(self.config.get("audio", {}))
+        self.video = VideoProcessor(self.config.get("video", {}))
         self._lock = threading.RLock()
     
     def get_processor(self, modality: ModalityType) -> MediaProcessor:

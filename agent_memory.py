@@ -391,7 +391,7 @@ class MemoryManager:
             except Exception as e:
                 print(f"Consolidation error: {e}")
     
-    def remember(
+    async def remember(
         self,
         content: str,
         memory_type: MemoryType = MemoryType.EPISODIC,

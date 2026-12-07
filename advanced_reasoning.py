@@ -318,6 +318,36 @@ class GraphOfThoughts:
         # Select best path
         return self._select_best_path()
     
+    def _generate_initial_thoughts(self, problem: str) -> List[str]:
+        """Generate initial thoughts for a problem."""
+        prompt = f"""Problem: {problem}
+
+Generate 3 distinct initial approaches to solve this problem.
+Each approach should be a high-level strategy, not a complete solution.
+Return as a numbered list."""
+        response = self.generate_fn(prompt)
+        thoughts = []
+        for line in response.strip().split('\n'):
+            line = line.strip()
+            if line and (line[0].isdigit() or line.startswith('-') or line.startswith('*')):
+                thoughts.append(line.lstrip('0123456789.-* ').strip())
+        return thoughts[:3]
+    
+    def _generate_next_thoughts(self, node: ThoughtNode, count: int) -> List[str]:
+        """Generate next thoughts from a node."""
+        prompt = f"""Current reasoning: {node.content}
+
+Generate {count} next reasoning steps to continue solving the problem.
+Each step should build on the previous reasoning.
+Return as a numbered list."""
+        response = self.generate_fn(prompt)
+        thoughts = []
+        for line in response.strip().split('\n'):
+            line = line.strip()
+            if line and (line[0].isdigit() or line.startswith('-') or line.startswith('*')):
+                thoughts.append(line.lstrip('0123456789.-* ').strip())
+        return thoughts[:count]
+    
     def _merge_similar_nodes(self) -> None:
         """Merge nodes with similar content."""
         nodes_list = list(self.nodes.values())
