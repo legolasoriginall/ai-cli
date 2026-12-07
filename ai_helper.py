@@ -618,27 +618,95 @@ def cmd_plugins(argv: list) -> int:
     import plugins as plug
 
     assume_yes = False
+    verify_signature = True
     args = []
     for arg in argv:
         if arg == "--yes" or arg == "-y":
             assume_yes = True
+        elif arg == "--no-verify":
+            verify_signature = False
         else:
             args.append(arg)
     
     action = args[0] if args else "list"
     if action in ("list", "ls"):
-        items = plug.list_plugins()
-        if not items:
-            print("No plugins. Add executables to ~/.ai-cli/tools/")
-        for item in items:
-            print(f"  {item['name']} {item['args']}: {item['desc']}")
+        # Show signature status if available
+        try:
+            from plugin_signing import list_signed_plugins, DEFAULT_POLICY
+            signed_info = list_signed_plugins(DEFAULT_POLICY)
+            if not signed_info:
+                print("No plugins. Add executables to ~/.ai-cli/tools/")
+            for item in signed_info:
+                status = "✓" if item["valid"] else "✗"
+                sig_status = "signed" if item["signed"] else "unsigned"
+                print(f"  {status} {item['name']} {item['args']}: {item['desc']} ({sig_status}: {item['reason']})")
+        except ImportError:
+            # Fallback to original list
+            items = plug.list_plugins()
+            if not items:
+                print("No plugins. Add executables to ~/.ai-cli/tools/")
+            for item in items:
+                print(f"  {item['name']} {item['args']}: {item['desc']}")
         return 0
     if action == "run":
         name = args[1] if len(args) > 1 else ""
-        out, code = plug.run_plugin(name, args[2:], assume_yes=assume_yes)
+        out, code = plug.run_plugin(name, args[2:], assume_yes=assume_yes, verify_signature=verify_signature)
         print(out)
         return code
-    print("Usage: ai plugins [list|run] [name] [args...] [--yes]", file=sys.stderr)
+    if action == "verify":
+        name = args[1] if len(args) > 1 else ""
+        if not name:
+            print("Usage: ai plugins verify <name>", file=sys.stderr)
+            return 1
+        try:
+            from plugin_signing import verify_plugin
+            path = plug.find_plugin(name)
+            if not path:
+                print(f"Plugin '{name}' not found", file=sys.stderr)
+                return 1
+            valid, reason = verify_plugin(path)
+            status = "VALID" if valid else "INVALID"
+            print(f"{status}: {reason}")
+            return 0 if valid else 1
+        except ImportError:
+            print("Plugin signing not available", file=sys.stderr)
+            return 1
+    if action == "sign":
+        name = args[1] if len(args) > 1 else ""
+        if not name:
+            print("Usage: ai plugins sign <name>", file=sys.stderr)
+            return 1
+        try:
+            from plugin_signing import sign_plugin
+            path = plug.find_plugin(name)
+            if not path:
+                print(f"Plugin '{name}' not found", file=sys.stderr)
+                return 1
+            sig = sign_plugin(path)
+            print(f"Signed: {name}")
+            print(f"  Identity: {sig.identity}")
+            print(f"  Issuer: {sig.issuer}")
+            print(f"  Hash: {sig.content_hash}")
+            return 0
+        except ImportError:
+            print("Plugin signing not available", file=sys.stderr)
+            return 1
+        except Exception as e:
+            print(f"Signing failed: {e}", file=sys.stderr)
+            return 1
+    if action == "install":
+        if len(args) < 3:
+            print("Usage: ai plugins install <url> <name>", file=sys.stderr)
+            return 1
+        try:
+            from plugin_signing import install_plugin_signed
+            success, msg = install_plugin_signed(args[1], args[2])
+            print(msg)
+            return 0 if success else 1
+        except ImportError:
+            print("Plugin signing not available", file=sys.stderr)
+            return 1
+    print("Usage: ai plugins [list|run|verify|sign|install] [name] [args...] [--yes] [--no-verify]", file=sys.stderr)
     return 1
 
 

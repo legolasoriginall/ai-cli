@@ -441,7 +441,7 @@ while [[ $# -gt 0 ]]; do
         linux)             MODE="linux"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift ;;
         do|auto)
             MODE="auto"; shift
-            PROMPT=""; AUTO_STEPS=""; AUTO_VERIFY=1; AUTO_MAX_TIME=0; AUTO_SANDBOX=0
+            PROMPT=""; AUTO_STEPS=""; AUTO_VERIFY=1; AUTO_MAX_TIME=0; AUTO_SANDBOX="0"; AUTO_PLAN=0; AUTO_ROUTER=0
             while [[ $# -gt 0 ]]; do
                 case "$1" in
                     --dry-run) DRY_RUN=1; shift ;;
@@ -458,7 +458,12 @@ while [[ $# -gt 0 ]]; do
                         need_value --timeout "${2:-}"
                         AUTO_TIMEOUT="$2"; shift 2 ;;
                     --timeout=*) AUTO_TIMEOUT="${1#*=}"; shift ;;
-                    --sandbox) AUTO_SANDBOX=1; shift ;;
+                    --sandbox)
+                        AUTO_SANDBOX="1"; shift ;;
+                    --sandbox=*)
+                        AUTO_SANDBOX="${1#*=}"; shift ;;
+                    --plan) AUTO_PLAN=1; shift ;;
+                    --router) AUTO_ROUTER=1; shift ;;
                     *)
                         if [[ -z "$PROMPT" ]]; then
                             PROMPT="$1"
@@ -891,11 +896,11 @@ PY
         "$PYTHON" -m pytest -q "$TEST_DIR"
         ;;
     auto)
-        [[ -z "$PROMPT" ]] && die 'usage: ai auto "task" [steps] [--dry-run] [--yes] [--no-verify] [--max-time N] [--free|--local] [--sandbox]'
+        [[ -z "$PROMPT" ]] && die 'usage: ai auto "task" [steps] [--dry-run] [--yes] [--no-verify] [--max-time N] [--free|--local] [--sandbox[=BACKEND]] [--plan] [--router]'
         # Free providers need no local model or server; starting one is exactly
         # the slow path this option exists to avoid.
         [[ "$AUTO_FREE" == "1" ]] || is_cloud || start_server_if_needed || true
-        "$PYTHON" - "$LIB_DIR" "$PROMPT" "$AUTO_STEPS" "$PROVIDER" "$MODEL" "$DRY_RUN" "$AUTO_YES" "$AUTO_VERIFY" "$AUTO_MAX_TIME" "$AUTO_TIMEOUT" "$AUTO_FREE" "$AUTO_SANDBOX" <<'PY'
+        "$PYTHON" - "$LIB_DIR" "$PROMPT" "$AUTO_STEPS" "$PROVIDER" "$MODEL" "$DRY_RUN" "$AUTO_YES" "$AUTO_VERIFY" "$AUTO_MAX_TIME" "$AUTO_TIMEOUT" "$AUTO_FREE" "$AUTO_SANDBOX" "$AUTO_PLAN" "$AUTO_ROUTER" <<'PY'
 import os
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -910,7 +915,10 @@ verify = sys.argv[8] == "1"
 max_time = int(sys.argv[9])
 timeout = int(sys.argv[10])
 use_free = sys.argv[11] == "1"
-sandbox = sys.argv[12] == "1"
+sandbox_arg = sys.argv[12]
+sandbox = sandbox_arg if sandbox_arg != "0" else False
+plan_first = sys.argv[13] == "1"
+use_router = sys.argv[14] == "1"
 
 def on_step(step):
     status = "OK" if step.ok else "FAIL"
@@ -918,7 +926,12 @@ def on_step(step):
     if step.output:
         print("  " + step.output[:200].replace("\n", "\n  "), flush=True)
 
-if use_free:
+if use_router:
+    from model_router import create_router_from_env, route_generate
+    router = create_router_from_env()
+    print("[router] multi-model routing enabled", file=sys.stderr, flush=True)
+    generate = lambda p, system="": route_generate(router, p, system=system, context=goal)
+elif use_free:
     from free_ai import generate_for_agent
     print("[free] auto-discovered providers: the goal and command output leave this host",
           file=sys.stderr, flush=True)
@@ -930,7 +943,7 @@ else:
     from ai_engine import batch_generate_with_timeout
     generate = lambda p, system="": batch_generate_with_timeout(model, p, 80, 0.8, 0.95, timeout)
 
-result = run_autopilot(goal, generate, max_steps=steps, on_step=on_step, checkpoint_file=os.environ.get('AI_CHECKPOINT_FILE'), provider=provider, model=model, dry_run=dry_run, assume_yes=assume_yes, verify=verify, max_time=max_time, timeout=timeout, sandbox=sandbox)
+result = run_autopilot(goal, generate, max_steps=steps, on_step=on_step, checkpoint_file=os.environ.get('AI_CHECKPOINT_FILE'), provider=provider, model=model, dry_run=dry_run, assume_yes=assume_yes, verify=verify, max_time=max_time, timeout=timeout, sandbox=sandbox, plan_first=plan_first)
 print("\n" + result.summary)
 sys.exit(0 if result.done else 1)
 PY

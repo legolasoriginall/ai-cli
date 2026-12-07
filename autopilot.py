@@ -39,6 +39,28 @@ NEVER write prose or questions as a command. Only real executable commands, TOOL
 A claim of TASK_COMPLETE is checked by running one more command, so only claim it when the
 goal is genuinely achieved and the machine state proves it."""
 
+PLAN_SYSTEM = """You are a planning agent. Your job is to create a clear, step-by-step plan to achieve the user's goal.
+The plan will be executed by another agent that can run shell commands, call MCP tools, and call plugins.
+
+Output ONLY a JSON object with this structure:
+{
+  "steps": [
+    {"action": "shell|tool|plugin", "description": "what this step does", "command": "the command to run"},
+    ...
+  ],
+  "estimated_steps": <number>,
+  "requires_confirmation": <boolean>
+}
+
+Rules:
+- Each step must be a single concrete action (shell command, TOOL call, or PLUGIN call)
+- Use "shell" for regular commands, "tool" for MCP tools, "plugin" for custom plugins
+- The "command" field should be the exact command the executor will run
+- Keep plans short (3-10 steps typical). Break complex goals into multiple runs if needed.
+- Set "requires_confirmation": true if any step is potentially destructive (rm, mkfs, reboot, etc.)
+- Do not include TASK_COMPLETE in the plan - the executor handles that
+- Do not include prose, only the JSON object"""
+
 VERIFY_SYSTEM = """You are verifying whether an autonomous agent achieved its goal.
 Reply with ONLY one of:
 - ```bash\n<a single read-only shell command that proves the goal is met>\n```
@@ -62,6 +84,158 @@ def build_verify_prompt(goal: str, steps: list["Step"]) -> str:
         "(exit 0 and print evidence), or VERIFIED, or NOT_DONE <reason>."
     )
     return "\n".join(lines)
+
+
+def build_plan_prompt(goal: str) -> str:
+    """Ask the model to create a structured plan for the goal."""
+    return f"""Goal: {goal}
+
+Create a step-by-step plan to achieve this goal. Output ONLY the JSON plan object."""
+
+
+def execute_plan(
+    plan: dict,
+    generate,
+    max_steps: int,
+    timeout: int,
+    on_step,
+    checkpoint_file: str | os.PathLike | None,
+    session: str,
+    assume_yes: bool,
+    confirmer,
+    verify: bool,
+    dry_run: bool,
+    sandbox: bool,
+    save,
+    context: str,
+    result,
+    start_step: int,
+) -> tuple[str, "AutoResult", int]:
+    """Execute a pre-generated plan.
+    
+    Returns (context, result, next_step_number).
+    """
+    steps = plan.get("steps", [])
+    if not steps:
+        return context, result, start_step
+    
+    for idx, step_plan in enumerate(steps):
+        i = start_step + idx
+        if i > max_steps:
+            result.stopped_reason = "plan exceeds max_steps"
+            break
+        
+        action_type = step_plan.get("action", "shell")
+        description = step_plan.get("description", "")
+        command = step_plan.get("command", "")
+        
+        if not command:
+            continue
+        
+        save("PRECHECK", i, context, action=f"PLAN:{action_type}:{description}")
+        
+        if action_type == "tool":
+            # MCP tool call - delegate to main loop via context
+            context += f"\n[Plan step {idx+1}/{len(steps)}] {description}\nTOOL {command}\n"
+            continue
+        elif action_type == "plugin":
+            # Plugin call - delegate to main loop via context
+            context += f"\n[Plan step {idx+1}/{len(steps)}] {description}\nPLUGIN {command}\n"
+            continue
+        else:
+            # Shell command - use existing execution logic
+            command = command.strip()
+            if not command or not valid_command(command):
+                continue
+            
+            # Check loop
+            if is_loop(result.steps, command):
+                reason = "the same command already failed repeatedly"
+                audit.record("blocked", command, ok=False, session=session, meta={"step": i, "reason": "loop"})
+                step = Step(i, command=command, output=f"skipped: {reason}", error=reason, ok=False)
+                result.steps.append(step)
+                if on_step:
+                    on_step(step)
+                context += f"\n[Step {i}] $ {command}\n[System] {reason}\n"
+                save("BLOCKED", i + 1, context, action=command, output=reason)
+                continue
+            
+            policy = permissions.check_command(command)
+            violations = "; ".join(
+                f"{item['path']} ({item['kind']})" for item in policy["violations"]
+            )
+            danger = dangerous_reason(command)
+            
+            if dry_run:
+                if violations:
+                    note = f"would be blocked by permissions: {violations}"
+                elif danger:
+                    note = f"would require confirmation ({danger})"
+                else:
+                    note = "would execute"
+                step = Step(i, command=command, output=f"[dry-run] {note}; not executed", ok=not violations)
+                result.steps.append(step)
+                if on_step:
+                    on_step(step)
+                audit.record("plan", command, session=session, meta={"step": i, "dry_run": True, "note": note})
+                save("DRYRUN", i + 1, context, action=command, output=note)
+                break
+            
+            if violations:
+                reason = f"path access not granted: {violations}"
+                audit.record("blocked", command, ok=False, session=session, meta={"step": i, "reason": reason})
+                step = Step(i, command=command, output=f"blocked: {reason}", error=reason, ok=False)
+                result.steps.append(step)
+                if on_step:
+                    on_step(step)
+                context += f"\n[Step {i}] $ {command}\n[System] Blocked by permissions: {reason}\n"
+                save("BLOCKED", i + 1, context, action=command, output=reason)
+                continue
+            
+            decision = evaluate(command, assume_yes=assume_yes, confirmer=confirmer)
+            if not decision.allowed:
+                reason = decision.reason
+                audit.record("blocked", command, ok=False, session=session, meta={"step": i, "reason": reason})
+                step = Step(i, command=command, output=f"blocked: {reason}", error=reason, ok=False)
+                result.steps.append(step)
+                if on_step:
+                    on_step(step)
+                context += f"\n[Step {i}] $ {command}\n[System] {reason}\n"
+                save("BLOCKED", i + 1, context, action=command, output=reason)
+                continue
+            
+            # ALLOW
+            save("ALLOW", i, context, action=command)
+            audit.record("allow", command, session=session, meta={"step": i, "dangerous": danger})
+            output, code = run_command(command, timeout, sandbox=sandbox)
+            audit.record("shell", command, ok=(code == 0), session=session, meta={"step": i, "exit": code, "output": output[:500]})
+            step = Step(i, command=command, output=output, ok=(code == 0))
+            result.steps.append(step)
+            if on_step:
+                on_step(step)
+            
+            from ai_utils import truncate_history
+            from linux_expert import summarize_output
+            
+            short_output = summarize_output(output)
+            context += f"\n[Step {i}] $ {command}\n[Exit: {code}]\n[Output: {short_output}]\n"
+            if code != 0:
+                context += f"[System] {diagnose_failure(command, output)}\n"
+            context = truncate_history(context, max_chars=6000, keep_last_turns=8)
+            save("shell", i + 1, context, action=command, output=output)
+            
+            if consecutive_failures(result.steps) >= 5:
+                audit.record("stop", "too many consecutive failures", ok=False, session=session, meta={"step": i})
+                result.stopped_reason = "5 commands failed in a row; stopping instead of burning more steps"
+                save("PRECHECK", i + 1, context, action="stopped: consecutive failures")
+                break
+            
+            # Check for TASK_COMPLETE in output (unlikely but possible)
+            if "TASK_COMPLETE" in output.upper():
+                # Let the normal loop handle this
+                pass
+    
+    return context, result, start_step + len(steps)
 
 
 def _first_prose_line(text: str) -> str:
@@ -626,6 +800,7 @@ class AutoResult:
     verify_command: str = ""
     verify_detail: str = ""
     stopped_reason: str = ""
+    metadata: dict = field(default_factory=dict)
 
 
 # Errors that mean "the command does not exist", so retrying it is pointless.
@@ -703,56 +878,197 @@ def build_context(goal: str) -> str:
     return "\n".join(parts)
 
 
-def _sandbox_available() -> tuple[str, list[str]] | None:
-    """Check if a sandbox tool is available. Returns (tool_name, base_args) or None.
+from dataclasses import dataclass
+from enum import Enum
+
+
+class SandboxBackend(Enum):
+    """Available sandbox backends in order of preference."""
+    BWRAP = "bwrap"
+    GVISOR = "runsc"
+    FIREJAIL = "firejail"
+    PODMAN = "podman"
+    SYSTEMD_RUN = "systemd-run"
+
+
+@dataclass(frozen=True)
+class SandboxConfig:
+    """Configuration for a sandbox backend."""
+    backend: SandboxBackend
+    base_args: list[str]
+    supports_rootless: bool = True
+    supports_network: bool = True
+    supports_gpu: bool = False
+    description: str = ""
+
+
+def _get_sandbox_configs() -> list[SandboxConfig]:
+    """Return all available sandbox configurations, ordered by preference."""
+    configs = []
     
-    Prefers bwrap (bubblewrap) over systemd-run for lighter isolation.
-    """
-    # bwrap: --ro-bind / / --proc /proc --dev /dev --tmpfs /tmp --unshare-all
-    # But we need a minimal working set for shell commands
+    # 1. bwrap (bubblewrap) - lightweight, rootless, no daemon
     if shutil.which("bwrap"):
-        return ("bwrap", [
-            "--ro-bind", "/", "/",
-            "--proc", "/proc",
-            "--dev", "/dev",
-            "--tmpfs", "/tmp",
-            "--unshare-all",
-            "--die-with-parent",
-        ])
+        configs.append(SandboxConfig(
+            backend=SandboxBackend.BWRAP,
+            base_args=[
+                "--ro-bind", "/", "/",
+                "--proc", "/proc",
+                "--dev", "/dev",
+                "--tmpfs", "/tmp",
+                "--unshare-all",
+                "--die-with-parent",
+                "--cap-drop", "ALL",
+                "--unshare-user",
+                "--unshare-ipc",
+                "--unshare-pid",
+                "--unshare-net",
+                "--unshare-uts",
+                "--unshare-cgroup",
+            ],
+            supports_rootless=True,
+            supports_network=False,  # --unshare-net
+            description="bubblewrap: lightweight namespace sandbox",
+        ))
+    
+    # 2. gVisor (runsc) - strong isolation, kernel-level syscall interception
+    if shutil.which("runsc"):
+        configs.append(SandboxConfig(
+            backend=SandboxBackend.GVISOR,
+            base_args=["run", "--net=host", "--platform=ptrace"],
+            supports_rootless=True,
+            supports_network=True,
+            description="gVisor: kernel-level syscall sandbox",
+        ))
+    
+    # 3. firejail - SUID sandbox with profiles, good desktop integration
+    if shutil.which("firejail"):
+        configs.append(SandboxConfig(
+            backend=SandboxBackend.FIREJAIL,
+            base_args=[
+                "--noprofile",
+                "--private",
+                "--noroot",
+                "--nocaps",
+                "--nonewprivs",
+                "--seccomp",
+                "--protocol=unix,inet,inet6",
+                "--shell=none",
+            ],
+            supports_rootless=True,
+            supports_network=True,
+            description="Firejail: SUID sandbox with seccomp",
+        ))
+    
+    # 4. podman - rootless containers, OCI standard
+    if shutil.which("podman"):
+        configs.append(SandboxConfig(
+            backend=SandboxBackend.PODMAN,
+            base_args=[
+                "run", "--rm",
+                "--security-opt", "no-new-privileges",
+                "--cap-drop", "ALL",
+                "--read-only",
+                "--tmpfs", "/tmp",
+                "--tmpfs", "/run",
+                "--network", "host",
+                "--pid", "host",
+                "--userns=keep-id",
+            ],
+            supports_rootless=True,
+            supports_network=True,
+            supports_gpu=True,
+            description="Podman: rootless OCI containers",
+        ))
+    
+    # 5. systemd-run - systemd scope/unit, cgroup-based limits
     if shutil.which("systemd-run"):
-        # systemd-run --user --scope -p MemoryMax=500M -p CPUQuota=50% --pipe
-        return ("systemd-run", ["--user", "--scope", "--pipe", "--wait"])
-    return None
+        configs.append(SandboxConfig(
+            backend=SandboxBackend.SYSTEMD_RUN,
+            base_args=[
+                "--user", "--scope",
+                "--pipe", "--wait",
+                "-p", "MemoryMax=2G",
+                "-p", "CPUQuota=200%",
+                "-p", "TasksMax=500",
+            ],
+            supports_rootless=True,
+            supports_network=True,
+            description="systemd-run: cgroup-based resource limits",
+        ))
+    
+    return configs
 
 
-def run_command(command: str, timeout: int = 120, env: dict | None = None, sandbox: bool = False) -> tuple[str, int]:
+def _select_sandbox(preferred: str | None = None) -> SandboxConfig | None:
+    """Select the best available sandbox backend.
+    
+    Args:
+        preferred: Optional backend name to prefer (e.g., "bwrap", "gvisor", "firejail", "podman", "systemd-run")
+    """
+    configs = _get_sandbox_configs()
+    if not configs:
+        return None
+    
+    if preferred:
+        for config in configs:
+            if config.backend.value == preferred.lower():
+                return config
+        # Preferred not available, fall through to default
+    
+    return configs[0]
+
+
+def run_command(
+    command: str,
+    timeout: int = 120,
+    env: dict | None = None,
+    sandbox: bool | str = False,
+) -> tuple[str, int]:
     """Run a shell command and return (output, exit_code).
 
     ``env`` is optional; when given it replaces the environment (used by
     lifecycle hooks to inherit the terminal environment plus hook metadata).
     
-    If ``sandbox=True`` and a sandbox tool (bwrap or systemd-run) is available,
-    the command is run inside a lightweight sandbox.
+    If ``sandbox`` is truthy and a sandbox tool is available, the command
+    runs inside a lightweight sandbox. Can be:
+      - True: auto-select best backend
+      - "bwrap"/"gvisor"/"firejail"/"podman"/"systemd-run": force specific backend
+      - False: no sandbox (original behavior)
     """
+    sandbox_config = None
     if sandbox:
-        sandbox_info = _sandbox_available()
-        if sandbox_info:
-            tool, base_args = sandbox_info
-            if tool == "bwrap":
-                # bwrap needs the command as separate args after --
-                full_cmd = base_args + ["--", "/bin/bash", "-c", command]
-            else:  # systemd-run
-                full_cmd = base_args + ["/bin/bash", "-c", command]
-            try:
-                result = subprocess.run(
-                    full_cmd, capture_output=True, text=True,
-                    timeout=timeout, env=env,
-                )
-                return (result.stdout + result.stderr).strip(), result.returncode
-            except subprocess.TimeoutExpired:
-                return f"TIMEOUT after {timeout}s", 124
-            except Exception as exc:  # noqa: BLE001
-                return str(exc), 1
+        preferred = sandbox if isinstance(sandbox, str) else None
+        sandbox_config = _select_sandbox(preferred)
+    
+    if sandbox_config:
+        tool = sandbox_config.backend.value
+        base_args = sandbox_config.base_args
+        
+        if tool == "bwrap":
+            full_cmd = base_args + ["--", "/bin/bash", "-c", command]
+        elif tool == "runsc":
+            # gVisor runsc run --net=host --platform=ptrace /bin/bash -c "cmd"
+            full_cmd = base_args + ["/bin/bash", "-c", command]
+        elif tool == "firejail":
+            full_cmd = base_args + ["/bin/bash", "-c", command]
+        elif tool == "podman":
+            # podman run --rm ... alpine sh -c "cmd"
+            full_cmd = base_args + ["alpine", "sh", "-c", command]
+        elif tool == "systemd-run":
+            full_cmd = base_args + ["/bin/bash", "-c", command]
+        else:
+            full_cmd = base_args + ["/bin/bash", "-c", command]
+        
+        try:
+            result = subprocess.run(
+                full_cmd, capture_output=True, text=True,
+                timeout=timeout, env=env,
+            )
+            return (result.stdout + result.stderr).strip(), result.returncode
+        except subprocess.TimeoutExpired:
+            return f"TIMEOUT after {timeout}s", 124
+        except Exception as exc:  # noqa: BLE001
+            return str(exc), 1
     
     # Non-sandboxed execution (original behavior)
     try:
@@ -765,6 +1081,22 @@ def run_command(command: str, timeout: int = 120, env: dict | None = None, sandb
         return f"TIMEOUT after {timeout}s", 124
     except Exception as exc:  # noqa: BLE001
         return str(exc), 1
+
+
+def list_sandbox_backends() -> list[dict]:
+    """List all available sandbox backends with their capabilities."""
+    configs = _get_sandbox_configs()
+    return [
+        {
+            "backend": c.backend.value,
+            "available": True,
+            "supports_rootless": c.supports_rootless,
+            "supports_network": c.supports_network,
+            "supports_gpu": c.supports_gpu,
+            "description": c.description,
+        }
+        for c in configs
+    ]
 
 
 def _checkpoint_path(checkpoint_file: str | os.PathLike | None) -> Path:
@@ -1070,7 +1402,8 @@ def run_autopilot(
     confirmer=None,
     verify: bool = True,
     max_time: int = 0,
-    sandbox: bool = False,
+    sandbox: bool | str = False,
+    plan_first: bool = False,
 ) -> AutoResult:
     """Autonomously execute a goal using `generate(prompt, system=...)`.
 
@@ -1086,6 +1419,16 @@ def run_autopilot(
     model is asked for one read-only check that must exit 0 before the goal
     counts as done. `max_time` (seconds, 0 = unlimited) stops a run that is
     burning wall-clock time.
+
+    Sandbox: If ``sandbox`` is truthy, commands run inside a sandbox.
+    Can be:
+      - True: auto-select best backend (bwrap > gvisor > firejail > podman > systemd-run)
+      - "bwrap"/"gvisor"/"firejail"/"podman"/"systemd-run": force specific backend
+      - False: no sandbox
+
+    Planning: If ``plan_first=True``, the model first creates a structured
+    plan (JSON with steps) which is then executed step by step. This can
+    improve reliability for complex multi-step goals.
     """
     state = _prepare_run(
         goal=goal,
@@ -1125,6 +1468,50 @@ def run_autopilot(
             last_action=action,
             last_output=output,
         )
+
+    # Planning phase: if plan_first=True, generate a plan before execution
+    if plan_first and start_step == 1 and not resume:
+        save("PLANNING", 1, context, action="generate_plan")
+        try:
+            plan_response = generate(build_plan_prompt(goal), system=PLAN_SYSTEM)
+            import json as _json
+            plan = _json.loads(plan_response)
+            # Store plan in result for debugging
+            result.metadata = getattr(result, "metadata", {})
+            result.metadata["plan"] = plan
+            # Add plan to context
+            context += f"\n[Generated Plan]\n{_json.dumps(plan, indent=2)}\n"
+            # Execute the plan
+            context, result, start_step = execute_plan(
+                plan=plan,
+                generate=generate,
+                max_steps=max_steps,
+                timeout=timeout,
+                on_step=on_step,
+                checkpoint_file=checkpoint_file,
+                session=session,
+                assume_yes=assume_yes,
+                confirmer=confirmer,
+                verify=verify,
+                dry_run=dry_run,
+                sandbox=sandbox,
+                save=save,
+                context=context,
+                result=result,
+                start_step=1,
+            )
+            # If plan executed successfully and we're done, return early
+            if result.done:
+                result.summary = format_result(result)
+                _archive_checkpoint(checkpoint_path)
+                return result
+        except _json.JSONDecodeError:
+            # Plan generation failed, fall back to normal execution
+            audit.record("plan", "invalid JSON plan", ok=False, session=session, meta={"response": plan_response[:500]})
+            context += "\n[System] Plan generation failed (invalid JSON), proceeding with normal execution\n"
+        except Exception as exc:  # noqa: BLE001
+            audit.record("plan", "planning failed", ok=False, session=session, meta={"error": str(exc)})
+            context += f"\n[System] Planning failed: {exc}, proceeding with normal execution\n"
 
     try:
         for i in range(start_step, max_steps + 1):
@@ -1411,24 +1798,31 @@ def format_result(result: AutoResult) -> str:
 
 def main() -> int:
     if len(sys.argv) < 2:
-        print("Usage: autopilot.py [--sandbox] '<goal>'", file=sys.stderr)
+        print("Usage: autopilot.py [--sandbox[=BACKEND]] '<goal>'", file=sys.stderr)
+        print("  BACKEND: auto (default), bwrap, gvisor, firejail, podman, systemd-run", file=sys.stderr)
         return 2
     
     sandbox = False
+    sandbox_backend = "auto"
     args = []
     for arg in sys.argv[1:]:
         if arg == "--sandbox":
             sandbox = True
+        elif arg.startswith("--sandbox="):
+            sandbox = True
+            sandbox_backend = arg.split("=", 1)[1]
         else:
             args.append(arg)
     
     if not args:
-        print("Usage: autopilot.py [--sandbox] '<goal>'", file=sys.stderr)
+        print("Usage: autopilot.py [--sandbox[=BACKEND]] '<goal>'", file=sys.stderr)
         return 2
+    
+    sandbox_arg = sandbox_backend if sandbox else False
     
     from opencode_provider import generate as oc
 
-    result = run_autopilot(args[0], lambda p, system="": oc(p, system=system), sandbox=sandbox)
+    result = run_autopilot(args[0], lambda p, system="": oc(p, system=system), sandbox=sandbox_arg)
     print(result.summary)
     return 0 if result.done else 1
 

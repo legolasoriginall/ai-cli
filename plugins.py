@@ -12,6 +12,9 @@ Plugin file (e.g. ~/.ai-cli/tools/mytool.sh):
 Usage:
   ai plugins list
   ai plugins run mytool arg1 arg2
+  ai plugins install <url> <name>  # Install signed plugin from remote
+  ai plugins sign <name>           # Sign a local plugin (requires cosign)
+  ai plugins verify <name>         # Verify plugin signature
 """
 
 import os
@@ -19,12 +22,58 @@ import subprocess
 from pathlib import Path
 
 # Ensure the autopilot module is importable for the safety gate
+try:
+    from plugin_signing import verify_plugin, DEFAULT_POLICY, PluginSignature
+    PLUGIN_SIGNING_AVAILABLE = True
+except ImportError:
+    PLUGIN_SIGNING_AVAILABLE = False
+    DEFAULT_POLICY = None
+    PluginSignature = None
+
+
 PLUGIN_DIR = Path(
     os.environ.get(
         "AI_PLUGIN_DIR",
         os.path.expanduser("~/.ai-cli/tools"),
     )
 )
+
+
+# Signature verification policy (can be overridden via environment)
+def _get_signing_policy():
+    """Get the plugin signing policy, allowing env var overrides."""
+    if not PLUGIN_SIGNING_AVAILABLE:
+        return None
+    from plugin_signing import SigningPolicy
+    policy = DEFAULT_POLICY
+    # Allow env var to add allowed identities
+    extra_identities = os.environ.get("AI_PLUGIN_ALLOWED_IDENTITIES", "").split(",")
+    extra_identities = [i.strip() for i in extra_identities if i.strip()]
+    if extra_identities:
+        policy = SigningPolicy(
+            allowed_identities=policy.allowed_identities + extra_identities,
+            allowed_issuers=policy.allowed_issuers,
+            require_rekor=policy.require_rekor,
+            rekor_url=policy.rekor_url,
+            allow_unsigned_local=policy.allow_unsigned_local,
+            max_signature_age_days=policy.max_signature_age_days,
+        )
+    return policy
+
+
+def _verify_plugin_signature(plugin_path: Path) -> tuple[bool, str]:
+    """Verify a plugin's signature if signing is available.
+    
+    Returns (is_valid, reason). If signing not available, returns (True, "signing unavailable").
+    """
+    if not PLUGIN_SIGNING_AVAILABLE:
+        return True, "plugin signing not available (plugin_signing module not found)"
+    
+    policy = _get_signing_policy()
+    if policy is None:
+        return True, "no signing policy configured"
+    
+    return verify_plugin(plugin_path, policy)
 
 
 def _guard_plugin(command: str, assume_yes: bool = False) -> tuple[bool, str]:
@@ -41,13 +90,6 @@ def _guard_plugin(command: str, assume_yes: bool = False) -> tuple[bool, str]:
         import audit
         audit.record("plugin", "guard_error", ok=False, meta={"command": command})
         return True, ""
-
-PLUGIN_DIR = Path(
-    os.environ.get(
-        "AI_PLUGIN_DIR",
-        os.path.expanduser("~/.ai-cli/tools"),
-    )
-)
 
 
 def _meta(script: Path) -> dict:
@@ -83,15 +125,24 @@ def find_plugin(name: str) -> Path | None:
     return None
 
 
-def run_plugin(name: str, args: list | None = None, timeout: int = 60, assume_yes: bool = False) -> tuple[str, int]:
+def run_plugin(name: str, args: list | None = None, timeout: int = 60, assume_yes: bool = False, verify_signature: bool = True) -> tuple[str, int]:
     """Run a plugin. Returns (output, exit_code).
     
     The plugin command is first passed through the safety gate (permissions + dangerous-command check).
+    If verify_signature=True (default), the plugin's signature is verified before execution.
     Use assume_yes=True to skip confirmation prompts (equivalent to --yes flag).
     """
     path = find_plugin(name)
     if not path:
         return f"plugin '{name}' not found", 1
+    
+    # Verify plugin signature
+    if verify_signature:
+        valid, reason = _verify_plugin_signature(path)
+        if not valid:
+            import audit
+            audit.record("plugin", f"signature_verification_failed: {reason}", ok=False, meta={"plugin": name})
+            return f"blocked: signature verification failed: {reason}", 3
     
     # Construct the command string for the guard
     cmd_str = str(path)
