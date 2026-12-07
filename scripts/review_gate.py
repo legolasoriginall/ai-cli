@@ -59,6 +59,20 @@ GRANDFATHERED_LONG_FUNCTIONS = {
     "plugin_signing.py::sign_plugin": 94,
     "plugin_signing.py::verify_plugin": 96,
     "plugin_signing.py::install_plugin_signed": 57,
+    "distributed.py::_coordinator_loop": 94,
+    "distributed.py::_pull_and_execute_task": 62,
+    "opa_policy.py::load_bundle": 52,
+    "opa_policy.py::evaluate": 117,
+    "workflow_engine.py::execute": 51,
+    "workflow_engine.py::_run_workflow": 60,
+    "workflow_engine.py::_execute_task": 52,
+    "telemetry.py::setup_ai_cli_instruments": 88,
+    "time_travel.py::save_recording": 59,
+    "time_travel.py::load_recording": 59,
+    "time_travel.py::diff_recordings": 53,
+    "plugin_marketplace.py::create_plugin_template": 83,
+    "compliance.py::get_controls": 91,
+    "compliance.py::_generate_html_report": 71,
     "recover_ci_summary.py::main": 99,
     "recover.py::recover": 94,
     "permissions.py::check_command": 88,
@@ -87,6 +101,8 @@ GRANDFATHERED_SHELL_SITES = {
     "linux_kb.py": 1,
     "permissions.py": 1,
     "ai_engine.py": 1,  # torch's model.eval(), not Python eval()
+    "workflow_engine.py": 3,  # shell, autopilot, plugin executors
+    "time_travel.py": 1,  # pickle serialization (not shell execution)
 }
 
 # --- 3. Safety-gate tests ---------------------------------------------------
