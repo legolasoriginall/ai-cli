@@ -859,6 +859,12 @@ def _handle_skills(args: list) -> int:
             print(f"{mark} {directory}")
         return 0
 
+    if sub == "dirs-raw":
+        # Machine-readable list of skill directories (for cache fingerprinting).
+        for directory in sk.skill_dirs():
+            print(directory)
+        return 0
+
     if sub == "system":
         # Print only the catalogue — used by the launcher to build prompts.
         print(sk.catalogue())

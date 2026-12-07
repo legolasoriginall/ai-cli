@@ -14,7 +14,8 @@ cd ai-cli
 
 # The core is pure Python; installing it must not drag in torch.
 python3 -m pip install --no-deps -e .
-python3 -m pip install pytest pyflakes
+python3 -m pip install pytest pyflakes pre-commit
+pre-commit install
 
 make test        # shell syntax + byte-compile + pytest
 ```
@@ -27,6 +28,7 @@ python3 -m pytest -q tests           # the full suite, ~12s
 python3 -m pytest -q tests/test_security.py -v
 python3 -m pyflakes *.py tests/*.py
 bash -n ai && bash -n install.sh
+pre-commit run --all-files            # same checks as CI lint job
 ```
 
 All four must pass before you open a PR. They are the same checks CI runs.

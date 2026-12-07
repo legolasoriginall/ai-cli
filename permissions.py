@@ -23,7 +23,7 @@ PERMS_FILE = Path(
 )
 
 
-def _load() -> dict:
+def _load() -> dict[str, list[str] | bool]:
     if not PERMS_FILE.exists():
         return {"read": [], "write": [], "system": False}
     try:
@@ -38,12 +38,12 @@ def _load() -> dict:
     return {"read": [], "write": [], "system": False}
 
 
-def _save(data: dict) -> None:
+def _save(data: dict[str, list[str] | bool]) -> None:
     # Grants describe which paths the agent may touch; keep them owner-only.
     write_private(PERMS_FILE, json.dumps(data, indent=2), mode=0o600)
 
 
-def grant(path: str, kind: str = "read") -> dict:
+def grant(path: str, kind: str = "read") -> dict[str, list[str] | bool]:
     data = _load()
     resolved = str(Path(path).expanduser().resolve())
     if kind in ("read", "rw", "all"):
@@ -56,7 +56,7 @@ def grant(path: str, kind: str = "read") -> dict:
     return data
 
 
-def revoke(path: str) -> dict:
+def revoke(path: str) -> dict[str, list[str] | bool]:
     data = _load()
     resolved = str(Path(path).expanduser().resolve())
     data["read"] = [p for p in data["read"] if p != resolved]
@@ -65,7 +65,7 @@ def revoke(path: str) -> dict:
     return data
 
 
-def grant_system() -> dict:
+def grant_system() -> dict[str, list[str] | bool]:
     """Grant read/write to system folders; /home stays read-only.
 
     The user still needs OS permissions. Grant a specific home directory
@@ -97,7 +97,7 @@ def is_granted(path: str, kind: str = "read") -> bool:
     return False
 
 
-def list_permissions() -> dict:
+def list_permissions() -> dict[str, list[str] | bool]:
     return _load()
 
 
@@ -129,7 +129,7 @@ _SAFE_DEVICES = {
 _REDIRECT_RE = re.compile(r"(?:^|[\s;&|])\d?>>?\s*([^\s;&|]+)")
 
 
-def split_segments(command: str) -> list:
+def split_segments(command: str) -> list[str]:
     """Split on shell control operators, ignoring those inside quotes.
 
     A naive split on ';' breaks `python3 -c "a; b"` into two fragments, which
@@ -176,14 +176,14 @@ def split_segments(command: str) -> list:
     return [part for part in parts if part.strip()]
 
 
-def _tokens(segment: str) -> list:
+def _tokens(segment: str) -> list[str]:
     try:
         return shlex.split(segment, posix=True)
     except ValueError:
         return segment.split()
 
 
-def segment_spec(segment: str) -> tuple:
+def segment_spec(segment: str) -> tuple[str, list[str]]:
     """Return (base command, args) while skipping leading sudo/env wrappers.
 
     Wrapper options with values (e.g. `sudo -u user`, `timeout 5 cmd`) are
@@ -263,7 +263,7 @@ _QUOTED_PATH_RE = re.compile(r"(['\"])(/[^'\"]{2,})\1")
 _FILE_URL_RE = re.compile(r"file://([^\s'\"|;&]+)")
 
 
-def _interpreter_paths(segment: str) -> list:
+def _interpreter_paths(segment: str) -> list[tuple[str, str]]:
     """Paths an interpreter one-liner can reach, as (path, kind) pairs.
 
     Scans the raw segment, not the tokenized args: `shlex` strips the quotes
@@ -289,7 +289,7 @@ def _interpreter_paths(segment: str) -> list:
     return checks
 
 
-def check_command(command: str) -> dict:
+def check_command(command: str) -> dict[str, bool | list[dict[str, str]]]:
     """Check a shell command against the user's granted paths.
 
     Enforcement is opt-in: when no permissions file exists, nothing is

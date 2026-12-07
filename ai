@@ -365,12 +365,39 @@ with_language() {
 
 SKILLS_CATALOGUE=""
 skills_catalogue() {
-    # One helper call per run (cached): the model needs the skill index in its
-    # system prompt, otherwise it can never choose a skill. AI_SKILLS_OFF=1
-    # disables this entirely for minimal token use.
-    if [[ -z "$SKILLS_CATALOGUE" ]]; then
-        SKILLS_CATALOGUE="$("$PYTHON" "$HELPER" skills system 2>/dev/null || true)"
+    # Persistent cache: avoid the Python helper call on every `ai` invocation.
+    # Cache key includes mtimes of skill directories so new/removed skills are picked up.
+    local cache_dir="${AI_CACHE_DIR:-$HOME/.cache/ai-cli}"
+    local cache_file="$cache_dir/skills_catalogue.txt"
+    local cache_meta="$cache_dir/skills_catalogue.meta"
+
+    # Compute a fingerprint of skill directories (mtimes of SKILL.md files).
+    local fingerprint=""
+    local skill_dir
+    for skill_dir in "$("$PYTHON" "$HELPER" skills dirs-raw 2>/dev/null || true)"; do
+        [[ -d "$skill_dir" ]] || continue
+        local f
+        for f in "$skill_dir"/*/SKILL.md; do
+            [[ -f "$f" ]] && fingerprint+="$(stat -c '%Y' "$f" 2>/dev/null || stat -f '%m' "$f" 2>/dev/null || echo 0)"
+        done
+    done
+
+    # Check if cached catalogue is valid.
+    if [[ -f "$cache_file" && -f "$cache_meta" ]]; then
+        local cached_fp
+        cached_fp="$(cat "$cache_meta" 2>/dev/null || true)"
+        if [[ "$cached_fp" == "$fingerprint" ]]; then
+            SKILLS_CATALOGUE="$(cat "$cache_file" 2>/dev/null || true)"
+            printf '%s' "$SKILLS_CATALOGUE"
+            return
+        fi
     fi
+
+    # Regenerate and cache.
+    mkdir -p "$cache_dir"
+    SKILLS_CATALOGUE="$("$PYTHON" "$HELPER" skills system 2>/dev/null || true)"
+    printf '%s' "$SKILLS_CATALOGUE" >"$cache_file"
+    printf '%s' "$fingerprint" >"$cache_meta"
     printf '%s' "$SKILLS_CATALOGUE"
 }
 
@@ -637,17 +664,24 @@ run_chat() {
     echo "Session saved as '$name' (resume with: ai --resume $name)."
 }
 
-run_agent() {
-    local task="$1" max_iter="$2"
-    local context response cmd output last_cmd="" iter=0 skills_loaded=""
-    local guard_out code=0
-    [[ -z "$task" ]] && die 'usage: ai agent "task description"'
-    echo "Agent started: $task"
+# Shared agent loop — factored out from run_agent / run_linux_agent.
+# Parameters:
+#   $1 = task
+#   $2 = max_iter
+#   $3 = initial_context (string, can be empty)
+#   $4 = token_limit (e.g., 400 or $LINUX_MAX_TOKENS)
+#   $5 = label ("Agent" or "Linux expert agent")
+#   $6 = mode ("agent" or "linux") — used for guard/audit
+#   $7 = enable_skills (0/1) — whether to handle LOAD_SKILL
+#   $8 = enable_tool_help (0/1) — whether to fetch/inject tool help
+run_agent_loop() {
+    local task="$1" max_iter="$2" context="$3" token_limit="$4" label="$5" mode="$6" enable_skills="$7" enable_tool_help="$8"
+    local response cmd output help_text raw guard_out last_cmd="" iter=0 skills_loaded="" code=0
+    echo "$label: $task"
     echo "-------------------------------------------"
-    context="Task: $task"
     while [[ "$iter" -lt "$max_iter" ]]; do
         iter=$((iter + 1))
-        response="$(call_engine "$context" 400 "" "$LINUX_SYSTEM_PROMPT")"
+        response="$(call_engine "$context" "$token_limit" "" "$LINUX_SYSTEM_PROMPT")"
         # A model that answers immediately usually did nothing: only trust
         # TASK_COMPLETE when at least one command has already succeeded.
         if [[ "$response" == *TASK_COMPLETE* ]]; then
@@ -660,10 +694,9 @@ run_agent() {
             break
         fi
         # The model may ask to load a skill instead of proposing a command.
-        if [[ "$response" =~ LOAD_SKILL[[:space:]]+([A-Za-z0-9._-]+) ]]; then
+        if [[ "$enable_skills" == "1" && "$response" =~ LOAD_SKILL[[:space:]]+([A-Za-z0-9._-]+) ]]; then
             skill_name="${BASH_REMATCH[1]}"
             if [[ " $skills_loaded " == *" $skill_name "* ]]; then
-                # Already loaded: repeating it must not burn an iteration.
                 echo "[$iter] skill '$skill_name' is already loaded; asking for a command"
                 context="${context}"$'\n\n'"Skill '$skill_name' is already loaded above. Reply now with ONE bash command in a \`\`\`bash block, or TASK_COMPLETE."
                 continue
@@ -689,76 +722,10 @@ run_agent() {
             echo "  (the model repeated the same command; stopping)"
             break
         fi
-        # Same permission/dangerous-command gate as `ai auto` and `ai linux`.
-        # Without this, model output reached bash -c unfiltered (issue #2).
-        if ! guard_out="$("$PYTHON" "$HELPER" guard "$cmd" "${AUTO_YES:-0}" agent 2>&1)"; then
-            echo "$guard_out"
-            context="${context}"$'\n\n'"[Command: $cmd]"$'\n'"[Output: $guard_out]"
-            continue
-        fi
-        last_cmd="$cmd"
-        if [[ "$DRY_RUN" == "1" ]]; then
-            echo "  (dry-run: not executed)"
-            output="(not executed: dry-run)"
-        else
-            code=0
-            output="$(bash -c "$cmd" 2>&1 | summarize_output)" || code=$?
-            printf '%s' "$output" | "$PYTHON" "$HELPER" audit-shell "$cmd" "$code" agent >/dev/null 2>&1 || true
-            echo "$output"
-        fi
-        context="${context}"$'\n\n'"[Command: $cmd]"$'\n'"[Output: $output]"
-    done
-    echo "-------------------------------------------"
-    echo "Agent finished after $iter step(s)."
-}
-
-run_linux_agent() {
-    local task="$1"
-    local max_iter="${2:-15}"
-    local context response cmd output help_text raw guard_out last_cmd="" iter=0
-    local code
-    [[ -z "$task" ]] && die 'usage: ai linux "task"'
-    context="$("$PYTHON" - "$LIB_DIR" "$task" <<'PY'
-import sys
-sys.path.insert(0, sys.argv[1])
-from linux_expert import build_linux_context
-print(build_linux_context(sys.argv[2]))
-PY
-)"
-    echo "Linux expert agent: $task"
-    echo "-------------------------------------------"
-    while [[ "$iter" -lt "$max_iter" ]]; do
-        iter=$((iter + 1))
-        response="$(call_engine "$context" "$LINUX_MAX_TOKENS" "" "$LINUX_SYSTEM_PROMPT")"
-        # A model that answers immediately usually did nothing: only trust
-        # TASK_COMPLETE when at least one command has already succeeded.
-        if [[ "$response" == *TASK_COMPLETE* ]]; then
-            if [[ "$iter" == "1" ]]; then
-                echo "The model claims the task is already done, but no command ran."
-                echo "Rephrase the task, or run: ai --command-only \"$task\""
-                break
-            fi
-            echo "Task complete."
-            break
-        fi
-        cmd="$(printf '%s' "$response" | extract_command)"
-        if [[ -z "${cmd//[[:space:]]/}" ]]; then
-            echo "No command proposed; stopping."
-            break
-        fi
-        echo "[$iter] \$ $cmd"
-        if [[ "$cmd" == "${last_cmd:-}" ]]; then
-            echo "  (the model repeated the same command; stopping)"
-            break
-        fi
         # Same permission/dangerous-command gate as `ai auto`.
-        if ! guard_out="$("$PYTHON" "$HELPER" guard "$cmd" "${AUTO_YES:-0}" linux 2>&1)"; then
+        if ! guard_out="$("$PYTHON" "$HELPER" guard "$cmd" "${AUTO_YES:-0}" "$mode" 2>&1)"; then
             echo "$guard_out"
-            context="$context
-
-[Response: $response]
-[Command: $cmd]
-[Output: $guard_out]"
+            context="${context}"$'\n\n'"[Response: $response]"$'\n'"[Command: $cmd]"$'\n'"[Output: $guard_out]"
             continue
         fi
         last_cmd="$cmd"
@@ -769,20 +736,47 @@ PY
             code=0
             raw="$(bash -c "$cmd" 2>&1)" || code=$?
             output="$(printf '%s' "$raw" | summarize_output)" || output="$raw"
-            printf '%s' "$output" | "$PYTHON" "$HELPER" audit-shell "$cmd" "$code" linux >/dev/null 2>&1 || true
-            echo "$output" | head -40
+            printf '%s' "$output" | "$PYTHON" "$HELPER" audit-shell "$cmd" "$code" "$mode" >/dev/null 2>&1 || true
+            if [[ "$enable_tool_help" == "1" ]]; then
+                echo "$output" | head -40
+            else
+                echo "$output"
+            fi
         fi
         # If the model asked for tool docs, fetch and inject them.
-        help_text="$("$PYTHON" "$HELPER" help "$response" 2>/dev/null || true)"
-        if [[ -n "$help_text" ]]; then
-            echo "--- tool help ---"
-            echo "$help_text" | head -20
+        if [[ "$enable_tool_help" == "1" ]]; then
+            help_text="$("$PYTHON" "$HELPER" help "$response" 2>/dev/null || true)"
+            if [[ -n "$help_text" ]]; then
+                echo "--- tool help ---"
+                echo "$help_text" | head -20
+            fi
         fi
         context="${context}"$'\n\n'"[Command: $cmd]"$'\n'"[Output: $output]"
         [[ -n "$help_text" ]] && context="${context}"$'\n\n'"[Tool help]"$'\n'"$help_text"
     done
     echo "-------------------------------------------"
-    echo "Linux agent finished after $iter step(s)."
+    echo "$label finished after $iter step(s)."
+}
+
+run_agent() {
+    local task="$1" max_iter="$2"
+    [[ -z "$task" ]] && die 'usage: ai agent "task description"'
+    run_agent_loop "$task" "$max_iter" "Task: $task" 400 "Agent started" "agent" 1 0
+}
+
+run_linux_agent() {
+    local task="$1"
+    local max_iter="${2:-15}"
+    [[ -z "$task" ]] && die 'usage: ai linux "task"'
+    local context
+    context="$("$PYTHON" - "$LIB_DIR" "$task" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from linux_expert import build_linux_context
+print(build_linux_context(sys.argv[2]))
+PY
+)"
+    run_agent_loop "$task" "$max_iter" "$context" "$LINUX_MAX_TOKENS" "Linux expert agent" "linux" 0 1
 }
 
 cmd_python_block() {

@@ -1,0 +1,55 @@
+# pre-commit hooks for ai-cli
+# Install: pip install pre-commit && pre-commit install
+# Run manually: pre-commit run --all-files
+
+repos:
+  - repo: local
+    hooks:
+      - id: shell-syntax
+        name: Shell syntax (bash -n)
+        entry: bash -n
+        language: system
+        types: [shell]
+        files: '^(ai|install\.sh|run|skills/.*\.sh)$'
+
+      - id: python-byte-compile
+        name: Python byte-compile (py_compile)
+        entry: python3 -m py_compile
+        language: system
+        types: [python]
+        pass_filenames: true
+
+      - id: pyflakes
+        name: Pyflakes
+        entry: python3 -m pyflakes
+        language: system
+        types: [python]
+        pass_filenames: true
+
+      - id: review-gate
+        name: Review gate (CODE_REVIEW.md checks)
+        entry: python3 scripts/review_gate.py
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: no-build-artefacts
+        name: No stray build artefacts committed
+        entry: bash -c 'if git ls-files | grep -qE "(^|/)(build/|dist/|__pycache__/|\.pytest_cache/|.*\.egg-info/)"; then echo "::error::build artefacts are tracked"; git ls-files | grep -E "(^|/)(build/|dist/|__pycache__/|\.pytest_cache/)"; exit 1; fi'
+        language: system
+        pass_filenames: false
+        always_run: true
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: '^tests/fixtures/'
+      - id: end-of-file-fixer
+        exclude: '^tests/fixtures/'
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: debug-logger
+      - id: detect-private-key

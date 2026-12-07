@@ -42,7 +42,11 @@ DEFAULT_TEMPERATURE = 0.7
 # ---------------------------------------------------------------------------
 
 def _dtype_from_env():
-    """Pick a compute dtype: float32 by default, bfloat16 for speed when safe."""
+    """Pick a compute dtype: float32 by default, bfloat16 for speed when safe.
+    
+    Imports torch lazily so that commands not needing the model (config, tools, etc.)
+    don't pay the import cost.
+    """
     import torch
 
     choice = os.environ.get("AI_DTYPE", "float32").lower()
@@ -260,7 +264,10 @@ def generate_reply(
 # ---------------------------------------------------------------------------
 
 def make_streamer(tokenizer):
-    """Create a streamer compatible with both transformers 4.x and 5.x."""
+    """Create a streamer compatible with both transformers 4.x and 5.x.
+    
+    Lazy import to avoid transformers import at module level.
+    """
     from transformers import TextIteratorStreamer
 
     return TextIteratorStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True)

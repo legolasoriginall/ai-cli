@@ -18,7 +18,7 @@ MEMORY_FILE = Path(
 )
 
 
-def _load() -> list:
+def _load() -> list[dict]:
     if not MEMORY_FILE.exists():
         return []
     try:
@@ -28,14 +28,14 @@ def _load() -> list:
         return []
 
 
-def _save(items: list) -> None:
+def _save(items: list[dict]) -> None:
     MEMORY_FILE.parent.mkdir(parents=True, exist_ok=True)
     MEMORY_FILE.write_text(
         json.dumps(items, indent=2, ensure_ascii=False), encoding="utf-8"
     )
 
 
-def add(text: str, kind: str = "note", tags: list | None = None) -> dict:
+def add(text: str, kind: str = "note", tags: list[str] | None = None) -> dict:
     items = _load()
     entry = {
         "id": len(items) + 1,
@@ -48,11 +48,11 @@ def add(text: str, kind: str = "note", tags: list | None = None) -> dict:
     return entry
 
 
-def list_memories() -> list:
+def list_memories() -> list[dict]:
     return list(_load())
 
 
-def search(query: str, top_n: int = 5) -> list:
+def search(query: str, top_n: int = 5) -> list[dict]:
     """Simple keyword relevance over stored memories."""
     import re
     tokens = re.findall(r"[a-z0-9_]+", query.lower())
