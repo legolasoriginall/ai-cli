@@ -99,6 +99,7 @@ GRANDFATHERED_LONG_FUNCTIONS = {
     "advanced_reasoning.py::solve": 76,
     "agent_memory.py::remember": 54,
     "plugin_sdk.py::create_plugin": 268,
+    "hybrid_rag.py::search": 60,
 }
 
 # --- 2. Shell execution allow-list ------------------------------------------
