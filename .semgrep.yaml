@@ -1,0 +1,97 @@
+# Semgrep rules for ai-cli security sinks
+# Flags shell=True in subprocess.run and other dangerous patterns
+# Run: semgrep --config .semgrep.yaml --json .
+
+rules:
+  # --- shell=True in subprocess.run (potential command injection) ---
+  - id: ai-cli-shell-true-subprocess
+    message: >
+      shell=True in subprocess.run() allows arbitrary shell interpretation.
+      Model-generated commands should avoid shell=True; prefer a list form
+      (subprocess.run([cmd, arg1, arg2])) or run the command through the
+      safety gate (ai_helper.py guard). If shell=True is required, the
+      input must be fully sanitized and the site should carry a # nosec comment
+      with a documented reason.
+    severity: ERROR
+    languages: [python]
+    patterns:
+      - pattern: subprocess.run($ARG, shell=True, ...)
+    metadata:
+      category: security
+      confidence: HIGH
+      cwe: "CWE-78: OS Command Injection"
+      owasp: "A03:2021 - Injection"
+      subcategory: vuln
+      impact: HIGH
+      likelihood: MEDIUM
+
+  - id: ai-cli-shell-true-subprocess-popen
+    message: >
+      shell=True in subprocess.Popen() allows arbitrary shell interpretation.
+    severity: ERROR
+    languages: [python]
+    patterns:
+      - pattern: subprocess.Popen($ARG, shell=True, ...)
+    metadata:
+      category: security
+      confidence: HIGH
+      cwe: "CWE-78: OS Command Injection"
+      owasp: "A03:2021 - Injection"
+      subcategory: vuln
+      impact: HIGH
+      likelihood: MEDIUM
+
+  # --- eval() and exec() with untrusted input ---
+  - id: ai-cli-eval-exec
+    message: >
+      eval() / exec() executes arbitrary Python code. Model-generated or
+      user-controlled input must never reach eval()/exec().
+    severity: ERROR
+    languages: [python]
+    patterns:
+      - pattern: eval($ARG)
+      - pattern: exec($ARG)
+    metadata:
+      category: security
+      confidence: HIGH
+      cwe: "CWE-94: Code Injection"
+      owasp: "A03:2021 - Injection"
+      subcategory: vuln
+      impact: HIGH
+      likelihood: MEDIUM
+
+  # --- os.system() ---
+  - id: ai-cli-os-system
+    message: >
+      os.system() invokes the shell with the given string. Prefer
+      subprocess.run with a list form and the safety gate.
+    severity: ERROR
+    languages: [python]
+    patterns:
+      - pattern: os.system($ARG)
+    metadata:
+      category: security
+      confidence: HIGH
+      cwe: "CWE-78: OS Command Injection"
+      owasp: "A03:2021 - Injection"
+      subcategory: vuln
+      impact: HIGH
+      likelihood: MEDIUM
+
+  # --- shell=True via kwargs ---
+  - id: ai-cli-shell-true-kwargs
+    message: >
+      shell=True passed as a keyword argument. Flagged separately because
+      some linters miss this spelling.
+    severity: ERROR
+    languages: [python]
+    patterns:
+      - pattern: subprocess.run($X, shell=True)
+    metadata:
+      category: security
+      confidence: HIGH
+      cwe: "CWE-78: OS Command Injection"
+      owasp: "A03:2021 - Injection"
+      subcategory: vuln
+      impact: HIGH
+      likelihood: MEDIUM

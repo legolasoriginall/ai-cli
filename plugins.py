@@ -16,7 +16,6 @@ Usage:
 
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 # Ensure the autopilot module is importable for the safety gate
