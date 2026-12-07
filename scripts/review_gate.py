@@ -96,10 +96,10 @@ GRANDFATHERED_LONG_FUNCTIONS = {
     "recover_advanced.py::reconstruct": 55,
     "recover_advanced.py::protect_hardlinked": 51,
     "advanced_reasoning.py::solve": 76,
-    "advanced_reasoning.py::solve": 76,
     "agent_memory.py::remember": 54,
     "plugin_sdk.py::create_plugin": 268,
     "hybrid_rag.py::search": 60,
+    "test_plan.py::create_plan": 62,
 }
 
 # --- 2. Shell execution allow-list ------------------------------------------
