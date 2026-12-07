@@ -655,15 +655,11 @@ def tool_bg(state: State, body: str) -> str:
     JOB_DIR.mkdir(parents=True, exist_ok=True)
     job_id = f"job{len(JOBS) + 1}"
     log = JOB_DIR / f"{job_id}.log"
-    handle = log.open("wb")
-    try:
+    with log.open("wb") as handle:
         process = subprocess.Popen(
             shlex.split(command), stdout=handle,
             stderr=subprocess.STDOUT, cwd=state.cwd,
         )
-    except OSError as exc:
-        handle.close()
-        raise ValueError(f"bg failed: {exc}") from exc
     JOBS[job_id] = {"command": command, "process": process, "log": log}
     audit.record("shell", command, ok=True, meta={"source": "code-bg", "job": job_id})
     return f"Started {job_id}: {command} (inspect with /jobs or jobs tool)"

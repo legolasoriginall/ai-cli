@@ -372,15 +372,21 @@ skills_catalogue() {
     local cache_meta="$cache_dir/skills_catalogue.meta"
 
     # Compute a fingerprint of skill directories (mtimes of SKILL.md files).
-    local fingerprint=""
-    local skill_dir
-    for skill_dir in "$("$PYTHON" "$HELPER" skills dirs-raw 2>/dev/null || true)"; do
-        [[ -d "$skill_dir" ]] || continue
-        local f
-        for f in "$skill_dir"/*/SKILL.md; do
-            [[ -f "$f" ]] && fingerprint+="$(stat -c '%Y' "$f" 2>/dev/null || stat -f '%m' "$f" 2>/dev/null || echo 0)"
-        done
-    done
+    # Use Python for portable mtime reading (stat formats differ: GNU vs BSD).
+    local fingerprint
+    fingerprint="$("$PYTHON" - "$LIB_DIR" <<'PY' 2>/dev/null
+import sys, os, json
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import skills as sk
+mtimes = []
+for d in sk.skill_dirs():
+    for f in d.glob("*/SKILL.md"):
+        if f.is_file():
+            mtimes.append(str(int(f.stat().st_mtime)))
+print("".join(mtimes))
+PY
+)" || fingerprint=""
 
     # Check if cached catalogue is valid.
     if [[ -f "$cache_file" && -f "$cache_meta" ]]; then
