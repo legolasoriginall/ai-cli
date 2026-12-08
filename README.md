@@ -48,6 +48,35 @@ backup میگیرد (`ai recover <path>`). دستورات خطرناک قبل ا
 
 برای CI و اسکریپتها: `ai code --json "task"` یک JSON معتبر شامل رویدادهای `tool`، `final` و `error` چاپ میکند و `ai code --ndjson "task"` هر رویداد را در یک خط جداگانه پخش میکند. خروجی انسانی در این حالتها ساکت است و کد خروجی ۱ به معنای خطای مدل است.
 
+**مثال JSON:**
+```bash
+ai code --json "ایجاد یک فایل hello.py که Hello World چاپ کند"
+```
+خروجی:
+```json
+{"event":"tool","tool":"write","target":"hello.py","result":"Wrote 28 bytes to hello.py (backup saved)"}
+{"event":"tool","tool":"bash","target":"python3 hello.py","result":"Hello World\n[exit 0]"}
+{"event":"final","text":"Task complete. Created hello.py and verified it runs."}
+```
+
+**مثال NDJSON (برای streaming در CI):**
+```bash
+ai code --ndjson "ایجاد یک اسکریپت ساده" | while IFS= read -r line; do
+  echo "Event: $line"
+done
+```
+هر خط یک JSON معتبر است:
+```json
+{"event":"tool","tool":"write","target":"script.py","result":"Wrote 45 bytes..."}
+{"event":"tool","tool":"bash","target":"python3 script.py","result":"Output...\n[exit 0]"}
+{"event":"final","text":"Done."}
+```
+
+**پارسی در اسکریپت:**
+```bash
+ai code --json "task" | jq -r 'select(.event=="final") | .text'
+```
+
 عامل قبل از هر کار بهطور خودکار context را جمع میکند: انتهای جلسهٔ ذخیرهشده،
 خاطرات مرتبط، فهرست مهارتها و لیست `todo` را وارد پرامپت میکند — بنابراین
 `ai code --resume [name]` واقعاً continuity دارد. جلسه بعد از هر turn هم ذخیره
