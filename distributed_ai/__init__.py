@@ -19,6 +19,7 @@ from .inference import (
     InferenceResult,
     PipelineParallelModel,
 )
+from .webrtc import WebRTCSignalingServer, WebRTCSignal, WebRTCPeer, SignalingMessageType
 from .web_ui import WebUI
 from .node import DistributedAI
 
@@ -38,6 +39,10 @@ __all__ = [
     "ShardConfig",
     "InferenceResult",
     "PipelineParallelModel",
+    "WebRTCSignalingServer",
+    "WebRTCSignal",
+    "WebRTCPeer",
+    "SignalingMessageType",
     "WebUI",
     "DistributedAI",
 ]
