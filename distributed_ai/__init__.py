@@ -42,6 +42,7 @@ from .incentives import (
     verify_transaction,
 )
 from .webrtc import WebRTCSignalingServer, WebRTCSignal, WebRTCPeer, SignalingMessageType
+from .pwa import PWAConfig, PWAManager, PWAServer, generate_pwa_html
 from .web_ui import WebUI
 from .node import DistributedAI
 
@@ -83,6 +84,10 @@ __all__ = [
     "WebRTCSignal",
     "WebRTCPeer",
     "SignalingMessageType",
+    "PWAConfig",
+    "PWAManager",
+    "PWAServer",
+    "generate_pwa_html",
     "WebUI",
     "DistributedAI",
 ]
