@@ -58,6 +58,18 @@ from .federated import (
     save_federated_checkpoint,
     load_federated_checkpoint,
 )
+from .marketplace import (
+    ModelCategory,
+    ModelFormat,
+    LicenseType,
+    ModelMetadata,
+    ModelReview,
+    PurchaseRecord,
+    ModelSubscription,
+    ModelMarketplace,
+    MarketplaceSmartContract,
+    MarketplaceAPI,
+)
 from .encryption import (
     KeyManager,
     ModelEncryptor,
@@ -91,6 +103,29 @@ from .marketplace import (
     ModelMarketplace,
     MarketplaceSmartContract,
     MarketplaceAPI,
+)
+from .webrtc import WebRTCSignalingServer, WebRTCSignal, WebRTCPeer, SignalingMessageType
+from .pwa import PWAConfig, PWAManager, PWAServer, generate_pwa_html
+from .observability import (
+    LogLevel,
+    MetricType,
+    Metric,
+    TraceSpan,
+    HealthCheck,
+    MetricsCollector,
+    StructuredLogger,
+    Tracer,
+    HealthChecker,
+    ObservabilityManager,
+    instrument_async,
+    instrument_sync,
+    get_observability,
+    init_observability,
+    get_logger,
+    get_tracer,
+    get_metrics,
+    record_metric,
+    trace,
 )
 from .webrtc import WebRTCSignalingServer, WebRTCSignal, WebRTCPeer, SignalingMessageType
 from .pwa import PWAConfig, PWAManager, PWAServer, generate_pwa_html
@@ -164,6 +199,25 @@ __all__ = [
     "compute_gradient_diversity",
     "save_federated_checkpoint",
     "load_federated_checkpoint",
+    "LogLevel",
+    "MetricType",
+    "Metric",
+    "TraceSpan",
+    "HealthCheck",
+    "MetricsCollector",
+    "StructuredLogger",
+    "Tracer",
+    "HealthChecker",
+    "ObservabilityManager",
+    "instrument_async",
+    "instrument_sync",
+    "get_observability",
+    "init_observability",
+    "get_logger",
+    "get_tracer",
+    "get_metrics",
+    "record_metric",
+    "trace",
     "WebUI",
     "DistributedAI",
 ]
