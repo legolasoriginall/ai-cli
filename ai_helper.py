@@ -96,83 +96,63 @@ def _postprocess(text: str, payload: dict) -> str:
     return text
 
 
+def _provider_model_name(model: str, prefix: str, default: str) -> str:
+    """``ollama/qwen`` -> ``qwen``; bare provider name -> default model."""
+    if model.startswith(prefix):
+        return model.split("/", 1)[1]
+    return model or default
+
+
+def _generate_blockrun(model: str, payload: dict) -> str:
+    from blockrun_provider import DEFAULT_MODEL as BR_DEFAULT
+    from blockrun_provider import generate as br_generate
+
+    name = _provider_model_name(model, "blockrun/", BR_DEFAULT)
+    # blockrun does not support streaming yet
+    return br_generate(
+        payload.get("prompt", ""),
+        model=name or BR_DEFAULT,
+        system=payload.get("system", ""),
+        history=payload.get("history", ""),
+    )
+
+
+def _generate_local_http_provider(module_name: str, model: str, payload: dict,
+                                  stream_callback=None, default_name: str = "") -> str:
+    """Shared shape of the ollama/lmstudio providers (stream or one-shot)."""
+    import importlib
+
+    mod = importlib.import_module(module_name)
+    prefix = module_name.removesuffix("_provider") + "/"
+    common = {
+        "prompt": payload.get("prompt", ""),
+        "model": _provider_model_name(model, prefix, default_name),
+        "system": payload.get("system", ""),
+        "history": payload.get("history", ""),
+        "temperature": payload.get("temperature", 0.7),
+        "top_p": payload.get("top_p", 0.95),
+        "max_tokens": payload.get("max_new_tokens", 300),
+    }
+    if stream_callback:
+        return mod.generate_stream(**common, callback=stream_callback)
+    return mod.generate(**common, session=payload.get("session", ""))
+
+
 def _generate_cloud(model: str, payload: dict, stream_callback=None) -> str:
     """Generate with a cloud provider (no torch import needed).
-    
+
     If stream_callback is provided, it will be called with each token chunk.
     """
     provider = payload.get("provider") or ""
 
     if model.startswith("blockrun/") or provider == "blockrun":
-        from blockrun_provider import DEFAULT_MODEL as BR_DEFAULT
-        from blockrun_provider import generate as br_generate
-
-        name = model.split("/", 1)[1] if model.startswith("blockrun/") else (model or BR_DEFAULT)
-        # blockrun doesn't support streaming yet
-        return br_generate(
-            payload.get("prompt", ""),
-            model=name or BR_DEFAULT,
-            system=payload.get("system", ""),
-            history=payload.get("history", ""),
-        )
-
+        return _generate_blockrun(model, payload)
     if model.startswith("ollama/") or provider == "ollama":
-        if stream_callback:
-            from ollama_provider import generate_stream as ollama_stream
-
-            name = model.split("/", 1)[1] if model.startswith("ollama/") else (model or "qwen2.5:1.5b")
-            return ollama_stream(
-                payload.get("prompt", ""),
-                model=name,
-                system=payload.get("system", ""),
-                history=payload.get("history", ""),
-                temperature=payload.get("temperature", 0.7),
-                top_p=payload.get("top_p", 0.95),
-                max_tokens=payload.get("max_new_tokens", 300),
-                callback=stream_callback,
-            )
-        from ollama_provider import generate as ollama_generate
-
-        name = model.split("/", 1)[1] if model.startswith("ollama/") else (model or "qwen2.5:1.5b")
-        return ollama_generate(
-            payload.get("prompt", ""),
-            model=name,
-            system=payload.get("system", ""),
-            history=payload.get("history", ""),
-            session=payload.get("session", ""),
-            temperature=payload.get("temperature", 0.7),
-            top_p=payload.get("top_p", 0.95),
-            max_tokens=payload.get("max_new_tokens", 300),
-        )
-
+        return _generate_local_http_provider(
+            "ollama_provider", model, payload, stream_callback, "qwen2.5:1.5b")
     if model.startswith("lmstudio/") or provider == "lmstudio":
-        if stream_callback:
-            from lmstudio_provider import generate_stream as lms_stream
-
-            name = model.split("/", 1)[1] if model.startswith("lmstudio/") else (model or "qwen2.5-1.5b-instruct")
-            return lms_stream(
-                payload.get("prompt", ""),
-                model=name,
-                system=payload.get("system", ""),
-                history=payload.get("history", ""),
-                temperature=payload.get("temperature", 0.7),
-                top_p=payload.get("top_p", 0.95),
-                max_tokens=payload.get("max_new_tokens", 300),
-                callback=stream_callback,
-            )
-        from lmstudio_provider import generate as lms_generate
-
-        name = model.split("/", 1)[1] if model.startswith("lmstudio/") else (model or "qwen2.5-1.5b-instruct")
-        return lms_generate(
-            payload.get("prompt", ""),
-            model=name,
-            system=payload.get("system", ""),
-            history=payload.get("history", ""),
-            session=payload.get("session", ""),
-            temperature=payload.get("temperature", 0.7),
-            top_p=payload.get("top_p", 0.95),
-            max_tokens=payload.get("max_new_tokens", 300),
-        )
+        return _generate_local_http_provider(
+            "lmstudio_provider", model, payload, stream_callback, "qwen2.5-1.5b-instruct")
 
     from opencode_provider import generate as oc_generate
 
@@ -185,73 +165,84 @@ def _generate_cloud(model: str, payload: dict, stream_callback=None) -> str:
     )
 
 
-def _handle_generate(args: list) -> int:
+def _parse_generate_payload(args: list):
+    """Return (payload, None) or (None, exit_code) after printing the error."""
     if args and args[0].strip().startswith("{"):
         try:
             payload = json.loads(args[0])
         except ValueError as exc:
             print(f"Error: invalid JSON payload: {exc}", file=sys.stderr)
-            return 2
+            return None, 2
         payload = {k: v for k, v in payload.items() if k in PAYLOAD_KEYS}
     else:
         payload = _payload_from_args(args)
-
     payload.setdefault("max_new_tokens", 150)
     payload.setdefault("temperature", 0.7)
     payload.setdefault("top_p", 0.95)
-    model = str(payload.get("model") or "")
-    provider = str(payload.get("provider") or "")
-    stream = payload.get("stream", False)
+    return payload, None
 
+
+def _run_cloud_generate(model: str, provider: str, payload: dict, stream: bool) -> int | None:
+    """Cloud branches of _handle_generate; None means 'not a cloud request'."""
     def stream_callback(token: str):
         print(token, end="", flush=True)
 
-    if model.startswith("blockrun/") or model.startswith("opencode/") or provider in ("blockrun", "opencode"):
-        try:
-            if stream:
-                # OpenCode doesn't support streaming in this integration yet
-                print(_postprocess(_generate_cloud(model or provider, payload), payload))
-            else:
-                print(_postprocess(_generate_cloud(model or provider, payload), payload))
+    try:
+        if model.startswith("blockrun/") or model.startswith("opencode/") or provider in ("blockrun", "opencode"):
+            # OpenCode doesn't support streaming in this integration yet
+            print(_postprocess(_generate_cloud(model or provider, payload), payload))
             if stream:
                 print()
             return 0
-        except Exception as exc:  # noqa: BLE001
-            print(f"Error: {exc}", file=sys.stderr)
-            return 1
-
-    # Cloud providers with streaming support
-    if (model.startswith("ollama/") or model.startswith("lmstudio/") or
-        provider in ("ollama", "lmstudio")):
-        try:
-            stream_cb = stream_callback if stream else None
-            text = _generate_cloud(model or provider, payload, stream_callback=stream_cb)
+        # Cloud providers with streaming support
+        if (model.startswith("ollama/") or model.startswith("lmstudio/")
+                or provider in ("ollama", "lmstudio")):
+            text = _generate_cloud(
+                model or provider, payload,
+                stream_callback=stream_callback if stream else None)
             if stream:
                 print()
             else:
                 print(_postprocess(text, payload))
             return 0
-        except Exception as exc:  # noqa: BLE001
-            print(f"Error: {exc}", file=sys.stderr)
-            return 1
+    except Exception as exc:  # noqa: BLE001
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    return None
 
-    # Local provider: try the server/engine, then every discovered free
-    # provider in ranked order. The old code only tried OpenCode, so a machine
-    # without the CLI had no fallback at all even though BlockRun is keyless.
+
+def _run_local_generate(payload: dict, stream: bool) -> int:
+    """Local provider: try the server/engine, then free-provider failover.
+
+    The old code only tried OpenCode, so a machine without the CLI had no
+    fallback at all even though BlockRun is keyless.
+    """
     try:
-        if stream:
-            # Local streaming handled by engine
-            pass
+        # Local streaming handled by engine
         print(_postprocess(generate(payload), payload))
         return 0
     except Exception as exc:  # noqa: BLE001
         if not payload.get("failover", True):
             hint = ""
             if "not cached locally" in str(exc) or "not found" in str(exc).lower():
-                hint = _model_hint(payload.get("model", "Qwen/Qwen2.5-1.5B-Instruct"))
+                hint = _model_hint(payload.get("model", "Qwen/Qwen2.5-1.5b-Instruct"))
             print(_actionable_error(str(exc), hint), file=sys.stderr)
             return 1
         return _free_failover(payload, exc)
+
+
+def _handle_generate(args: list) -> int:
+    payload, error_code = _parse_generate_payload(args)
+    if payload is None:
+        return error_code
+    model = str(payload.get("model") or "")
+    provider = str(payload.get("provider") or "")
+    stream = payload.get("stream", False)
+
+    cloud_result = _run_cloud_generate(model, provider, payload, stream)
+    if cloud_result is not None:
+        return cloud_result
+    return _run_local_generate(payload, stream)
 
 
 def _free_failover(payload: dict, local_error: Exception) -> int:

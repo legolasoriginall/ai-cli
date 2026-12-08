@@ -9,14 +9,13 @@ import asyncio
 import base64
 import io
 import logging
-import os
-import tempfile
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Dict, List, Optional, Any, AsyncGenerator, Union
 from typing import BinaryIO
 import hashlib
+import time
 
 import aiohttp
 import aiofiles
@@ -138,26 +137,24 @@ class MediaProcessor:
             raise ImportError("Pillow required for image processing: pip install Pillow")
         
         # Load image
-        if isinstance(source, (str, Path)):
-            if source.startswith(("http://", "https://")):
-                # Download from URL
-                async with aiohttp.ClientSession() as session:
-                    async with aiohttp.ClientSession() as session:
-                        async with session.get(source) as resp:
-                            data = await resp.read()
-                            img = Image.open(io.BytesIO(data))
-                    file_path = None
-                else:
-                    file_path = str(source)
-                    img = Image.open(file_path)
-            elif isinstance(source, bytes):
-                img = Image.open(io.BytesIO(source))
-                file_path = None
-            elif isinstance(source, BinaryIO):
-                img = Image.open(source)
-                file_path = None
-            else:
-                raise ValueError(f"Unsupported image source type: {type(source)}")
+        if isinstance(source, str) and source.startswith(("http://", "https://")):
+            # Download from URL
+            async with aiohttp.ClientSession() as session:
+                async with session.get(source) as resp:
+                    data = await resp.read()
+            img = Image.open(io.BytesIO(data))
+            file_path = None
+        elif isinstance(source, (str, Path)):
+            file_path = str(source)
+            img = Image.open(file_path)
+        elif isinstance(source, bytes):
+            img = Image.open(io.BytesIO(source))
+            file_path = None
+        elif isinstance(source, BinaryIO):
+            img = Image.open(source)
+            file_path = None
+        else:
+            raise ValueError(f"Unsupported image source type: {type(source)}")
         
         # Get image info
         width, height = img.size
@@ -604,6 +601,24 @@ def infer_multimodal_sync(
 ) -> MultiModalResult:
     """Synchronous multi-modal inference"""
     return asyncio.run(quick_multimodal_infer(prompt, images, audio, videos, model, **kwargs))
+
+
+async def stream_infer_multimodal(
+    prompt: str,
+    images: List[Union[str, bytes, Path]] = None,
+    audio: List[Union[str, bytes, Path]] = None,
+    videos: List[Union[str, Path]] = None,
+    model: str = "llava:7b",
+    **kwargs
+) -> AsyncGenerator[MultiModalResult, None]:
+    """Streaming variant: yields the completed result once it is ready.
+
+    The underlying engine is not token-streaming today, so this is a
+    one-item async generator — callers can ``async for`` uniformly and
+    get a real stream later without API change.
+    """
+    result = await quick_multimodal_infer(prompt, images, audio, videos, model, **kwargs)
+    yield result
 
 
 # Image utilities

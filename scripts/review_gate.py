@@ -61,6 +61,14 @@ GRANDFATHERED_LONG_FUNCTIONS = {
     "autopilot.py::_unwrap_code": 56,
     "recover_advanced.py::reconstruct": 55,
     "recover_advanced.py::protect_hardlinked": 51,
+    # distributed_ai/ is an experimental subproject that is not shipped in
+    # the wheel. multimodal.py had a SyntaxError until it was fixed to make
+    # the gate able to parse it at all; these lengths became visible then
+    # and are frozen here so they can only shrink.
+    "distributed_ai/multimodal.py::load_image": 72,
+    "distributed_ai/multimodal.py::load_audio": 63,
+    "distributed_ai/multimodal.py::load_video": 82,
+    "distributed_ai/multimodal.py::infer": 79,
 }
 
 # --- 2. Shell execution allow-list ------------------------------------------

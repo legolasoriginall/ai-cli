@@ -47,6 +47,22 @@ def test_classify_maps_builtins_and_passes_through():
     assert errors.classify(err) is err
 
 
+def test_pentest_scope_error_is_structured_and_backcompat():
+    import pentest as pt
+
+    err = pt.ScopeError("refusing to scan 'x': nope", hint="init first",
+                        context={"host": "x", "reason": "nope"})
+    assert isinstance(err, RuntimeError)  # old except-clauses keep working
+    assert isinstance(err, errors.AiCliError)
+    assert err.code == errors.ErrorCode.SCOPE_ERROR
+    assert err.http_status == 403 and err.exit_code == 11
+    payload = err.to_dict()
+    assert payload["code"] == "scope_error"
+    assert payload["hint"] == "init first"
+    assert payload["context"]["host"] == "x"
+    assert "refusing" in str(err)
+
+
 def test_render_includes_hint_only_when_present():
     assert errors.ConfigError("bad").render() == "[config_invalid] bad"
     assert "Hint:" in errors.ConfigError("bad", hint="fix it").render()
@@ -76,6 +92,22 @@ def _status_and_body(fn):
             return resp.status, json.loads(resp.read().decode())
     except urllib.error.HTTPError as exc:
         return exc.code, json.loads(exc.read().decode())
+
+
+def test_rate_limit_buckets_are_pruned_when_stale(monkeypatch):
+    import time as time_mod
+
+    ai_server._rate_limit_buckets.clear()
+    ai_server._last_rate_limit_sweep = 0.0
+    monkeypatch.setattr(ai_server, "RATE_LIMIT_ENABLED", True)
+    monkeypatch.setattr(ai_server, "RATE_LIMIT_WINDOW", 60)
+    old = time_mod.time() - 3600
+    ai_server._rate_limit_buckets["203.0.113.1"] = [old]
+    ai_server._rate_limit_buckets["203.0.113.2"] = [time_mod.time()]
+    assert ai_server.rate_limit_allows("198.51.100.9") is True
+    assert "203.0.113.1" not in ai_server._rate_limit_buckets  # stale swept
+    assert "203.0.113.2" in ai_server._rate_limit_buckets  # fresh kept
+    ai_server._rate_limit_buckets.clear()
 
 
 def test_server_not_found_carries_code():

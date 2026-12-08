@@ -90,12 +90,34 @@ _rate_limit_buckets: dict[str, list[float]] = defaultdict(list)
 _rate_limit_lock = threading.Lock()
 
 
+_last_rate_limit_sweep = 0.0
+
+
+def _prune_stale_buckets(now: float) -> None:
+    """Drop IPs with no request inside the window. Caller holds the lock.
+
+    Without this the dict grows by one entry per client IP forever, even
+    though every bucket conceptually expires after RATE_LIMIT_WINDOW.
+    Sweeps at most once per window.
+    """
+    global _last_rate_limit_sweep
+    if now - _last_rate_limit_sweep < RATE_LIMIT_WINDOW:
+        return
+    _last_rate_limit_sweep = now
+    cutoff = now - RATE_LIMIT_WINDOW
+    stale = [ip for ip, bucket in _rate_limit_buckets.items()
+             if not bucket or bucket[-1] < cutoff]
+    for ip in stale:
+        del _rate_limit_buckets[ip]
+
+
 def rate_limit_allows(client_ip: str) -> bool:
     """Shared token-window check for the sync and async handlers."""
     if not RATE_LIMIT_ENABLED:
         return True
     now = time.time()
     with _rate_limit_lock:
+        _prune_stale_buckets(now)
         bucket = _rate_limit_buckets[client_ip]
         cutoff = now - RATE_LIMIT_WINDOW
         while bucket and bucket[0] < cutoff:
