@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# ai - thin wrapper that delegates to Python launcher
+set -euo pipefail
+
+AI_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+PYTHON="${AI_PYTHON:-python3}"
+
+# Source env.sh for backward compatibility (sets PYTHONPATH, etc.)
+AI_ENV_FILE="${AI_ENV_FILE:-}"
+AI_KB_PATH_PRESET="${AI_KB_PATH:-}"
+for candidate in \
+    "$AI_ENV_FILE" \
+    "$AI_SELF_DIR/env.sh" \
+    "$AI_SELF_DIR/../lib/ai/env.sh" \
+    "/usr/local/lib/ai/env.sh" \
+    "$HOME/.local/lib/ai/env.sh"; do
+    if [[ -n "$candidate" && -f "$candidate" ]]; then
+        # shellcheck disable=SC1090
+        source "$candidate"
+        break
+    fi
+done
+
+# Source checkout takes precedence over installed version
+if [[ -f "$AI_SELF_DIR/ai_launcher.py" && -z "${AI_CLI_USE_INSTALLED:-}" ]]; then
+    LAUNCHER="$AI_SELF_DIR/ai_launcher.py"
+elif [[ -f "$AI_SELF_DIR/../lib/ai/ai_launcher.py" ]]; then
+    LAUNCHER="$AI_SELF_DIR/../lib/ai/ai_launcher.py"
+elif [[ -f "/usr/local/lib/ai/ai_launcher.py" ]]; then
+    LAUNCHER="/usr/local/lib/ai/ai_launcher.py"
+elif [[ -f "$HOME/.local/lib/ai/ai_launcher.py" ]]; then
+    LAUNCHER="$HOME/.local/lib/ai/ai_launcher.py"
+else
+    echo "Error: ai_launcher.py not found. Run install.sh first." >&2
+    exit 1
+fi
+
+export AI_KB_PATH="${AI_KB_PATH:-$HOME/.local/share/ai-cli/help_index.json}"
+
+# Keep terminal clean
+export HF_HUB_DISABLE_PROGRESS_BARS="${HF_HUB_DISABLE_PROGRESS_BARS:-1}"
+export TRANSFORMERS_VERBOSITY="${TRANSFORMERS_VERBOSITY:-error}"
+export TOKENIZERS_PARALLELISM="${TOKENIZERS_PARALLELISM:-false}"
+
+exec "$PYTHON" "$LAUNCHER" "$@"
