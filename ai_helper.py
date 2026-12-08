@@ -623,14 +623,41 @@ def cmd_plugins(argv: list) -> int:
         if not items:
             print("No plugins. Add executables to ~/.ai-cli/tools/")
         for item in items:
-            print(f"  {item['name']} {item['args']}: {item['desc']}")
+            status = " [DISABLED]" if not item.get("enabled", True) else ""
+            err = f" ({item['error']})" if item.get("error") else ""
+            print(f"  {item['name']} {item['args']}: {item['desc']}{status}{err}")
+            if item.get("version") and item["version"] != "0.0.0":
+                print(f"    version: {item['version']}")
         return 0
     if action == "run":
         name = argv[1] if len(argv) > 1 else ""
         out, code = plug.run_plugin(name, argv[2:])
         print(out)
         return code
-    print("Usage: ai plugins [list|run] [name] [args...]", file=sys.stderr)
+    if action == "install":
+        if len(argv) < 2:
+            print("Usage: ai plugins install <path-to-plugin-dir> [--force]", file=sys.stderr)
+            return 2
+        force = "--force" in argv
+        source = Path(argv[1]).expanduser()
+        try:
+            dest = plug.install_plugin(source, force=force)
+        except FileExistsError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        except (ValueError, OSError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        print(f"Installed plugin to {dest}")
+        return 0
+    if action in ("remove", "uninstall", "rm"):
+        if len(argv) < 2:
+            print("Usage: ai plugins remove <name>", file=sys.stderr)
+            return 2
+        ok = plug.uninstall_plugin(argv[1])
+        print("Removed." if ok else f"No such plugin: {argv[1]}")
+        return 0 if ok else 1
+    print("Usage: ai plugins [list|run|install|remove] [name] [args...]", file=sys.stderr)
     return 1
 
 
