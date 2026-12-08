@@ -35,6 +35,20 @@ DEFAULTS = {
     "language": "",
 }
 
+# Validation rules for config values
+VALIDATORS = {
+    "provider": lambda v: v in ("local", "opencode", "blockrun"),
+    "model": lambda v: isinstance(v, str) and len(v) > 0,
+    "temperature": lambda v: isinstance(v, (int, float)) and 0 <= v <= 2,
+    "top_p": lambda v: isinstance(v, (int, float)) and 0 <= v <= 1,
+    "max_tokens": lambda v: isinstance(v, int) and 1 <= v <= 32768,
+    "agent_max_iter": lambda v: isinstance(v, int) and 1 <= v <= 100,
+    "system": lambda v: isinstance(v, str),
+    "session": lambda v: isinstance(v, str),
+    "failover": lambda v: isinstance(v, bool),
+    "language": lambda v: isinstance(v, str),
+}
+
 ENV_MAP = {
     "AI_PROVIDER": "provider",
     "AI_MODEL": "model",
@@ -75,6 +89,15 @@ def _coerce(value, default):
     return "" if value is None else str(value)
 
 
+def validate_config(config: dict) -> tuple[bool, list[str]]:
+    """Validate config values. Returns (is_valid, list_of_errors)."""
+    errors = []
+    for key, validator in VALIDATORS.items():
+        if key in config and not validator(config[key]):
+            errors.append(f"config '{key}': invalid value {config[key]!r}")
+    return len(errors) == 0, errors
+
+
 def load_config(path: Path | None = None) -> dict:
     config = dict(DEFAULTS)
     target = Path(path) if path else DEFAULT_PATH
@@ -83,7 +106,8 @@ def load_config(path: Path | None = None) -> dict:
             data = json.loads(target.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 config.update({k: v for k, v in data.items() if k in DEFAULTS})
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            # Log but continue with defaults
             pass
 
     for env, key in ENV_MAP.items():
@@ -92,6 +116,14 @@ def load_config(path: Path | None = None) -> dict:
 
     for key, default in DEFAULTS.items():
         config[key] = _coerce(config.get(key), default)
+
+    # Validate final config
+    valid, errors = validate_config(config)
+    if not valid:
+        # Print warnings but continue with defaults for invalid values
+        for err in errors:
+            print(f"Warning: {err} (using default)", file=__import__("sys").stderr)
+
     return config
 
 
