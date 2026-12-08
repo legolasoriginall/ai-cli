@@ -80,6 +80,18 @@ from .incentives import (
     sign_transaction,
     verify_transaction,
 )
+from .marketplace import (
+    ModelCategory,
+    ModelFormat,
+    LicenseType,
+    ModelMetadata,
+    ModelReview,
+    PurchaseRecord,
+    ModelSubscription,
+    ModelMarketplace,
+    MarketplaceSmartContract,
+    MarketplaceAPI,
+)
 from .webrtc import WebRTCSignalingServer, WebRTCSignal, WebRTCPeer, SignalingMessageType
 from .pwa import PWAConfig, PWAManager, PWAServer, generate_pwa_html
 from .web_ui import WebUI
@@ -119,6 +131,16 @@ __all__ = [
     "generate_keypair",
     "sign_transaction",
     "verify_transaction",
+    "ModelCategory",
+    "ModelFormat",
+    "LicenseType",
+    "ModelMetadata",
+    "ModelReview",
+    "PurchaseRecord",
+    "ModelSubscription",
+    "ModelMarketplace",
+    "MarketplaceSmartContract",
+    "MarketplaceAPI",
     "WebRTCSignalingServer",
     "WebRTCSignal",
     "WebRTCPeer",
