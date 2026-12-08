@@ -1,9 +1,12 @@
 version: '3.8'
 
+# GPU-enabled services (use this with Dockerfile)
 services:
   # Bootstrap node - first node in the network
   bootstrap:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: distributed-ai-bootstrap
     command: >
       python3 -m distributed_ai
@@ -18,13 +21,23 @@ services:
       - ./data/bootstrap:/data
     environment:
       - PYTHONUNBUFFERED=1
+      - NVIDIA_VISIBLE_DEVICES=all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     restart: unless-stopped
     networks:
       - distributed-ai-network
 
-  # Worker node 1
+  # Worker node 1 (runs shard 0)
   worker-1:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: distributed-ai-worker-1
     command: >
       python3 -m distributed_ai
@@ -39,14 +52,24 @@ services:
       - ./data/worker-1:/data
     environment:
       - PYTHONUNBUFFERED=1
+      - NVIDIA_VISIBLE_DEVICES=all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
     depends_on:
       - bootstrap
     networks:
       - distributed-ai-network
 
-  # Worker node 2
+  # Worker node 2 (runs shard 1)
   worker-2:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: distributed-ai-worker-2
     command: >
       python3 -m distributed_ai
@@ -61,6 +84,14 @@ services:
       - ./data/worker-2:/data
     environment:
       - PYTHONUNBUFFERED=1
+      - NVIDIA_VISIBLE_DEVICES=all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
     depends_on:
       - bootstrap
     networks:
@@ -68,7 +99,9 @@ services:
 
   # Coordinator node (optional, for managing model shards)
   coordinator:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: distributed-ai-coordinator
     command: >
       python3 -m distributed_ai
@@ -83,10 +116,112 @@ services:
       - ./data/coordinator:/data
     environment:
       - PYTHONUNBUFFERED=1
+      - NVIDIA_VISIBLE_DEVICES=all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
     depends_on:
       - bootstrap
     networks:
       - distributed-ai-network
+
+# CPU-only services (use this with Dockerfile.cpu)
+# Uncomment and comment out GPU services above for CPU-only deployment
+# services:
+#   bootstrap:
+#     build:
+#       context: .
+#       dockerfile: Dockerfile.cpu
+#     container_name: distributed-ai-bootstrap
+#     command: >
+#       python3 -m distributed_ai
+#       --role bootstrap
+#       --web-port 8080
+#       --model-dir /models
+#     ports:
+#       - "8080:8080"
+#       - "9000:9000"
+#     volumes:
+#       - ./models:/models
+#       - ./data/bootstrap:/data
+#     environment:
+#       - PYTHONUNBUFFERED=1
+#     restart: unless-stopped
+#     networks:
+#       - distributed-ai-network
+#
+#   worker-1:
+#     build:
+#       context: .
+#       dockerfile: Dockerfile.cpu
+#     container_name: distributed-ai-worker-1
+#     command: >
+#       python3 -m distributed_ai
+#       --role worker
+#       --bootstrap /ip4/bootstrap/tcp/9000/ws
+#       --web-port 8081
+#       --model-dir /models
+#     ports:
+#       - "8081:8081"
+#     volumes:
+#       - ./models:/models
+#       - ./data/worker-1:/data
+#     environment:
+#       - PYTHONUNBUFFERED=1
+#     depends_on:
+#       - bootstrap
+#     networks:
+#       - distributed-ai-network
+#
+#   worker-2:
+#     build:
+#       context: .
+#       dockerfile: Dockerfile.cpu
+#     container_name: distributed-ai-worker-2
+#     command: >
+#       python3 -m distributed_ai
+#       --role worker
+#       --bootstrap /ip4/bootstrap/tcp/9000/ws
+#       --web-port 8082
+#       --model-dir /models
+#     ports:
+#       - "8082:8082"
+#     volumes:
+#       - ./models:/models
+#       - ./data/worker-2:/data
+#     environment:
+#       - PYTHONUNBUFFERED=1
+#     depends_on:
+#       - bootstrap
+#     networks:
+#       - distributed-ai-network
+#
+#   coordinator:
+#     build:
+#       context: .
+#       dockerfile: Dockerfile.cpu
+#     container_name: distributed-ai-coordinator
+#     command: >
+#       python3 -m distributed_ai
+#       --role coordinator
+#       --bootstrap /ip4/bootstrap/tcp/9000/ws
+#       --web-port 8083
+#       --model-dir /models
+#     ports:
+#       - "8083:8083"
+#     volumes:
+#       - ./models:/models
+#       - ./data/coordinator:/data
+#     environment:
+#       - PYTHONUNBUFFERED=1
+#     depends_on:
+#       - bootstrap
+#     networks:
+#       - distributed-ai-network
 
 networks:
   distributed-ai-network:

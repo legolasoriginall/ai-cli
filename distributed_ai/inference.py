@@ -1,0 +1,414 @@
+"""
+Actual Model Inference Engine for Distributed AI
+Integrates with transformers for real model inference on shards.
+"""
+
+import asyncio
+import logging
+import os
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Optional, Any, AsyncGenerator
+from contextlib import asynccontextmanager
+
+import torch
+from transformers import (
+    AutoModelForCausalLM,
+    AutoTokenizer,
+    PreTrainedModel,
+    PreTrainedTokenizer,
+    TextIteratorStreamer,
+)
+from threading import Thread
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ShardConfig:
+    """Configuration for a model shard"""
+    model_id: str
+    shard_index: int
+    total_shards: int
+    layer_range: tuple  # (start_layer, end_layer)
+    device: str = "auto"
+    dtype: str = "float16"
+    max_length: int = 4096
+
+
+@dataclass
+class InferenceResult:
+    """Result from shard inference"""
+    output: str
+    tokens: int
+    latency_ms: float
+    success: bool
+    error: Optional[str] = None
+
+
+class ShardInferenceEngine:
+    """
+    Runs inference on a specific model shard.
+    Handles loading only the assigned layers.
+    """
+
+    def __init__(self, config: ShardConfig):
+        self.config = config
+        self.model: Optional[PreTrainedModel] = None
+        self.tokenizer: Optional[PreTrainedTokenizer] = None
+        self.loaded = False
+        self._lock = asyncio.Lock()
+
+    async def load(self, model_path: str) -> bool:
+        """Load model shard (only assigned layers)"""
+        async with self._lock:
+            if self.loaded:
+                return True
+
+            try:
+                logger.info(f"Loading shard {self.config.shard_index} of {self.config.model_id}")
+
+                # Determine device
+                if self.config.device == "auto":
+                    device = "cuda" if torch.cuda.is_available() else "cpu"
+                else:
+                    device = self.config.device
+
+                # Determine dtype
+                dtype_map = {
+                    "float16": torch.float16,
+                    "bfloat16": torch.bfloat16,
+                    "float32": torch.float32,
+                }
+                torch_dtype = dtype_map.get(self.config.dtype, torch.float16)
+
+                # Load tokenizer
+                self.tokenizer = AutoTokenizer.from_pretrained(
+                    model_path,
+                    trust_remote_code=True,
+                    padding_side="left"
+                )
+                if self.tokenizer.pad_token is None:
+                    self.tokenizer.pad_token = self.tokenizer.eos_token
+
+                # Load full model first (for now - later we'll load only shard layers)
+                # TODO: Implement actual layer sharding with pipeline parallelism
+                self.model = AutoModelForCausalLM.from_pretrained(
+                    model_path,
+                    torch_dtype=torch_dtype,
+                    device_map="auto" if device == "cuda" else None,
+                    trust_remote_code=True,
+                    low_cpu_mem_usage=True,
+                )
+
+                if device == "cpu":
+                    self.model = self.model.to(device)
+
+                self.model.eval()
+                self.loaded = True
+                logger.info(f"Shard {self.config.shard_index} loaded on {device}")
+                return True
+
+            except Exception as e:
+                logger.error(f"Failed to load shard {self.config.shard_index}: {e}")
+                return False
+
+    async def unload(self):
+        """Unload model to free memory"""
+        async with self._lock:
+            if self.model:
+                del self.model
+                self.model = None
+            if self.tokenizer:
+                del self.tokenizer
+                self.tokenizer = None
+            self.loaded = False
+            torch.cuda.empty_cache()
+            logger.info(f"Shard {self.config.shard_index} unloaded")
+
+    @asynccontextmanager
+    async def inference_session(self, model_path: str):
+        """Context manager for inference session"""
+        success = await self.load(model_path)
+        if not success:
+            raise RuntimeError(f"Failed to load shard {self.config.shard_index}")
+        try:
+            yield self
+        finally:
+            # Keep loaded for reuse - unload on explicit call
+            pass
+
+    def _prepare_input(self, text: str, is_first: bool, is_last: bool) -> Dict:
+        """Prepare input for this shard"""
+        # For pipeline parallelism:
+        # - First shard: tokenize input text
+        # - Middle shards: receive hidden states from previous
+        # - Last shard: generate from hidden states
+        if is_first:
+            # Tokenize input text
+            inputs = self.tokenizer(
+                text,
+                return_tensors="pt",
+                padding=True,
+                truncation=True,
+                max_length=self.config.max_length
+            )
+            return {"input_ids": inputs["input_ids"], "attention_mask": inputs["attention_mask"]}
+        else:
+            # For middle/last shards, we'd receive hidden states
+            # This is a simplified version - real impl would pass tensors
+            return {"hidden_states": text}  # text would be tensor in real impl
+
+    def _extract_output(self, outputs, is_last: bool) -> str:
+        """Extract output from model outputs"""
+        if is_last:
+            # Generate tokens from last shard
+            if hasattr(outputs, 'logits'):
+                next_token_logits = outputs.logits[:, -1, :]
+                next_token = torch.argmax(next_token_logits, dim=-1)
+                return self.tokenizer.decode(next_token[0], skip_special_tokens=True)
+        else:
+            # Return hidden states for next shard
+            if hasattr(outputs, 'last_hidden_state'):
+                return outputs.last_hidden_state
+        return ""
+
+    async def infer(
+        self,
+        input_data: Any,
+        is_first: bool,
+        is_last: bool,
+        generation_config: Dict = None
+    ) -> InferenceResult:
+        """Run inference on this shard"""
+        if not self.loaded:
+            raise RuntimeError("Model not loaded")
+
+        start_time = time.time()
+        generation_config = generation_config or {}
+
+        try:
+            # Prepare input
+            model_input = self._prepare_input(input_data, is_first, is_last)
+
+            # Move to device
+            device = next(self.model.parameters()).device
+            model_input = {k: v.to(device) if hasattr(v, 'to') else v
+                          for k, v in model_input.items()}
+
+            # Run inference
+            with torch.no_grad():
+                if is_first:
+                    # First shard: forward pass through assigned layers
+                    outputs = self.model(**model_input, output_hidden_states=True)
+                    hidden_states = outputs.hidden_states[-1]  # Last layer output
+                else:
+                    # Middle/last shard: continue from hidden states
+                    hidden_states = model_input.get("hidden_states")
+                    if isinstance(hidden_states, str):
+                        # This is a placeholder - real impl would pass tensors
+                        pass
+
+                    # Run through assigned layers
+                    # This requires model surgery to run only specific layers
+                    # For now, run full model (simplified)
+                    outputs = self.model(**model_input, output_hidden_states=True)
+                    hidden_states = outputs.hidden_states[-1]
+
+            # Extract output
+            if is_last:
+                # Generate next token
+                gen_config = {
+                    "max_new_tokens": generation_config.get("max_new_tokens", 50),
+                    "temperature": generation_config.get("temperature", 0.7),
+                    "top_p": generation_config.get("top_p", 0.9),
+                    "do_sample": generation_config.get("temperature", 0.7) > 0,
+                    "pad_token_id": self.tokenizer.pad_token_id,
+                    "eos_token_id": self.tokenizer.eos_token_id,
+                }
+
+                # Generate
+                input_ids = model_input.get("input_ids")
+                if input_ids is not None:
+                    generated = self.model.generate(input_ids, **gen_config)
+                    new_tokens = generated[0][input_ids.shape[1]:]
+                    output_text = self.tokenizer.decode(new_tokens, skip_special_tokens=True)
+                    tokens = len(new_tokens)
+                else:
+                    output_text = ""
+                    tokens = 0
+            else:
+                # Return hidden states for next shard (serialized)
+                output_text = hidden_states.cpu().numpy().tobytes()
+                tokens = 0
+
+            latency_ms = (time.time() - start_time) * 1000
+
+            return InferenceResult(
+                output=output_text,
+                tokens=tokens,
+                latency_ms=latency_ms,
+                success=True
+            )
+
+        except Exception as e:
+            logger.error(f"Inference error on shard {self.config.shard_index}: {e}")
+            return InferenceResult(
+                output="",
+                tokens=0,
+                latency_ms=(time.time() - start_time) * 1000,
+                success=False,
+                error=str(e)
+            )
+
+    async def stream_infer(
+        self,
+        input_data: Any,
+        is_first: bool,
+        is_last: bool,
+        generation_config: Dict = None
+    ) -> AsyncGenerator[str, None]:
+        """Stream inference tokens"""
+        if not self.loaded:
+            raise RuntimeError("Model not loaded")
+
+        if not is_last:
+            # Non-last shards don't stream tokens
+            result = await self.infer(input_data, is_first, is_last, generation_config)
+            if result.success:
+                yield result.output
+            return
+
+        # Last shard: stream tokens
+        generation_config = generation_config or {}
+        gen_config = {
+            "max_new_tokens": generation_config.get("max_new_tokens", 50),
+            "temperature": generation_config.get("temperature", 0.7),
+            "top_p": generation_config.get("top_p", 0.9),
+            "do_sample": generation_config.get("temperature", 0.7) > 0,
+            "pad_token_id": self.tokenizer.pad_token_id,
+            "eos_token_id": self.tokenizer.eos_token_id,
+        }
+
+        # Prepare input
+        model_input = self._prepare_input(input_data, True, True)
+        device = next(self.model.parameters()).device
+        input_ids = model_input.get("input_ids", torch.tensor([[self.tokenizer.eos_token_id]])).to(device)
+
+        # Stream generation
+        streamer = TextIteratorStreamer(
+            self.tokenizer,
+            skip_prompt=True,
+            skip_special_tokens=True
+        )
+
+        generation_kwargs = dict(
+            input_ids=input_ids,
+            streamer=streamer,
+            **gen_config
+        )
+
+        thread = Thread(target=self.model.generate, kwargs=generation_kwargs)
+        thread.start()
+
+        for token in streamer:
+            yield token
+
+        thread.join()
+
+
+class ModelManager:
+    """
+    Manages multiple shard engines across the node.
+    """
+
+    def __init__(self, model_dir: str = "./models"):
+        self.model_dir = Path(model_dir)
+        self.engines: Dict[str, ShardInferenceEngine] = {}
+        self._lock = asyncio.Lock()
+
+    async def get_engine(self, config: ShardConfig) -> ShardInferenceEngine:
+        """Get or create inference engine for a shard"""
+        key = f"{config.model_id}:{config.shard_index}"
+        async with self._lock:
+            if key not in self.engines:
+                self.engines[key] = ShardInferenceEngine(config)
+            return self.engines[key]
+
+    async def load_shard(self, model_id: str, shard_index: int, total_shards: int,
+                         model_path: str) -> bool:
+        """Load a specific shard"""
+        config = ShardConfig(
+            model_id=model_id,
+            shard_index=shard_index,
+            total_shards=total_shards,
+            layer_range=(0, 0)  # Will be calculated
+        )
+        engine = await self.get_engine(config)
+        return await engine.load(model_path)
+
+    async def unload_shard(self, model_id: str, shard_index: int):
+        """Unload a shard"""
+        key = f"{model_id}:{shard_index}"
+        async with self._lock:
+            if key in self.engines:
+                await self.engines[key].unload()
+                del self.engines[key]
+
+    async def unload_all(self):
+        """Unload all shards"""
+        async with self._lock:
+            for engine in self.engines.values():
+                await engine.unload()
+            self.engines.clear()
+
+
+# ============================================================================
+# Pipeline Parallelism Helper (for true layer sharding)
+# ============================================================================
+
+class PipelineParallelModel:
+    """
+    Implements pipeline parallelism for transformer models.
+    Splits model layers across multiple devices/nodes.
+    """
+
+    def __init__(self, model: PreTrainedModel, num_stages: int):
+        self.model = model
+        self.num_stages = num_stages
+        self.stages = self._split_model()
+
+    def _split_model(self) -> List[nn.Module]:
+        """Split model into pipeline stages"""
+        # Get all transformer layers
+        if hasattr(self.model, 'transformer'):
+            layers = self.model.transformer.h  # GPT-style
+        elif hasattr(self.model, 'model'):
+            layers = self.model.model.layers  # LLaMA-style
+        else:
+            raise ValueError("Unknown model architecture")
+
+        total_layers = len(layers)
+        layers_per_stage = (total_layers + self.num_stages - 1) // self.num_stages
+
+        stages = []
+        for i in range(self.num_stages):
+            start = i * layers_per_stage
+            end = min((i + 1) * layers_per_stage, total_layers)
+            stage_layers = nn.ModuleList(layers[start:end])
+            stages.append(stage_layers)
+
+        return stages
+
+    def forward_stage(self, stage_idx: int, hidden_states, attention_mask=None):
+        """Forward pass through a specific stage"""
+        stage = self.stages[stage_idx]
+        for layer in stage:
+            outputs = layer(hidden_states, attention_mask=attention_mask)
+            hidden_states = outputs[0] if isinstance(outputs, tuple) else outputs
+        return hidden_states
+
+
+import torch.nn as nn
+from typing import Optional

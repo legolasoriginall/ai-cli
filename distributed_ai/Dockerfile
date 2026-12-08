@@ -1,16 +1,17 @@
 # Distributed AI Network - Dockerfile
-# Multi-stage build for minimal production image
+# Multi-stage build with CUDA support for ML inference
 
 # Build stage
 FROM python:3.11-slim as builder
 
 WORKDIR /app
 
-# Install system dependencies
+# Install system dependencies for building ML packages
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     g++ \
     libpq-dev \
+    cmake \
     && rm -rf /var/lib/apt/lists/*
 
 # Create virtual environment
@@ -22,14 +23,19 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
-# Production stage
-FROM python:3.11-slim as production
+# Production stage with CUDA support
+FROM nvidia/cuda:12.2-runtime-ubuntu22.04 as production
 
 WORKDIR /app
 
 # Install runtime dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq5 \
+    libglib2.0-0 \
+    libsm6 \
+    libxext6 \
+    libxrender-dev \
+    libgl1-mesa-glx \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy virtual environment from builder

@@ -12,6 +12,13 @@ A decentralized AI inference network that:
 from .network import P2PNetwork, NodeRole, NodeInfo, ModelShard
 from .sharding import ModelSharder, ModelRegistry
 from .coordinator import InferenceCoordinator, InferenceRequest, InferenceResponse
+from .inference import (
+    ShardInferenceEngine,
+    ModelManager,
+    ShardConfig,
+    InferenceResult,
+    PipelineParallelModel,
+)
 from .web_ui import WebUI
 from .node import DistributedAI
 
@@ -26,6 +33,11 @@ __all__ = [
     "InferenceCoordinator",
     "InferenceRequest",
     "InferenceResponse",
+    "ShardInferenceEngine",
+    "ModelManager",
+    "ShardConfig",
+    "InferenceResult",
+    "PipelineParallelModel",
     "WebUI",
     "DistributedAI",
 ]

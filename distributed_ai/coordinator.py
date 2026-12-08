@@ -8,32 +8,15 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set, Any
 
-from .network import P2PNetwork, InferenceRequest, InferenceResponse
+from .network import P2PNetwork
 from .sharding import ModelRegistry
-
-
-@dataclass
-class InferenceRequest:
-    request_id: str
-    model_id: str
-    prompt: str
-    params: Dict[str, Any]
-    requester_id: str
-    timestamp: float
-    route: List[str] = field(default_factory=list)
-    priority: int = 1
-
-
-@dataclass
-class InferenceResponse:
-    request_id: str
-    model_id: str
-    text: str
-    tokens_generated: int
-    latency_ms: float
-    nodes_involved: List[str]
-    success: bool
-    error: Optional[str] = None
+from .inference import (
+    InferenceRequest,
+    InferenceResponse,
+    ShardInferenceEngine,
+    ModelManager,
+    ShardConfig,
+)
 
 
 class InferenceCoordinator:
@@ -41,12 +24,16 @@ class InferenceCoordinator:
     Coordinates distributed inference across shards.
     """
 
-    def __init__(self, network: "P2PNetwork", registry: "ModelRegistry", node_id: str):
+    def __init__(self, network: "P2PNetwork", registry: "ModelRegistry", node_id: str, model_dir: str = "./models"):
         self.network = network
         self.registry = registry
         self.node_id = node_id
         self.pending_requests: Dict[str, asyncio.Future] = {}
         self.active_inferences: Dict[str, InferenceRequest] = {}
+
+        # Local inference engine for shards this node runs
+        self.model_manager = ModelManager()
+        self.local_engines: Dict[str, ShardInferenceEngine] = {}
 
         # Register handlers
         network.on("inference_request", self._handle_inference_request)
@@ -186,10 +173,53 @@ class InferenceCoordinator:
             })
 
     async def _execute_local_shard(self, payload: dict) -> dict:
-        """Execute a shard locally (placeholder for actual model execution)"""
+        """Execute a shard locally using actual model inference"""
+        model_id = payload.get("model_id")
+        shard_index = payload.get("shard_index")
+        input_data = payload.get("input")
+        params = payload.get("params", {})
+        is_first = payload.get("is_first", False)
+        is_last = payload.get("is_last", False)
+
+        # Get or create engine for this shard
+        engine_key = f"{model_id}:{shard_index}"
+        if engine_key not in self.local_engines:
+            # Create engine config
+            from .inference import ShardConfig
+            config = ShardConfig(
+                model_id=model_id,
+                shard_index=shard_index,
+                total_shards=payload.get("total_shards", 1),
+                layer_range=(0, 0)  # Will be calculated
+            )
+            engine = ShardInferenceEngine(config)
+            self.local_engines[engine_key] = engine
+
+            # Load model
+            model_path = f"./models/{model_id}"
+            loaded = await engine.load(model_path)
+            if not loaded:
+                raise RuntimeError(f"Failed to load shard {shard_index} for {model_id}")
+
+        engine = self.local_engines[engine_key]
+
+        # Run inference
+        is_first = payload.get("is_first", False)
+        is_last = payload.get("is_last", False)
+        generation_config = payload.get("params", {})
+
+        result = await engine.infer(
+            input_data=payload.get("input"),
+            is_first=is_first,
+            is_last=is_last,
+            generation_config=payload.get("params", {})
+        )
+
         return {
-            "output": f"[Shard {payload['shard_index']}] {payload['input']}",
-            "tokens": len(payload['input'].split())
+            "output": result.output,
+            "tokens": result.tokens,
+            "success": result.success,
+            "error": result.error
         }
 
     async def _handle_inference_response(self, data: dict, sender):

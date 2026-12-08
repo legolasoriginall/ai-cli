@@ -8,10 +8,11 @@ psutil>=5.9.0
 # multiaddr>=0.0.9
 
 # ML dependencies (for actual model inference)
-# torch>=2.0.0
-# transformers>=4.30.0
-# accelerate>=0.20.0
+torch>=2.0.0
+transformers>=4.30.0
+accelerate>=0.20.0
+safetensors>=0.3.0
 
 # For model serving
-# fastapi>=0.100.0
-# uvicorn>=0.23.0
+fastapi>=0.100.0
+uvicorn>=0.23.0
