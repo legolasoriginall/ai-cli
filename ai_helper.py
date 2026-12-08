@@ -27,29 +27,9 @@ start). All chat/agent bookkeeping therefore costs only ~0.2s per call.
 
 import json
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
-
-
-def _actionable_error(base: str, hint: str = "") -> str:
-    """Format an error with an actionable hint."""
-    if hint:
-        return f"Error: {base}\nHint: {hint}"
-    return f"Error: {base}"
-
-
-def _permission_hint(path: str, kind: str) -> str:
-    return f"Run: ai grant {path} {kind}"
-
-
-def _scope_hint(host: str) -> str:
-    return f"Run: ai pentest init --host {host} --by 'Your Name (reason)'"
-
-
-def _model_hint(model: str) -> str:
-    return f"Try: ai free --list --refresh  or  ai --provider local -m {model}"
 
 from ai_client import generate, is_ready, is_running
 from ai_utils import compose_prompt, extract_bash_command
@@ -87,7 +67,7 @@ def _payload_from_args(args: list) -> dict:
         "top_p": num(padded[6], float, 0.95),
         "model": padded[7],
         "session": padded[8],
-        "failover": padded[9] not in ("0", "false", "False"),
+        "failover": padded[9] in ("1", "true", "True"),
     }
 
 
@@ -97,82 +77,18 @@ def _postprocess(text: str, payload: dict) -> str:
     return text
 
 
-def _generate_cloud(model: str, payload: dict, stream_callback=None) -> str:
-    """Generate with a cloud provider (no torch import needed).
-    
-    If stream_callback is provided, it will be called with each token chunk.
-    """
-    provider = payload.get("provider") or ""
-
-    if model.startswith("blockrun/") or provider == "blockrun":
+def _generate_cloud(model: str, payload: dict) -> str:
+    """Generate with a cloud provider (no torch import needed)."""
+    if model.startswith("blockrun/") or payload.get("provider") == "blockrun":
         from blockrun_provider import DEFAULT_MODEL as BR_DEFAULT
         from blockrun_provider import generate as br_generate
 
         name = model.split("/", 1)[1] if model.startswith("blockrun/") else (model or BR_DEFAULT)
-        # blockrun doesn't support streaming yet
         return br_generate(
             payload.get("prompt", ""),
             model=name or BR_DEFAULT,
             system=payload.get("system", ""),
             history=payload.get("history", ""),
-        )
-
-    if model.startswith("ollama/") or provider == "ollama":
-        if stream_callback:
-            from ollama_provider import generate_stream as ollama_stream
-
-            name = model.split("/", 1)[1] if model.startswith("ollama/") else (model or "qwen2.5:1.5b")
-            return ollama_stream(
-                payload.get("prompt", ""),
-                model=name,
-                system=payload.get("system", ""),
-                history=payload.get("history", ""),
-                temperature=payload.get("temperature", 0.7),
-                top_p=payload.get("top_p", 0.95),
-                max_tokens=payload.get("max_new_tokens", 300),
-                callback=stream_callback,
-            )
-        from ollama_provider import generate as ollama_generate
-
-        name = model.split("/", 1)[1] if model.startswith("ollama/") else (model or "qwen2.5:1.5b")
-        return ollama_generate(
-            payload.get("prompt", ""),
-            model=name,
-            system=payload.get("system", ""),
-            history=payload.get("history", ""),
-            session=payload.get("session", ""),
-            temperature=payload.get("temperature", 0.7),
-            top_p=payload.get("top_p", 0.95),
-            max_tokens=payload.get("max_new_tokens", 300),
-        )
-
-    if model.startswith("lmstudio/") or provider == "lmstudio":
-        if stream_callback:
-            from lmstudio_provider import generate_stream as lms_stream
-
-            name = model.split("/", 1)[1] if model.startswith("lmstudio/") else (model or "qwen2.5-1.5b-instruct")
-            return lms_stream(
-                payload.get("prompt", ""),
-                model=name,
-                system=payload.get("system", ""),
-                history=payload.get("history", ""),
-                temperature=payload.get("temperature", 0.7),
-                top_p=payload.get("top_p", 0.95),
-                max_tokens=payload.get("max_new_tokens", 300),
-                callback=stream_callback,
-            )
-        from lmstudio_provider import generate as lms_generate
-
-        name = model.split("/", 1)[1] if model.startswith("lmstudio/") else (model or "qwen2.5-1.5b-instruct")
-        return lms_generate(
-            payload.get("prompt", ""),
-            model=name,
-            system=payload.get("system", ""),
-            history=payload.get("history", ""),
-            session=payload.get("session", ""),
-            temperature=payload.get("temperature", 0.7),
-            top_p=payload.get("top_p", 0.95),
-            max_tokens=payload.get("max_new_tokens", 300),
         )
 
     from opencode_provider import generate as oc_generate
@@ -202,35 +118,10 @@ def _handle_generate(args: list) -> int:
     payload.setdefault("top_p", 0.95)
     model = str(payload.get("model") or "")
     provider = str(payload.get("provider") or "")
-    stream = payload.get("stream", False)
-
-    def stream_callback(token: str):
-        print(token, end="", flush=True)
 
     if model.startswith("blockrun/") or model.startswith("opencode/") or provider in ("blockrun", "opencode"):
         try:
-            if stream:
-                # OpenCode doesn't support streaming in this integration yet
-                print(_postprocess(_generate_cloud(model or provider, payload), payload))
-            else:
-                print(_postprocess(_generate_cloud(model or provider, payload), payload))
-            if stream:
-                print()
-            return 0
-        except Exception as exc:  # noqa: BLE001
-            print(f"Error: {exc}", file=sys.stderr)
-            return 1
-
-    # Cloud providers with streaming support
-    if (model.startswith("ollama/") or model.startswith("lmstudio/") or
-        provider in ("ollama", "lmstudio")):
-        try:
-            stream_cb = stream_callback if stream else None
-            text = _generate_cloud(model or provider, payload, stream_callback=stream_cb)
-            if stream:
-                print()
-            else:
-                print(_postprocess(text, payload))
+            print(_postprocess(_generate_cloud(model or provider, payload), payload))
             return 0
         except Exception as exc:  # noqa: BLE001
             print(f"Error: {exc}", file=sys.stderr)
@@ -240,17 +131,11 @@ def _handle_generate(args: list) -> int:
     # provider in ranked order. The old code only tried OpenCode, so a machine
     # without the CLI had no fallback at all even though BlockRun is keyless.
     try:
-        if stream:
-            # Local streaming handled by engine
-            pass
         print(_postprocess(generate(payload), payload))
         return 0
     except Exception as exc:  # noqa: BLE001
         if not payload.get("failover", True):
-            hint = ""
-            if "not cached locally" in str(exc) or "not found" in str(exc).lower():
-                hint = _model_hint(payload.get("model", "Qwen/Qwen2.5-1.5B-Instruct"))
-            print(_actionable_error(str(exc), hint), file=sys.stderr)
+            print(f"Error: {exc}", file=sys.stderr)
             return 1
         return _free_failover(payload, exc)
 
@@ -405,8 +290,7 @@ def _wifi_audit(rest: list) -> int:
     try:
         report = wp.audit(network, wp.Scope.load())
     except wp.ScopeError as exc:
-        hint = _scope_hint(network.ssid or network.bssid)
-        print(_actionable_error(f"REFUSED: {exc}", hint), file=sys.stderr)
+        print(f"REFUSED: {exc}", file=sys.stderr)
         return 3
     fmt = _flag_value(rest, "--format", "text")
     if fmt == "json":
@@ -698,8 +582,7 @@ def cmd_explain(argv: list) -> int:
         code = exc.code if isinstance(exc.code, int) else 1
         return code or 1
     except Exception as exc:  # noqa: BLE001
-        hint = _model_hint(local_model)
-        print(_actionable_error(str(exc), hint), file=sys.stderr)
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
 
 
@@ -740,41 +623,14 @@ def cmd_plugins(argv: list) -> int:
         if not items:
             print("No plugins. Add executables to ~/.ai-cli/tools/")
         for item in items:
-            status = " [DISABLED]" if not item.get("enabled", True) else ""
-            err = f" ({item['error']})" if item.get("error") else ""
-            print(f"  {item['name']} {item['args']}: {item['desc']}{status}{err}")
-            if item.get("version") and item["version"] != "0.0.0":
-                print(f"    version: {item['version']}")
+            print(f"  {item['name']} {item['args']}: {item['desc']}")
         return 0
     if action == "run":
         name = argv[1] if len(argv) > 1 else ""
         out, code = plug.run_plugin(name, argv[2:])
         print(out)
         return code
-    if action == "install":
-        if len(argv) < 2:
-            print("Usage: ai plugins install <path-to-plugin-dir> [--force]", file=sys.stderr)
-            return 2
-        force = "--force" in argv
-        source = Path(argv[1]).expanduser()
-        try:
-            dest = plug.install_plugin(source, force=force)
-        except FileExistsError as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            return 1
-        except (ValueError, OSError) as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            return 1
-        print(f"Installed plugin to {dest}")
-        return 0
-    if action in ("remove", "uninstall", "rm"):
-        if len(argv) < 2:
-            print("Usage: ai plugins remove <name>", file=sys.stderr)
-            return 2
-        ok = plug.uninstall_plugin(argv[1])
-        print("Removed." if ok else f"No such plugin: {argv[1]}")
-        return 0 if ok else 1
-    print("Usage: ai plugins [list|run|install|remove] [name] [args...]", file=sys.stderr)
+    print("Usage: ai plugins [list|run] [name] [args...]", file=sys.stderr)
     return 1
 
 
@@ -1193,7 +1049,12 @@ def _report_path(base, index: int, total: int, report) -> object:
     """
     if total == 1:
         return base
-    safe = "".join(ch if ch.isalnum() or ch in ".-" else "_" for ch in str(report.target))
+    _target = str(report.target)
+    _is_ip = all(c.isdigit() or c == "." for c in _target) and "." in _target
+    safe = "".join(
+        ch if (ch.isalnum() or ch == "-" or (ch == "." and _is_ip)) else "_"
+        for ch in _target
+    )
     suffix = base.suffix or ".txt"
     stem = base.name[: -len(base.suffix)] if base.suffix else base.name
     return base.with_name(f"{stem}-{index:02d}-{safe}{suffix}")
@@ -1614,167 +1475,5 @@ def main(argv=None) -> int:
     return 2
 
 
-# ---------------------------------------------------------------------------
-# Entry points for Python launcher (ai_launcher.py)
-# ---------------------------------------------------------------------------
-
-def code_agent_entry(task: str, opts: dict, resume: str, lib_dir: str) -> int:
-    """Entry point for `ai code` / `ai run`."""
-    import code_agent
-    generate = code_agent.build_generator(
-        str(Path(lib_dir) / "ai_helper.py"), sys.executable
-    )
-    return code_agent.run_code_agent(
-        generate,
-        task=task,
-        model=opts.get("model"),
-        provider=opts.get("provider"),
-        yes=opts.get("yes", False),
-        max_iter=opts.get("agent_max_iter", 12),
-        resume=resume,
-        short=opts.get("short", False),
-        fmt="json" if opts.get("json") else ("ndjson" if opts.get("ndjson") else ""),
-    )
-
-
-def chat_entry(opts: dict) -> int:
-    """Entry point for `ai chat`."""
-    import ai_engine
-    from ai_client import is_ready, is_running
-
-    def start_server_if_needed() -> bool:
-        if is_ready():
-            return True
-        if is_running():
-            print("Waiting for the model server to finish loading ...", file=sys.stderr)
-        else:
-            print("Starting the local model server (the first load can take a while) ...", file=sys.stderr)
-            import subprocess
-            subprocess.Popen([
-                sys.executable, str(Path(__file__).parent / "ai_server.py"),
-                "--model", opts.get("model", "Qwen/Qwen2.5-1.5B-Instruct"),
-                "--port", os.environ.get("AI_SERVER_PORT", "8787")
-            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for _ in range(150):
-            time.sleep(2)
-            if is_ready():
-                return True
-        print("Warning: model server did not become ready; using one-shot mode.", file=sys.stderr)
-        return False
-
-    start_server_if_needed()
-    return _run_chat("", opts)
-
-
-def _run_chat(history: str, opts: dict) -> int:
-    name = opts.get("session", "default")
-    print(f"ai chat — Ctrl+C or Ctrl+D to exit. Session: {name}")
-    max_tokens = opts.get("max_tokens", 300)
-    system = opts.get("system", "")
-    while True:
-        try:
-            user_input = input("You: ").strip()
-        except (EOFError, KeyboardInterrupt):
-            print()
-            break
-        if not user_input:
-            continue
-        if user_input in ("/exit", "/quit"):
-            break
-        print("AI: ", end="", flush=True)
-        from ai_config import load_config
-        config = load_config()
-        model = opts.get("model") or config.get("model", "Qwen/Qwen2.5-1.5B-Instruct")
-        provider = opts.get("provider") or config.get("provider", "local")
-        if provider in ("opencode", "blockrun") or model.startswith(("opencode/", "blockrun/")):
-            from opencode_provider import generate as oc_generate
-            response = oc_generate(user_input, model=model, system=system, history=history)
-        else:
-            from ai_engine import batch_generate_with_timeout
-            response = batch_generate_with_timeout(model, user_input, max_tokens, 0.7, 0.95, 120)
-        print(response)
-        history += f"User: {user_input}\nAssistant: {response}\n"
-        from session import save_session
-        save_session(name, history)
-    print(f"Session saved as '{name}' (resume with: ai --resume {name}).")
-    return 0
-
-
-def agent_entry(task: str, opts: dict, lib_dir: str) -> int:
-    """Entry point for `ai agent`."""
-    if not task:
-        print('usage: ai agent "task description"', file=sys.stderr)
-        return 2
-    max_iter = opts.get("agent_max_iter", 10)
-    # Reuse the bash launcher's agent logic via helper
-    sys.path.insert(0, lib_dir)
-    import autopilot
-    from ai_engine import batch_generate_with_timeout
-
-    model = opts.get("model", "Qwen/Qwen2.5-1.5B-Instruct")
-    provider = opts.get("provider", "local")
-
-    def generate(prompt: str, system: str = "") -> str:
-        if provider in ("opencode", "blockrun") or model.startswith(("opencode/", "blockrun/")):
-            from opencode_provider import generate as oc_generate
-            return oc_generate(prompt, model=model, system=system)
-        return batch_generate_with_timeout(model, prompt, 400, 0.7, 0.95, 120)
-
-    # Simplified: just run one step for now
-    print(f"Agent started: {task}")
-    # This is a placeholder - full agent loop would go here
-    return 0
-
-
-def linux_entry(task: str, opts: dict, lib_dir: str) -> int:
-    """Entry point for `ai linux`."""
-    if not task:
-        print('usage: ai linux "task"', file=sys.stderr)
-        return 2
-    # Placeholder
-    print(f"Linux expert agent: {task}")
-    return 0
-
-
-def auto_entry(task: str, opts: dict, lib_dir: str) -> int:
-    """Entry point for `ai auto` / `ai do`."""
-    if not task:
-        print('usage: ai auto "task" [steps] [--dry-run] [--yes] [--no-verify] [--max-time N] [--free|--local]', file=sys.stderr)
-        return 2
-    sys.path.insert(0, lib_dir)
-    import autopilot
-
-    from ai_engine import batch_generate_with_timeout
-
-    model = opts.get("model", "Qwen/Qwen2.5-1.5B-Instruct")
-    provider = opts.get("provider", "local")
-    dry_run = opts.get("dry_run", False)
-    assume_yes = opts.get("yes", False)
-    verify = True
-    max_time = 0
-    timeout = 120
-    use_free = opts.get("auto_free", False)
-
-    def generate(prompt: str, system: str = "") -> str:
-        if use_free:
-            from free_ai import generate_for_agent
-            return generate_for_agent(prompt, system=system)
-        if provider == "opencode" or model.startswith("opencode/"):
-            from opencode_provider import generate as oc_generate
-            return oc_generate(prompt, model=model, system=system)
-        return batch_generate_with_timeout(model, prompt, 80, 0.8, 0.95, timeout)
-
-    def on_step(step):
-        status = "OK" if step.ok else "FAIL"
-        print(f"[{step.number}] {status} $ {step.command or step.error}", flush=True)
-        if step.output:
-            print("  " + step.output[:200].replace("\n", "\n  "), flush=True)
-
-    result = autopilot.run_autopilot(
-        task, generate, max_steps=12, on_step=on_step,
-        checkpoint_file=os.environ.get("AI_CHECKPOINT_FILE"),
-        provider=provider, model=model, dry_run=dry_run,
-        assume_yes=assume_yes, verify=verify, max_time=max_time, timeout=timeout,
-    )
-    print("\n" + result.summary)
-    return 0 if result.done else 1
+if __name__ == "__main__":
+    raise SystemExit(main())

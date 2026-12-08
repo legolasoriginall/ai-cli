@@ -19,21 +19,12 @@ import re
 import subprocess
 import sys
 import time
-from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import audit
 import permissions
 from ai_utils import extract_bash_command
-
-# Optional structured logging
-try:
-    import telemetry
-    _log = telemetry.get_logger("autopilot")
-except Exception:  # noqa: BLE001
-    telemetry = None
-    _log = None
 
 AUTO_SYSTEM = """You are an autonomous Linux agent. Complete the user's goal with NO user interaction.
 Reply with ONLY one of:
@@ -717,25 +708,15 @@ def run_command(command: str, timeout: int = 120, env: dict | None = None) -> tu
     ``env`` is optional; when given it replaces the environment (used by
     lifecycle hooks to inherit the terminal environment plus hook metadata).
     """
-    if telemetry and _log:
-        _log.debug("shell.exec", command=command[:200], timeout=timeout)
     try:
-        with telemetry.timed("autopilot.shell.duration_ms", {"cmd": command.split()[0] if command.split() else "unknown"}) if telemetry else nullcontext():
-            result = subprocess.run(
-                command, shell=True, capture_output=True, text=True,
-                timeout=timeout, env=env,
-            )
-        output = (result.stdout + result.stderr).strip()
-        if telemetry:
-            telemetry.record_metric("autopilot.shell.exit_code", result.returncode, {"cmd": command.split()[0] if command.split() else "unknown"})
-        return output, result.returncode
+        result = subprocess.run(
+            command, shell=True, capture_output=True, text=True,
+            timeout=timeout, env=env,
+        )
+        return (result.stdout + result.stderr).strip(), result.returncode
     except subprocess.TimeoutExpired:
-        if telemetry:
-            telemetry.record_metric("autopilot.shell.timeout", 1, {"cmd": command.split()[0] if command.split() else "unknown"})
         return f"TIMEOUT after {timeout}s", 124
     except Exception as exc:  # noqa: BLE001
-        if telemetry:
-            telemetry.record_metric("autopilot.shell.error", 1, {"error": str(exc)[:100]})
         return str(exc), 1
 
 
@@ -1096,14 +1077,11 @@ def run_autopilot(
         )
 
     try:
-        if telemetry and _log:
-            _log.info("autopilot.start", goal=goal, max_steps=max_steps, provider=provider, model=model)
         for i in range(start_step, max_steps + 1):
             # PRECHECK: checkpoint before model call AND before any action.
             save("PRECHECK", i, context, action="generate")
             try:
-                with telemetry.timed("autopilot.generate_ms", {"step": str(i)}) if telemetry else nullcontext():
-                    response = generate(context, system=AUTO_SYSTEM)
+                response = generate(context, system=AUTO_SYSTEM)
             except Exception as exc:  # noqa: BLE001
                 audit.record("plan", "model call failed", ok=False, session=session, meta={"step": i, "error": str(exc)})
                 result.steps.append(Step(i, error=str(exc), ok=False))
