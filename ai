@@ -208,7 +208,7 @@ USAGE
 
 MODEL & PROVIDER
   -m, --model <id>                  Hugging Face id or cloud model id
-  --provider local|opencode|blockrun
+  --provider local|opencode|blockrun|ollama|lmstudio
   --max-tokens <n>                  Max new tokens (default 300)
   --temperature <t>                 Sampling temperature (0 = greedy, default 0.7)
   --top-p <p>                       Nucleus sampling (default 0.95)

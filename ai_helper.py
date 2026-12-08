@@ -99,7 +99,9 @@ def _postprocess(text: str, payload: dict) -> str:
 
 def _generate_cloud(model: str, payload: dict) -> str:
     """Generate with a cloud provider (no torch import needed)."""
-    if model.startswith("blockrun/") or payload.get("provider") == "blockrun":
+    provider = payload.get("provider") or ""
+
+    if model.startswith("blockrun/") or provider == "blockrun":
         from blockrun_provider import DEFAULT_MODEL as BR_DEFAULT
         from blockrun_provider import generate as br_generate
 
@@ -109,6 +111,36 @@ def _generate_cloud(model: str, payload: dict) -> str:
             model=name or BR_DEFAULT,
             system=payload.get("system", ""),
             history=payload.get("history", ""),
+        )
+
+    if model.startswith("ollama/") or provider == "ollama":
+        from ollama_provider import generate as ollama_generate
+
+        name = model.split("/", 1)[1] if model.startswith("ollama/") else (model or "qwen2.5:1.5b")
+        return ollama_generate(
+            payload.get("prompt", ""),
+            model=name,
+            system=payload.get("system", ""),
+            history=payload.get("history", ""),
+            session=payload.get("session", ""),
+            temperature=payload.get("temperature", 0.7),
+            top_p=payload.get("top_p", 0.95),
+            max_tokens=payload.get("max_new_tokens", 300),
+        )
+
+    if model.startswith("lmstudio/") or provider == "lmstudio":
+        from lmstudio_provider import generate as lms_generate
+
+        name = model.split("/", 1)[1] if model.startswith("lmstudio/") else (model or "qwen2.5-1.5b-instruct")
+        return lms_generate(
+            payload.get("prompt", ""),
+            model=name,
+            system=payload.get("system", ""),
+            history=payload.get("history", ""),
+            session=payload.get("session", ""),
+            temperature=payload.get("temperature", 0.7),
+            top_p=payload.get("top_p", 0.95),
+            max_tokens=payload.get("max_new_tokens", 300),
         )
 
     from opencode_provider import generate as oc_generate
