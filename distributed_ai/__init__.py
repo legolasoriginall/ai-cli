@@ -19,6 +19,17 @@ from .inference import (
     InferenceResult,
     PipelineParallelModel,
 )
+from .encryption import (
+    KeyManager,
+    ModelEncryptor,
+    SecureInferenceChannel,
+    EncryptedModelStore,
+    EncryptionKey,
+    EncryptedData,
+    generate_secure_token,
+    hash_password,
+    verify_password,
+)
 from .webrtc import WebRTCSignalingServer, WebRTCSignal, WebRTCPeer, SignalingMessageType
 from .web_ui import WebUI
 from .node import DistributedAI
@@ -39,6 +50,15 @@ __all__ = [
     "ShardConfig",
     "InferenceResult",
     "PipelineParallelModel",
+    "KeyManager",
+    "ModelEncryptor",
+    "SecureInferenceChannel",
+    "EncryptedModelStore",
+    "EncryptionKey",
+    "EncryptedData",
+    "generate_secure_token",
+    "hash_password",
+    "verify_password",
     "WebRTCSignalingServer",
     "WebRTCSignal",
     "WebRTCPeer",

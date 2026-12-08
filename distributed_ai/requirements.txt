@@ -10,6 +10,9 @@ psutil>=5.9.0
 # WebRTC for browser-to-browser P2P
 aiortc>=1.6.0
 
+# Cryptography for encryption
+cryptography>=41.0.0
+
 # ML dependencies (for actual model inference)
 torch>=2.0.0
 transformers>=4.30.0
