@@ -32,6 +32,25 @@ import sys
 import time
 from pathlib import Path
 
+
+def _actionable_error(base: str, hint: str = "") -> str:
+    """Format an error with an actionable hint."""
+    if hint:
+        return f"Error: {base}\nHint: {hint}"
+    return f"Error: {base}"
+
+
+def _permission_hint(path: str, kind: str) -> str:
+    return f"Run: ai grant {path} {kind}"
+
+
+def _scope_hint(host: str) -> str:
+    return f"Run: ai pentest init --host {host} --by 'Your Name (reason)'"
+
+
+def _model_hint(model: str) -> str:
+    return f"Try: ai free --list --refresh  or  ai --provider local -m {model}"
+
 from ai_client import generate, is_ready, is_running
 from ai_utils import compose_prompt, extract_bash_command
 from linux_expert import summarize_output
@@ -136,7 +155,10 @@ def _handle_generate(args: list) -> int:
         return 0
     except Exception as exc:  # noqa: BLE001
         if not payload.get("failover", True):
-            print(f"Error: {exc}", file=sys.stderr)
+            hint = ""
+            if "not cached locally" in str(exc) or "not found" in str(exc).lower():
+                hint = _model_hint(payload.get("model", "Qwen/Qwen2.5-1.5B-Instruct"))
+            print(_actionable_error(str(exc), hint), file=sys.stderr)
             return 1
         return _free_failover(payload, exc)
 
@@ -291,7 +313,8 @@ def _wifi_audit(rest: list) -> int:
     try:
         report = wp.audit(network, wp.Scope.load())
     except wp.ScopeError as exc:
-        print(f"REFUSED: {exc}", file=sys.stderr)
+        hint = _scope_hint(network.ssid or network.bssid)
+        print(_actionable_error(f"REFUSED: {exc}", hint), file=sys.stderr)
         return 3
     fmt = _flag_value(rest, "--format", "text")
     if fmt == "json":
@@ -583,7 +606,8 @@ def cmd_explain(argv: list) -> int:
         code = exc.code if isinstance(exc.code, int) else 1
         return code or 1
     except Exception as exc:  # noqa: BLE001
-        print(f"Error: {exc}", file=sys.stderr)
+        hint = _model_hint(local_model)
+        print(_actionable_error(str(exc), hint), file=sys.stderr)
         return 1
 
 
