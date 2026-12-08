@@ -41,6 +41,45 @@ from .incentives import (
     sign_transaction,
     verify_transaction,
 )
+from .federated import (
+    FederatedServer,
+    FederatedClient,
+    FederatedLearningManager,
+    FederatedConfig,
+    FederatedAlgorithm,
+    AggregationStrategy,
+    ClientUpdate,
+    FederatedRound,
+    FedAvg,
+    FedProx,
+    SCAFFOLD,
+    compute_model_similarity,
+    compute_gradient_diversity,
+    save_federated_checkpoint,
+    load_federated_checkpoint,
+)
+from .encryption import (
+    KeyManager,
+    ModelEncryptor,
+    SecureInferenceChannel,
+    EncryptedModelStore,
+    EncryptionKey,
+    EncryptedData,
+    generate_secure_token,
+    hash_password,
+    verify_password,
+)
+from .incentives import (
+    TokenEconomy,
+    IncentiveManager,
+    Transaction,
+    TransactionType,
+    Block,
+    Account,
+    generate_keypair,
+    sign_transaction,
+    verify_transaction,
+)
 from .webrtc import WebRTCSignalingServer, WebRTCSignal, WebRTCPeer, SignalingMessageType
 from .pwa import PWAConfig, PWAManager, PWAServer, generate_pwa_html
 from .web_ui import WebUI
@@ -88,6 +127,21 @@ __all__ = [
     "PWAManager",
     "PWAServer",
     "generate_pwa_html",
+    "FederatedServer",
+    "FederatedClient",
+    "FederatedLearningManager",
+    "FederatedConfig",
+    "FederatedAlgorithm",
+    "AggregationStrategy",
+    "ClientUpdate",
+    "FederatedRound",
+    "FedAvg",
+    "FedProx",
+    "SCAFFOLD",
+    "compute_model_similarity",
+    "compute_gradient_diversity",
+    "save_federated_checkpoint",
+    "load_federated_checkpoint",
     "WebUI",
     "DistributedAI",
 ]
