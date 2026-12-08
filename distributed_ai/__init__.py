@@ -1,0 +1,31 @@
+"""
+Distributed AI Network - Tor-like P2P AI Inference Network
+
+A decentralized AI inference network that:
+- Runs without central servers
+- Distributes model shards across nodes
+- Coordinates inference via P2P
+- Accessible via web UI
+- Works on consumer hardware
+"""
+
+from .network import P2PNetwork, NodeRole, NodeInfo, ModelShard
+from .sharding import ModelSharder, ModelRegistry
+from .coordinator import InferenceCoordinator, InferenceRequest, InferenceResponse
+from .web_ui import WebUI
+from .node import DistributedAI
+
+__version__ = "0.1.0"
+__all__ = [
+    "P2PNetwork",
+    "NodeRole",
+    "NodeInfo",
+    "ModelShard",
+    "ModelSharder",
+    "ModelRegistry",
+    "InferenceCoordinator",
+    "InferenceRequest",
+    "InferenceResponse",
+    "WebUI",
+    "DistributedAI",
+]

@@ -1,0 +1,97 @@
+version: '3.8'
+
+services:
+  # Bootstrap node - first node in the network
+  bootstrap:
+    build: .
+    container_name: distributed-ai-bootstrap
+    command: >
+      python3 -m distributed_ai
+      --role bootstrap
+      --web-port 8080
+      --model-dir /models
+    ports:
+      - "8080:8080"  # Web UI
+      - "9000:9000"  # P2P WebSocket
+    volumes:
+      - ./models:/models
+      - ./data/bootstrap:/data
+    environment:
+      - PYTHONUNBUFFERED=1
+    restart: unless-stopped
+    networks:
+      - distributed-ai-network
+
+  # Worker node 1
+  worker-1:
+    build: .
+    container_name: distributed-ai-worker-1
+    command: >
+      python3 -m distributed_ai
+      --role worker
+      --bootstrap /ip4/bootstrap/tcp/9000/ws
+      --web-port 8081
+      --model-dir /models
+    ports:
+      - "8081:8081"
+    volumes:
+      - ./models:/models
+      - ./data/worker-1:/data
+    environment:
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      - bootstrap
+    networks:
+      - distributed-ai-network
+
+  # Worker node 2
+  worker-2:
+    build: .
+    container_name: distributed-ai-worker-2
+    command: >
+      python3 -m distributed_ai
+      --role worker
+      --bootstrap /ip4/bootstrap/tcp/9000/ws
+      --web-port 8082
+      --model-dir /models
+    ports:
+      - "8082:8082"
+    volumes:
+      - ./models:/models
+      - ./data/worker-2:/data
+    environment:
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      - bootstrap
+    networks:
+      - distributed-ai-network
+
+  # Coordinator node (optional, for managing model shards)
+  coordinator:
+    build: .
+    container_name: distributed-ai-coordinator
+    command: >
+      python3 -m distributed_ai
+      --role coordinator
+      --bootstrap /ip4/bootstrap/tcp/9000/ws
+      --web-port 8083
+      --model-dir /models
+    ports:
+      - "8083:8083"
+    volumes:
+      - ./models:/models
+      - ./data/coordinator:/data
+    environment:
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      - bootstrap
+    networks:
+      - distributed-ai-network
+
+networks:
+  distributed-ai-network:
+    driver: bridge
+
+volumes:
+  models:
+  data:
