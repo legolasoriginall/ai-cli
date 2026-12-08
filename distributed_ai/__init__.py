@@ -30,6 +30,17 @@ from .encryption import (
     hash_password,
     verify_password,
 )
+from .incentives import (
+    TokenEconomy,
+    IncentiveManager,
+    Transaction,
+    TransactionType,
+    Block,
+    Account,
+    generate_keypair,
+    sign_transaction,
+    verify_transaction,
+)
 from .webrtc import WebRTCSignalingServer, WebRTCSignal, WebRTCPeer, SignalingMessageType
 from .web_ui import WebUI
 from .node import DistributedAI
@@ -59,6 +70,15 @@ __all__ = [
     "generate_secure_token",
     "hash_password",
     "verify_password",
+    "TokenEconomy",
+    "IncentiveManager",
+    "Transaction",
+    "TransactionType",
+    "Block",
+    "Account",
+    "generate_keypair",
+    "sign_transaction",
+    "verify_transaction",
     "WebRTCSignalingServer",
     "WebRTCSignal",
     "WebRTCPeer",
