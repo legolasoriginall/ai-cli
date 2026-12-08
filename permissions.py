@@ -18,7 +18,7 @@ from redaction import write_private
 PERMS_FILE = Path(
     os.environ.get(
         "AI_PERMS_FILE",
-        os.path.expanduser("~/.ai-cli/permissions.json"),
+        os.path.join(os.environ.get("HOME", os.path.expanduser("~")), ".ai-cli", "permissions.json"),
     )
 )
 
@@ -46,14 +46,18 @@ def _save(data: dict[str, list[str] | bool]) -> None:
 def grant(path: str, kind: str = "read") -> dict[str, list[str] | bool]:
     data = _load()
     resolved = str(Path(path).expanduser().resolve())
+    read_granted = False
+    write_granted = False
     if kind in ("read", "rw", "all"):
         if resolved not in data["read"]:
             data["read"].append(resolved)
+        read_granted = True
     if kind in ("write", "rw", "all"):
         if resolved not in data["write"]:
             data["write"].append(resolved)
+        write_granted = True
     _save(data)
-    return data
+    return {"path": resolved, "read": read_granted, "write": write_granted}
 
 
 def revoke(path: str) -> dict[str, list[str] | bool]:
@@ -62,7 +66,7 @@ def revoke(path: str) -> dict[str, list[str] | bool]:
     data["read"] = [p for p in data["read"] if p != resolved]
     data["write"] = [p for p in data["write"] if p != resolved]
     _save(data)
-    return data
+    return {"path": resolved, "read": False, "write": False}
 
 
 def grant_system() -> dict[str, list[str] | bool]:

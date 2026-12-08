@@ -27,7 +27,6 @@ start). All chat/agent bookkeeping therefore costs only ~0.2s per call.
 
 import json
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -87,7 +86,7 @@ def _payload_from_args(args: list) -> dict:
         "top_p": num(padded[6], float, 0.95),
         "model": padded[7],
         "session": padded[8],
-        "failover": padded[9] not in ("0", "false", "False"),
+        "failover": padded[9].lower() in ("1", "true", "yes", "on"),
     }
 
 
@@ -1048,17 +1047,11 @@ PENTEST_USAGE = (
 )
 
 
-def _flag_value(args: list, flag: str, default: str = "") -> str:
-    """Value after ``flag``, or ``default``. First occurrence wins."""
-    if flag in args:
-        index = args.index(flag)
-        if index + 1 < len(args):
-            return args[index + 1]
-    return default
+from cli_utils import flag_value, flag_values
 
-
-def _flag_values(args: list, flag: str) -> list[str]:
-    return [args[i + 1] for i, token in enumerate(args) if token == flag and i + 1 < len(args)]
+# Aliases for backward compatibility
+_flag_value = flag_value
+_flag_values = flag_values
 
 
 def _parse_ports(raw: str) -> list[int]:
@@ -1193,7 +1186,7 @@ def _report_path(base, index: int, total: int, report) -> object:
     """
     if total == 1:
         return base
-    safe = "".join(ch if ch.isalnum() or ch in ".-" else "_" for ch in str(report.target))
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in str(report.target))
     suffix = base.suffix or ".txt"
     stem = base.name[: -len(base.suffix)] if base.suffix else base.name
     return base.with_name(f"{stem}-{index:02d}-{safe}{suffix}")
@@ -1442,9 +1435,9 @@ def main(argv=None) -> int:
         import audit
         from autopilot import evaluate
 
-        cmd = sys.argv[2] if len(sys.argv) > 2 else ""
-        assume_yes = len(sys.argv) > 3 and sys.argv[3] == "1"
-        source = sys.argv[4] if len(sys.argv) > 4 else "agent"
+        cmd = rest[0] if rest else ""
+        assume_yes = len(rest) > 1 and rest[1] == "1"
+        source = rest[2] if len(rest) > 2 else "agent"
 
         decision = evaluate(cmd, assume_yes=assume_yes)
         if not decision.allowed:
@@ -1459,12 +1452,12 @@ def main(argv=None) -> int:
     if command == "audit-shell":
         import audit
 
-        cmd = sys.argv[2] if len(sys.argv) > 2 else ""
+        cmd = rest[0] if rest else ""
         try:
-            code = int(sys.argv[3]) if len(sys.argv) > 3 else 0
+            code = int(rest[1]) if len(rest) > 1 else 0
         except ValueError:
             code = 1
-        source = sys.argv[4] if len(sys.argv) > 4 else "agent"
+        source = rest[2] if len(rest) > 2 else "agent"
         output = sys.stdin.read()
         audit.record(
             "shell",
@@ -1639,7 +1632,6 @@ def code_agent_entry(task: str, opts: dict, resume: str, lib_dir: str) -> int:
 
 def chat_entry(opts: dict) -> int:
     """Entry point for `ai chat`."""
-    import ai_engine
     from ai_client import is_ready, is_running
 
     def start_server_if_needed() -> bool:
@@ -1705,10 +1697,8 @@ def agent_entry(task: str, opts: dict, lib_dir: str) -> int:
     if not task:
         print('usage: ai agent "task description"', file=sys.stderr)
         return 2
-    max_iter = opts.get("agent_max_iter", 10)
     # Reuse the bash launcher's agent logic via helper
     sys.path.insert(0, lib_dir)
-    import autopilot
     from ai_engine import batch_generate_with_timeout
 
     model = opts.get("model", "Qwen/Qwen2.5-1.5B-Instruct")
@@ -1778,3 +1768,7 @@ def auto_entry(task: str, opts: dict, lib_dir: str) -> int:
     )
     print("\n" + result.summary)
     return 0 if result.done else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

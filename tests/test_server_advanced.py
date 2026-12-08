@@ -67,16 +67,11 @@ def test_compose_prompt_command_only():
 
 
 def test_lru_cache_eviction():
-    old_max = ai_server.CACHE_MAX
-    ai_server.CACHE_MAX = 2
-    try:
-        with ai_server.CACHE_LOCK:
-            ai_server.CACHE["a"] = "1"
-            ai_server.CACHE["b"] = "2"
-            ai_server.CACHE.move_to_end("a")
-            ai_server.CACHE["c"] = "3"
-            while len(ai_server.CACHE) > ai_server.CACHE_MAX:
-                ai_server.CACHE.popitem(last=False)
-            assert list(ai_server.CACHE.keys()) == ["a", "c"]
-    finally:
-        ai_server.CACHE_MAX = old_max
+    # Test the new LRUCache implementation
+    from cache_utils import LRUCache
+    cache = LRUCache[str, str](max_size=2)
+    cache.set("a", "1")
+    cache.set("b", "2")
+    cache.get("a")  # Access 'a' to make it recently used
+    cache.set("c", "3")  # This should evict 'b'
+    assert list(cache._cache.keys()) == ["a", "c"]

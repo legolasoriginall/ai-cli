@@ -11,28 +11,52 @@ Features:
   - Thread-safe generation serialization
   - Graceful shutdown + warmup on startup
   - PID file so `ai stop` also works when the server is wedged
+  - Structured errors: every error body carries a stable ``code``
+    (see errors.py), e.g. {"error": ..., "code": "rate_limited"}
+  - Per-IP rate limiting (AI_RATE_LIMIT_MAX per AI_RATE_LIMIT_WINDOW seconds)
+  - Optional asyncio mode (--async): /health stays responsive during a
+    generation because the blocking model call runs in a worker thread
 
 Endpoints:
   GET  /health       -> server/model/cache status
   GET  /cache        -> cache statistics
   POST /cache/clear  -> clear the response cache
   POST /generate     -> {"prompt": ..., "max_new_tokens": ..., ...}
+  POST /generate/batch -> {"prompts": [...], ...} (max 32)
   POST /shutdown     -> stop the server
 """
 
 import argparse
+import asyncio
 import json
 import os
 import signal
 import sys
 import threading
-from collections import OrderedDict
+import time
+from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import server_auth
 from ai_engine import DEFAULT_MODEL, DEFAULT_TEMPERATURE, generate_reply, load_model
 from ai_utils import extract_bash_command
+from cache_utils import LRUCache, TokenCache
+from errors import (
+    AiCliError,
+    AuthError,
+    BadRequestError,
+    ErrorCode,
+    ForbiddenError,
+    GenerationError,
+    ModelLoadError,
+    ModelNotReadyError,
+    NotFoundError,
+    RateLimitError,
+    RequestTooLargeError,
+    classify,
+)
 
 PID_FILE = Path(os.environ.get("AI_SERVER_PID", os.path.expanduser("~/.cache/ai-cli/server.pid")))
 
@@ -44,11 +68,14 @@ SERVER_TOKEN = ""
 # uploads, and an unbounded body is a trivial memory-exhaustion vector.
 MAX_BODY_BYTES = int(os.environ.get("AI_MAX_BODY_BYTES", str(2 * 1024 * 1024)))
 
+# Rate limiting: max requests per window per client IP
+RATE_LIMIT_WINDOW = int(os.environ.get("AI_RATE_LIMIT_WINDOW", "60"))  # seconds
+RATE_LIMIT_MAX_REQUESTS = int(os.environ.get("AI_RATE_LIMIT_MAX", "100"))  # requests per window
+RATE_LIMIT_ENABLED = os.environ.get("AI_RATE_LIMIT", "1").lower() in ("1", "true", "yes")
+
 # Token-prefix cache: tokenize static prompt prefixes only once. Safe and
 # effective on CPU where tokenization itself costs measurable time.
-TOKEN_CACHE = OrderedDict()
-TOKEN_CACHE_MAX = int(os.environ.get("AI_TOKEN_CACHE_SIZE", "64"))
-TOKEN_LOCK = threading.Lock()
+TOKEN_CACHE = TokenCache(int(os.environ.get("AI_TOKEN_CACHE_SIZE", "64")))
 
 MODEL = None
 MODEL_ID = ""
@@ -56,39 +83,67 @@ STARTUP_ERROR = ""
 # A single model instance is not thread-safe: serialize generation requests.
 GENERATION_LOCK = threading.Lock()
 # LRU cache: identical prompts get an instant answer with zero CPU.
-CACHE = OrderedDict()
-CACHE_LOCK = threading.Lock()
-CACHE_MAX = int(os.environ.get("AI_CACHE_SIZE", "128"))
-CACHE_HITS = 0
-CACHE_MISSES = 0
+CACHE = LRUCache[str, str](int(os.environ.get("AI_CACHE_SIZE", "128")))
+
+# Rate limit tracking: IP -> list of request timestamps
+_rate_limit_buckets: dict[str, list[float]] = defaultdict(list)
+_rate_limit_lock = threading.Lock()
+
+
+def rate_limit_allows(client_ip: str) -> bool:
+    """Shared token-window check for the sync and async handlers."""
+    if not RATE_LIMIT_ENABLED:
+        return True
+    now = time.time()
+    with _rate_limit_lock:
+        bucket = _rate_limit_buckets[client_ip]
+        cutoff = now - RATE_LIMIT_WINDOW
+        while bucket and bucket[0] < cutoff:
+            bucket.pop(0)
+        if len(bucket) >= RATE_LIMIT_MAX_REQUESTS:
+            return False
+        bucket.append(now)
+    return True
+
+
+def _model_ready_error() -> AiCliError:
+    if STARTUP_ERROR:
+        return ModelLoadError(STARTUP_ERROR or "model failed to load")
+    return ModelNotReadyError("model still loading", hint="retry once /health reports ok")
 
 
 def cached_encode(tokenizer, text: str):
     key = hash(text)
-    with TOKEN_LOCK:
-        if key in TOKEN_CACHE:
-            TOKEN_CACHE.move_to_end(key)
-            return TOKEN_CACHE[key]
-    encoded = tokenizer(text, return_tensors="pt")
-    with TOKEN_LOCK:
-        TOKEN_CACHE[key] = encoded
-        TOKEN_CACHE.move_to_end(key)
-        while len(TOKEN_CACHE) > TOKEN_CACHE_MAX:
-            TOKEN_CACHE.popitem(last=False)
-    return encoded
+    return TOKEN_CACHE.get_or_encode(key, tokenizer, text)
+
+
+def _safe_int(value: Any, default: int) -> int:
+    try:
+        return int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _safe_float(value: Any, default: float) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 def make_cache_key(data: dict) -> str:
-    """Stable key for a generation request."""
+    """Stable key for a generation request. Never raises on bad types:
+    garbage numbers fall back to the defaults (instead of dropping the
+    connection thread before any 400 could be sent)."""
     relevant = {
         "model": MODEL_ID,
         "prompt": data.get("prompt", ""),
         "system": data.get("system", ""),
         "history": data.get("history", ""),
         "command_only": bool(data.get("command_only")),
-        "max_new_tokens": int(data.get("max_new_tokens", 150)),
-        "temperature": float(data.get("temperature", DEFAULT_TEMPERATURE)),
-        "top_p": float(data.get("top_p", 0.95)),
+        "max_new_tokens": _safe_int(data.get("max_new_tokens", 150), 150),
+        "temperature": _safe_float(data.get("temperature", DEFAULT_TEMPERATURE), DEFAULT_TEMPERATURE),
+        "top_p": _safe_float(data.get("top_p", 0.95), 0.95),
     }
     return json.dumps(relevant, sort_keys=True, ensure_ascii=False)
 
@@ -102,16 +157,28 @@ class Handler(BaseHTTPRequestHandler):
         if "POST" in fmt and "404" in (args[1] if len(args) > 1 else ""):
             print("[server] " + (fmt % args), file=sys.stderr)
 
+    def _send_error(self, err: AiCliError, **extra: Any) -> None:
+        self._send(err.http_status, {**err.to_dict(), **extra})
+
+    def _check_rate_limit(self) -> bool:
+        """Check if the client IP has exceeded the rate limit. Returns True if allowed."""
+        client_ip = self.client_address[0] if self.client_address else "unknown"
+        if not rate_limit_allows(client_ip):
+            self._send_error(RateLimitError("rate limit exceeded",
+                                            hint=f"max {RATE_LIMIT_MAX_REQUESTS} requests per {RATE_LIMIT_WINDOW}s"))
+            return False
+        return True
+
     def _authorized(self) -> bool:
         """Check Host (rebinding) and the bearer token before doing any work."""
         if not server_auth.host_allowed(self.headers.get("Host", "")):
-            self._send(403, {"error": "invalid Host header"})
+            self._send_error(ForbiddenError("invalid Host header"))
             return False
         if not SERVER_TOKEN:
             return True
         provided = server_auth.bearer_from_header(self.headers.get("Authorization", ""))
         if not server_auth.token_matches(SERVER_TOKEN, provided):
-            self._send(401, {"error": "missing or invalid token"})
+            self._send_error(AuthError("missing or invalid token"))
             return False
         return True
 
@@ -128,32 +195,31 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def do_GET(self):
+        if not self._check_rate_limit():
+            return
         if not self._authorized():
             return
         if self.path == "/health":
             ready = MODEL is not None
-            self._send(
-                200 if ready else 503,
-                {
-                    "status": "ok" if ready else ("error" if STARTUP_ERROR else "loading"),
-                    "model": MODEL_ID,
-                    "error": STARTUP_ERROR,
-                    "cache_size": len(CACHE),
-                    "pid": os.getpid(),
-                },
-            )
+            payload: dict[str, Any] = {
+                "status": "ok" if ready else ("error" if STARTUP_ERROR else "loading"),
+                "model": MODEL_ID,
+                "error": STARTUP_ERROR,
+                "cache_size": len(CACHE),
+                "pid": os.getpid(),
+            }
+            if not ready:
+                payload["code"] = _model_ready_error().code.value
+            self._send(200 if ready else 503, payload)
         elif self.path == "/cache":
-            with CACHE_LOCK:
-                self._send(
-                    200,
-                    {"size": len(CACHE), "max": CACHE_MAX, "hits": CACHE_HITS, "misses": CACHE_MISSES},
-                )
+            stats = CACHE.stats()
+            self._send(200, stats)
         else:
-            self._send(404, {"error": "not found"})
+            self._send_error(NotFoundError("not found"))
 
     def do_POST(self):
-        global CACHE_HITS, CACHE_MISSES
-
+        if not self._check_rate_limit():
+            return
         if not self._authorized():
             return
 
@@ -162,75 +228,329 @@ class Handler(BaseHTTPRequestHandler):
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
 
-        if self.path == "/cache/clear":
-            with CACHE_LOCK:
-                CACHE.clear()
-                CACHE_HITS = 0
-                CACHE_MISSES = 0
-            self._send(200, {"status": "cache cleared"})
-            return
-
-        if self.path != "/generate":
-            self._send(404, {"error": "not found"})
-            return
-
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
-            self._send(400, {"error": "invalid Content-Length"})
+            self._send_error(BadRequestError("invalid Content-Length"))
             return
         if length < 0 or length > MAX_BODY_BYTES:
-            self._send(413, {"error": "request body too large"})
+            self._send_error(RequestTooLargeError(
+                "request body too large",
+                context={"max_bytes": MAX_BODY_BYTES, "got": length}))
             return
         try:
             data = json.loads(self.rfile.read(length) or b"{}")
         except Exception as exc:  # noqa: BLE001
-            self._send(400, {"error": f"bad request: {exc}"})
+            self._send_error(BadRequestError(f"bad request: {exc}"))
             return
         if not isinstance(data, dict):
-            self._send(400, {"error": "payload must be a JSON object"})
+            self._send_error(BadRequestError("payload must be a JSON object"))
             return
 
         if MODEL is None:
-            status = "error" if STARTUP_ERROR else "model still loading"
-            self._send(503, {"error": status, "detail": STARTUP_ERROR})
+            self._send_error(_model_ready_error(), detail=STARTUP_ERROR)
+            return
+
+        if self.path == "/generate/batch":
+            self._handle_batch_generate(data)
+            return
+
+        if self.path != "/generate":
+            self._send_error(NotFoundError("not found"))
             return
 
         key = make_cache_key(data)
-        with CACHE_LOCK:
-            if key in CACHE:
-                CACHE_HITS += 1
-                CACHE.move_to_end(key)
-                self._send(200, {"model": MODEL_ID, "generated_text": CACHE[key], "cached": True})
-                return
-            CACHE_MISSES += 1
-
-        try:
-            with GENERATION_LOCK:
-                answer = generate_reply(
-                    MODEL,
-                    data.get("prompt", ""),
-                    system=data.get("system", ""),
-                    history=data.get("history", ""),
-                    max_new_tokens=int(data.get("max_new_tokens", 150)),
-                    temperature=float(data.get("temperature", DEFAULT_TEMPERATURE)),
-                    top_p=float(data.get("top_p", 0.95)),
-                    command_only=bool(data.get("command_only")),
-                )
-        except Exception as exc:  # noqa: BLE001
-            self._send(500, {"error": f"generation failed: {exc}"})
+        cached = CACHE.get(key)
+        if cached is not None:
+            self._send(200, {"model": MODEL_ID, "generated_text": cached, "cached": True})
             return
 
-        if data.get("command_only"):
-            answer = extract_bash_command(answer)
-        if CACHE_MAX > 0:
-            with CACHE_LOCK:
-                CACHE[key] = answer
-                CACHE.move_to_end(key)
-                while len(CACHE) > CACHE_MAX:
-                    CACHE.popitem(last=False)
+        try:
+            answer = _generate_one(MODEL, data)
+        except Exception as exc:  # noqa: BLE001
+            classified = classify(exc)
+            self._send_error(GenerationError(
+                f"generation failed: {classified.message}",
+                context={"cause_code": classified.code.value}))
+            return
+
+        CACHE.set(key, answer)
 
         self._send(200, {"model": MODEL_ID, "generated_text": answer, "cached": False})
+
+    def _handle_batch_generate(self, data: dict) -> None:
+        """Handle batch generation request."""
+        if MODEL is None:
+            self._send_error(_model_ready_error(), detail=STARTUP_ERROR)
+            return
+
+        prompts = data.get("prompts")
+        if not isinstance(prompts, list) or not prompts:
+            self._send_error(BadRequestError("prompts must be a non-empty list"))
+            return
+
+        if len(prompts) > 32:
+            self._send_error(BadRequestError(
+                "maximum 32 prompts per batch", context={"max": 32, "got": len(prompts)}))
+            return
+
+        results = generate_batch(
+            MODEL,
+            prompts,
+            _safe_int(data.get("max_new_tokens", 150), 150),
+            _safe_float(data.get("temperature", DEFAULT_TEMPERATURE), DEFAULT_TEMPERATURE),
+            _safe_float(data.get("top_p", 0.95), 0.95),
+        )
+
+        self._send(200, {
+            "model": MODEL_ID,
+            "results": results,
+        })
+
+
+def _generate_one(model, data: dict, *, max_new_tokens: int = 150,
+                  temperature: float = DEFAULT_TEMPERATURE, top_p: float = 0.95) -> str:
+    """One generation under the lock, with command extraction. Raises on failure."""
+    with GENERATION_LOCK:
+        answer = generate_reply(
+            model,
+            data.get("prompt", ""),
+            system=data.get("system", ""),
+            history=data.get("history", ""),
+            max_new_tokens=_safe_int(data.get("max_new_tokens", max_new_tokens), max_new_tokens),
+            temperature=_safe_float(data.get("temperature", temperature), temperature),
+            top_p=_safe_float(data.get("top_p", top_p), top_p),
+            command_only=bool(data.get("command_only")),
+        )
+    if data.get("command_only"):
+        answer = extract_bash_command(answer)
+    return answer
+
+
+def generate_batch(model, prompts: list[dict], max_new_tokens: int, temperature: float, top_p: float) -> list[dict]:
+    """Generate multiple prompts sequentially. One failure never sinks the batch."""
+    results: list[dict] = []
+    for prompt_data in prompts:
+        if not isinstance(prompt_data, dict):
+            results.append({"generated_text": "", "error": "prompt must be an object",
+                            "code": ErrorCode.BAD_REQUEST.value})
+            continue
+        try:
+            answer = _generate_one(model, prompt_data, max_new_tokens=max_new_tokens,
+                                   temperature=temperature, top_p=top_p)
+            results.append({"generated_text": answer, "error": None})
+        except Exception as exc:  # noqa: BLE001
+            classified = classify(exc)
+            results.append({"generated_text": "", "error": classified.message,
+                            "code": classified.code.value})
+    return results
+
+
+async def generate_async(model, data: dict, **defaults: Any) -> str:
+    """Async one-shot generation: the blocking model call runs in a worker
+    thread, so the event loop stays responsive for /health while generating."""
+    return await asyncio.to_thread(_generate_one, model, data, **defaults)
+
+
+async def generate_batch_async(model, prompts: list[dict], max_new_tokens: int = 150,
+                               temperature: float = DEFAULT_TEMPERATURE,
+                               top_p: float = 0.95) -> list[dict]:
+    """Async batch generation (worker thread; model calls stay serialized)."""
+    return await asyncio.to_thread(
+        generate_batch, model, prompts, max_new_tokens, temperature, top_p)
+
+
+async def load_model_asyncio(model_id: str) -> None:
+    """Load the model without blocking the event loop (unlike the thread loader)."""
+    global MODEL, STARTUP_ERROR
+    try:
+        MODEL = await asyncio.to_thread(load_model, model_id)
+        STARTUP_ERROR = ""
+        await asyncio.to_thread(warmup, MODEL)
+    except SystemExit:
+        STARTUP_ERROR = f"failed to load {model_id}"
+        raise ModelLoadError(STARTUP_ERROR) from None
+    except Exception as exc:  # noqa: BLE001
+        STARTUP_ERROR = str(exc)[:400]
+        raise ModelLoadError(STARTUP_ERROR) from exc
+
+
+_REASONS = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
+            404: "Not Found", 413: "Payload Too Large", 429: "Too Many Requests",
+            500: "Internal Server Error", 502: "Bad Gateway", 503: "Service Unavailable"}
+
+
+def _async_write(writer: asyncio.StreamWriter, status: int, payload: dict) -> None:
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    reason = _REASONS.get(status, "OK")
+    writer.write(
+        f"HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; charset=utf-8\r\n"
+        f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode("utf-8") + body)
+
+
+def _async_authorized(headers: dict[str, str]) -> AiCliError | None:
+    if not server_auth.host_allowed(headers.get("host", "")):
+        return ForbiddenError("invalid Host header")
+    if not SERVER_TOKEN:
+        return None
+    provided = server_auth.bearer_from_header(headers.get("authorization", ""))
+    if not server_auth.token_matches(SERVER_TOKEN, provided):
+        return AuthError("missing or invalid token")
+    return None
+
+
+_ASYNC_SERVER: asyncio.Server | None = None
+
+
+async def _read_request_head(reader):
+    """Return (method, path, headers) or None on EOF; raise AiCliError on junk."""
+    request_line = await asyncio.wait_for(reader.readline(), timeout=10)
+    if not request_line:
+        return None
+    parts = request_line.decode("iso-8859-1").split()
+    if len(parts) < 2:
+        raise BadRequestError("malformed request line")
+    headers: dict[str, str] = {}
+    while True:
+        line = await reader.readline()
+        if line in (b"\r\n", b"\n", b""):
+            break
+        name, _, value = line.decode("iso-8859-1").partition(":")
+        headers[name.strip().lower()] = value.strip()
+    return parts[0].upper(), parts[1].split("?", 1)[0], headers
+
+
+async def _read_json_body(reader, headers) -> dict:
+    try:
+        length = int(headers.get("content-length", "0"))
+    except ValueError:
+        raise BadRequestError("invalid Content-Length") from None
+    if length < 0 or length > MAX_BODY_BYTES:
+        raise RequestTooLargeError("request body too large",
+                                   context={"max_bytes": MAX_BODY_BYTES})
+    body = await reader.readexactly(length) if length else b"{}"
+    try:
+        data = json.loads(body or b"{}")
+    except Exception as exc:  # noqa: BLE001
+        raise BadRequestError(f"bad request: {exc}") from exc
+    if not isinstance(data, dict):
+        raise BadRequestError("payload must be a JSON object")
+    return data
+
+
+async def _async_generate(path: str, data: dict, writer) -> None:
+    if MODEL is None:
+        err = _model_ready_error()
+        _async_write(writer, err.http_status, {**err.to_dict(), "detail": STARTUP_ERROR})
+        return
+    if path == "/generate/batch":
+        prompts = data.get("prompts")
+        if not isinstance(prompts, list) or not prompts or len(prompts) > 32:
+            _async_write(writer, 400, BadRequestError(
+                "prompts must be a non-empty list of at most 32").to_dict())
+            return
+        results = await generate_batch_async(
+            MODEL, prompts, _safe_int(data.get("max_new_tokens", 150), 150),
+            _safe_float(data.get("temperature", DEFAULT_TEMPERATURE), DEFAULT_TEMPERATURE),
+            _safe_float(data.get("top_p", 0.95), 0.95))
+        _async_write(writer, 200, {"model": MODEL_ID, "results": results})
+        return
+    key = make_cache_key(data)
+    cached = CACHE.get(key)
+    if cached is not None:
+        _async_write(writer, 200, {"model": MODEL_ID, "generated_text": cached, "cached": True})
+        return
+    try:
+        answer = await generate_async(MODEL, data)
+    except Exception as exc:  # noqa: BLE001
+        classified = classify(exc)
+        _async_write(writer, 500, GenerationError(
+            f"generation failed: {classified.message}").to_dict())
+        return
+    CACHE.set(key, answer)
+    _async_write(writer, 200, {"model": MODEL_ID, "generated_text": answer, "cached": False})
+
+
+async def _async_dispatch(method, path, headers, reader, writer) -> None:
+    peer = writer.get_extra_info("peername") or ("unknown", 0)
+    if not rate_limit_allows(str(peer[0])):
+        _async_write(writer, 429, RateLimitError("rate limit exceeded").to_dict())
+        return
+    auth_err = _async_authorized(headers)
+    if auth_err is not None:
+        _async_write(writer, auth_err.http_status, auth_err.to_dict())
+        return
+    data = await _read_json_body(reader, headers) if method == "POST" else {}
+
+    if method == "GET" and path == "/health":
+        ready = MODEL is not None
+        payload: dict[str, Any] = {
+            "status": "ok" if ready else ("error" if STARTUP_ERROR else "loading"),
+            "model": MODEL_ID, "error": STARTUP_ERROR,
+            "cache_size": len(CACHE), "pid": os.getpid(), "async": True,
+        }
+        if not ready:
+            payload["code"] = _model_ready_error().code.value
+        _async_write(writer, 200 if ready else 503, payload)
+    elif method == "GET" and path == "/cache":
+        _async_write(writer, 200, CACHE.stats())
+    elif method == "POST" and path == "/shutdown":
+        _async_write(writer, 200, {"status": "shutting down"})
+        if _ASYNC_SERVER is not None:
+            asyncio.get_running_loop().call_later(0.05, _close_async_server)
+    elif method == "POST" and path == "/cache/clear":
+        CACHE.clear()
+        _async_write(writer, 200, {"status": "cache cleared"})
+    elif method == "POST" and path in ("/generate", "/generate/batch"):
+        await _async_generate(path, data, writer)
+    else:
+        _async_write(writer, 404, NotFoundError("not found").to_dict())
+
+
+async def _handle_async_client(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    """Minimal HTTP/1.1 async handler mirroring the sync endpoints."""
+    try:
+        head = await _read_request_head(reader)
+        if head is None:
+            return
+        method, path, headers = head
+        await _async_dispatch(method, path, headers, reader, writer)
+    except AiCliError as err:
+        _async_write(writer, err.http_status, err.to_dict())
+    except (asyncio.IncompleteReadError, ConnectionResetError, BrokenPipeError, TimeoutError, OSError):
+        pass
+    finally:
+        try:
+            writer.close()
+        except OSError:
+            pass
+
+
+def _close_async_server() -> None:
+    if _ASYNC_SERVER is not None:
+        _ASYNC_SERVER.close()
+
+
+async def serve_async(host: str, port: int) -> asyncio.Server:
+    """Start the asyncio server and serve until cancelled/closed.
+
+    ``Server.close()`` cancels the internal serve_forever future, which
+    surfaces as CancelledError here; treat that as a normal shutdown so
+    callers awaiting the serve task don't see a spurious cancellation.
+    """
+    global _ASYNC_SERVER
+    _ASYNC_SERVER = await asyncio.start_server(_handle_async_client, host, port)
+    try:
+        await _ASYNC_SERVER.serve_forever()
+    except asyncio.CancelledError:
+        pass
+    finally:
+        _ASYNC_SERVER.close()
+        try:
+            await asyncio.wait_for(_ASYNC_SERVER.wait_closed(), timeout=5)
+        except (TimeoutError, asyncio.CancelledError):
+            pass
+    return _ASYNC_SERVER
 
 
 def warmup(model, max_new_tokens: int = 1) -> None:
@@ -282,21 +602,51 @@ def remove_pid() -> None:
         pass
 
 
-def main() -> int:
-    global MODEL_ID, SERVER_TOKEN
 
+async def _async_entry(args) -> None:
+    if args.blocking_load:
+        await load_model_asyncio(MODEL_ID)
+    else:
+        async def _load_bg() -> None:
+            try:
+                await load_model_asyncio(MODEL_ID)
+            except AiCliError as exc:
+                print(f"Model load failed: {exc.message}", file=sys.stderr)
+        asyncio.create_task(_load_bg())
+    await serve_async(args.host, args.port)
+
+
+def _run_async_mode(args) -> int:
+    write_pid()
+    print(f"AI server (async) listening at http://{args.host}:{args.port}", file=sys.stderr)
+    try:
+        asyncio.run(_async_entry(args))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        remove_pid()
+    return 0
+
+
+
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ai-server")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Hugging Face model id")
     parser.add_argument("--host", default=os.environ.get("AI_SERVER_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("AI_SERVER_PORT", "8787")))
     parser.add_argument("--no-warmup", action="store_true", help="Never run a warmup generation")
     parser.add_argument("--blocking-load", action="store_true", help="Load the model before serving")
-    parser.add_argument(
-        "--no-auth",
-        action="store_true",
-        help="Disable the bearer-token check (only safe on a single-user box)",
-    )
-    args = parser.parse_args()
+    parser.add_argument("--no-auth", action="store_true",
+                        help="Disable the bearer-token check (only safe on a single-user box)")
+    parser.add_argument("--async", dest="async_mode", action="store_true",
+                        help="Serve via asyncio (same endpoints; /health stays responsive)")
+    return parser
+
+
+def main() -> int:
+    global MODEL_ID, SERVER_TOKEN
+
+    args = _build_parser().parse_args()
 
     # Refuse to serve a non-loopback address without authentication: that would
     # expose model inference (and /shutdown) to the whole network.
@@ -311,6 +661,9 @@ def main() -> int:
     SERVER_TOKEN = "" if args.no_auth else server_auth.load_or_create()
 
     MODEL_ID = args.model
+    if args.async_mode:
+        return _run_async_mode(args)
+
     if args.blocking_load:
         try:
             MODEL = load_model(MODEL_ID)

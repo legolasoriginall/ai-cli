@@ -80,7 +80,11 @@ def read_existing() -> str:
 
 
 def token_matches(expected: str, provided: str) -> bool:
-    """Constant-time comparison that never raises on odd input."""
+    """Constant-time comparison that never raises on odd input.
+    
+    Empty tokens never match (returns False) to prevent bypassing auth
+    when the server token is not configured.
+    """
     if not expected or not provided:
         return False
     try:

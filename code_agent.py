@@ -34,6 +34,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Callable, Optional, TypedDict
 
 # Optional readline for history/autocomplete
 try:
@@ -276,6 +277,43 @@ SKIP_DIRS = {
 }
 
 
+# Type definitions
+class ToolResult(TypedDict):
+    kind: str
+    target: str
+    result: str
+
+
+class AgentEvent(TypedDict):
+    type: str
+    tool: str | None = None
+    target: str | None = None
+    result: str | None = None
+    text: str | None = None
+    error: str | None = None
+
+
+class HooksDict(TypedDict, total=False):
+    turn_start: list[Callable]
+    turn_end: list[Callable]
+    pre_tool: list[Callable]
+    post_tool: list[Callable]
+
+
+class LedgerProtocol:
+    """Protocol for evidence ledger."""
+    def touch(self) -> None: ...
+    def record(self, command: str, ok: bool) -> None: ...
+    def is_check(self, command: str) -> bool: ...
+
+
+class GuardProtocol:
+    """Protocol for failure guard."""
+    def observe(self, command: str, ok: bool) -> None: ...
+    @property
+    def tripped(self) -> bool: ...
+
+
 def paint(text: str, ansi: str) -> str:
     """Wrap text in ANSI colour only when colour output is enabled."""
     if not COLOR["enabled"]:
@@ -301,24 +339,24 @@ class State:
     short: bool = False
     todo: str = ""
     last_goal: str = ""
-    hooks: dict | None = None
+    hooks: Optional[HooksDict] = None
     auto_poke: bool = False
     pokes: int = 0
-    ledger: object | None = None
-    guard: object | None = None
+    ledger: Optional[LedgerProtocol] = None
+    guard: Optional[GuardProtocol] = None
 
 
 class Emitter:
     """Collect (and optionally stream) machine-readable agent events."""
 
-    def __init__(self, fmt: str, output):
+    def __init__(self, fmt: str, output: Callable[[str], None]) -> None:
         self.fmt = fmt
         self.output = output
-        self.events: list[dict] = []
+        self.events: list[dict[str, Any]] = []
         self.had_error = False
 
-    def emit(self, kind: str, **data) -> None:
-        event = {"type": kind, **data}
+    def emit(self, kind: str, **data: Any) -> None:
+        event: dict[str, Any] = {"type": kind, **data}
         self.events.append(event)
         if kind == "error":
             self.had_error = True
@@ -392,11 +430,12 @@ def tool_list(state: State, body: str) -> str:
     return "\n".join(f"{'d' if e.is_dir() else 'f'}  {e.name}" for e in entries[:MAX_LINES])
 
 
-def iter_files(path: Path):
+def iter_files(path: Path) -> list[Path]:
     """Walk a file or directory, skipping caches, venvs and huge files."""
+    result: list[Path] = []
     if path.is_file():
-        yield path
-        return
+        result.append(path)
+        return result
     for root, dirs, files in os.walk(path):
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
         for name in files:
@@ -405,9 +444,10 @@ def iter_files(path: Path):
             candidate = Path(root) / name
             try:
                 if candidate.stat().st_size <= MAX_FILE_BYTES:
-                    yield candidate
+                    result.append(candidate)
             except OSError:
                 continue
+    return result
 
 
 def tool_grep(state: State, body: str) -> str:

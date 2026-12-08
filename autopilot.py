@@ -22,6 +22,7 @@ import time
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Callable, Optional, TypedDict
 
 import audit
 import permissions
@@ -34,6 +35,33 @@ try:
 except Exception:  # noqa: BLE001
     telemetry = None
     _log = None
+
+
+class DecisionDict(TypedDict):
+    allowed: bool
+    reason: str
+    danger: Optional[str]
+    notable: Optional[str]
+
+
+class StepDict(TypedDict):
+    number: int
+    command: str
+    output: str
+    ok: bool
+    error: str
+
+
+class AutoResultDict(TypedDict):
+    goal: str
+    steps: list[StepDict]
+    done: bool
+    summary: str
+    dry_run: bool
+    verified: bool
+    verify_command: str
+    verify_detail: str
+    stopped_reason: str
 
 AUTO_SYSTEM = """You are an autonomous Linux agent. Complete the user's goal with NO user interaction.
 Reply with ONLY one of:
@@ -573,11 +601,27 @@ class Decision:
 
     allowed: bool
     reason: str = ""
-    danger: str | None = None
-    notable: str | None = None
+    danger: Optional[str] = None
+    notable: Optional[str] = None
+
+    def to_dict(self) -> DecisionDict:
+        return {
+            "allowed": self.allowed,
+            "reason": self.reason,
+            "danger": self.danger,
+            "notable": self.notable,
+        }
 
 
-def evaluate(command: str, assume_yes: bool = False, confirmer=None) -> Decision:
+GenerateFn = Callable[[str, str], str]
+ConfirmerFn = Callable[[str, str], bool]
+
+
+def evaluate(
+    command: str,
+    assume_yes: bool = False,
+    confirmer: Optional[ConfirmerFn] = None,
+) -> Decision:
     """Run the full safety gate: permissions, then dangerous-command confirmation.
 
     Every path that executes a model-proposed command must call this first.
@@ -622,11 +666,20 @@ class Step:
     ok: bool = True
     error: str = ""
 
+    def to_dict(self) -> StepDict:
+        return {
+            "number": self.number,
+            "command": self.command,
+            "output": self.output,
+            "ok": self.ok,
+            "error": self.error,
+        }
+
 
 @dataclass
 class AutoResult:
     goal: str
-    steps: list = field(default_factory=list)
+    steps: list[Step] = field(default_factory=list)
     done: bool = False
     summary: str = ""
     dry_run: bool = False
@@ -634,6 +687,19 @@ class AutoResult:
     verify_command: str = ""
     verify_detail: str = ""
     stopped_reason: str = ""
+
+    def to_dict(self) -> AutoResultDict:
+        return {
+            "goal": self.goal,
+            "steps": [s.to_dict() for s in self.steps],
+            "done": self.done,
+            "summary": self.summary,
+            "dry_run": self.dry_run,
+            "verified": self.verified,
+            "verify_command": self.verify_command,
+            "verify_detail": self.verify_detail,
+            "stopped_reason": self.stopped_reason,
+        }
 
 
 # Errors that mean "the command does not exist", so retrying it is pointless.
@@ -1025,21 +1091,12 @@ def _handle_task_complete(
 
 
 def run_autopilot(
-    goal: str,
-    generate,
-    max_steps: int = 12,
-    timeout: int = 120,
-    on_step=None,
-    checkpoint_file: str | os.PathLike | None = None,
-    resume: bool = False,
-    extra_steps: int | None = None,
-    provider: str = "local",
-    model: str = "",
-    dry_run: bool = False,
-    assume_yes: bool = False,
-    confirmer=None,
-    verify: bool = True,
-    max_time: int = 0,
+    goal: str, generate: GenerateFn, max_steps: int = 12, timeout: int = 120,
+    on_step: Optional[Callable[[Step], None]] = None,
+    checkpoint_file: Optional[os.PathLike] = None, resume: bool = False,
+    extra_steps: Optional[int] = None, provider: str = "local", model: str = "",
+    dry_run: bool = False, assume_yes: bool = False,
+    confirmer: Optional[ConfirmerFn] = None, verify: bool = True, max_time: int = 0,
 ) -> AutoResult:
     """Autonomously execute a goal using `generate(prompt, system=...)`.
 

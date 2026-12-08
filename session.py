@@ -4,12 +4,26 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
+from typing import Any, TypedDict
 
 from redaction import write_private
 
 SESSION_DIR = Path(
     os.environ.get("AI_SESSION_DIR", os.path.expanduser("~/.local/share/ai-cli/sessions"))
 )
+
+
+class SessionData(TypedDict):
+    name: str
+    updated: str
+    history: str
+    metadata: dict[str, Any]
+
+
+class SessionSummary(TypedDict):
+    name: str
+    updated: str
+    turns: int
 
 
 def _slug(name: str) -> str:
@@ -20,9 +34,9 @@ def session_path(name: str = "default") -> Path:
     return SESSION_DIR / f"{_slug(name)}.json"
 
 
-def save_session(name: str, history: str, metadata: dict | None = None) -> str:
+def save_session(name: str, history: str, metadata: dict[str, Any] | None = None) -> str:
     path = session_path(name)
-    data = {
+    data: SessionData = {
         "name": name,
         "updated": datetime.now().isoformat(timespec="seconds"),
         "history": history,
@@ -33,7 +47,7 @@ def save_session(name: str, history: str, metadata: dict | None = None) -> str:
     return str(path)
 
 
-def load_session(name: str = "default") -> dict | None:
+def load_session(name: str = "default") -> SessionData | None:
     path = session_path(name)
     if not path.exists():
         return None
@@ -43,10 +57,10 @@ def load_session(name: str = "default") -> dict | None:
         return None
 
 
-def list_sessions() -> list:
+def list_sessions() -> list[SessionSummary]:
     if not SESSION_DIR.exists():
         return []
-    out = []
+    out: list[SessionSummary] = []
     for path in sorted(SESSION_DIR.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))

@@ -622,7 +622,8 @@ def test_mcp_url_validation_edge_cases():
     """Test MCP URL validation edge cases."""
     # Valid URLs
     assert mcp.validate_url("http://localhost:8080/mcp") == "http://localhost:8080/mcp"
-    assert mcp.validate_url("https://api.example.com/mcp") == "https://api.example.com/mcp"
+    # example.com resolves reliably
+    assert mcp.validate_url("https://example.com/mcp") == "https://example.com/mcp"
 
     # Invalid schemes
     import pytest
@@ -661,7 +662,8 @@ def test_server_auth_token_constant_time_comparison():
     token = "a" * 43
     assert server_auth.token_matches(token, token) is True
     assert server_auth.token_matches(token, "b" * 43) is False
-    assert server_auth.token_matches("", "") is True
+    # Empty tokens never match (security: no token configured means no auth)
+    assert server_auth.token_matches("", "") is False
     assert server_auth.token_matches("", "x") is False
 
 
@@ -685,7 +687,8 @@ def test_audit_log_redaction_preserves_structure():
         assert entry["action"] == "shell"
         assert entry["ok"] is True
         assert "secret123" not in entry["detail"]
-        assert "Authorization: Bearer" in entry["detail"]  # header name preserved
+        assert "Authorization:" in entry["detail"]  # header name preserved
+        assert "***REDACTED***" in entry["detail"]  # value masked
 
 
 def test_permissions_check_command_does_not_crash_on_malformed_input():

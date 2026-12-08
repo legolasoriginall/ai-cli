@@ -21,7 +21,9 @@ MASK = "***REDACTED***"
 # name=value, name: value, and --name=value forms where the name looks secret.
 _SECRET_NAME = (
     r"pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|"
-    r"private[_-]?key|auth|credential|session[_-]?id|cookie|bearer"
+    r"private[_-]?key|auth|credential|session[_-]?id|cookie|bearer|"
+    r"aws[_-]?(?:access[_-]?key|secret[_-]?key)|gcp[_-]?(?:key|credentials)|"
+    r"ssh[_-]?(?:key|pass)|pgp[_-]?(?:key|pass)|jwt|oauth|refresh[_-]?token"
 )
 _KV_RE = re.compile(
     rf"(?i)\b([A-Za-z0-9_.-]*(?:{_SECRET_NAME})[A-Za-z0-9_.-]*)(\s*[=:]\s*)"
@@ -37,11 +39,22 @@ _BEARER_RE = re.compile(r"(?i)\b(bearer\s+)([A-Za-z0-9._~+/=-]{8,})")
 # scheme://user:password@host and scheme://token@host
 _URL_CRED_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://[^/\s:@]+:)([^@\s/]+)(@)")
 _URL_TOKEN_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)([A-Za-z0-9._~+/=-]{16,})(@)")
+# SSH private keys
+_SSH_KEY_RE = re.compile(
+    r"-----BEGIN (?:RSA|DSA|EC|OPENSSH) PRIVATE KEY-----.*?-----END (?:RSA|DSA|EC|OPENSSH) PRIVATE KEY-----",
+    re.DOTALL,
+)
 # PEM private key blocks (possibly multi-line).
 _PEM_RE = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
     re.DOTALL,
 )
+# Environment variable assignments with secrets
+_ENV_SECRET_RE = re.compile(
+    rf"(?i)(?:^|\s)(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*={_SECRET_NAME})(\s*=\s*)(\"[^\"]*\"|'[^']*'|[^\s;&|]+)"
+)
+# Generic base64-like tokens (JWT, API keys, etc.)
+_BASE64_TOKEN_RE = re.compile(r"(?i)\b([A-Za-z0-9+/]{32,}={0,2})\b")
 
 
 def redact(text: str, max_len: int | None = None) -> str:
@@ -52,11 +65,13 @@ def redact(text: str, max_len: int | None = None) -> str:
     """
     if not text:
         return text
-    out = _PEM_RE.sub(f"-----BEGIN PRIVATE KEY-----{MASK}-----END PRIVATE KEY-----", text)
+    out = _SSH_KEY_RE.sub(f"-----BEGIN PRIVATE KEY-----{MASK}-----END PRIVATE KEY-----", text)
+    out = _PEM_RE.sub(f"-----BEGIN PRIVATE KEY-----{MASK}-----END PRIVATE KEY-----", out)
     out = _BEARER_RE.sub(lambda m: m.group(1) + MASK, out)
     out = _URL_CRED_RE.sub(lambda m: m.group(1) + MASK + m.group(3), out)
     out = _URL_TOKEN_RE.sub(lambda m: m.group(1) + MASK + m.group(3), out)
     out = _FLAG_RE.sub(lambda m: m.group(1) + m.group(2) + MASK, out)
+    out = _ENV_SECRET_RE.sub(lambda m: m.group(1) + m.group(2) + MASK, out)
     # `-p hunter2` (mysql's bare -p with a space). Scoped to mysql so that
     # `grep -p pattern` and friends are left untouched.
     out = re.sub(
@@ -72,6 +87,11 @@ def redact(text: str, max_len: int | None = None) -> str:
     out = _KV_RE.sub(
         lambda m: m.group(0) if m.group(3).strip("\"'") == MASK
         else m.group(1) + m.group(2) + MASK,
+        out,
+    )
+    # Generic base64-like tokens (only if not already masked)
+    out = _BASE64_TOKEN_RE.sub(
+        lambda m: MASK if m.group(1) != MASK else m.group(0),
         out,
     )
     # A value already masked must not be masked twice. Keep one separator so

@@ -13,6 +13,7 @@ import json
 import os
 import time
 from pathlib import Path
+from typing import Any, TypedDict
 
 from redaction import redact, tighten
 
@@ -24,27 +25,51 @@ AUDIT_FILE = Path(
 )
 
 
+class AuditEntry(TypedDict):
+    timestamp: int
+    action: str
+    detail: str
+    ok: bool
+    session: str
+    meta: dict[str, Any]
+
+
+def _safe_json_value(value: Any) -> Any:
+    """Convert a value to a JSON-serializable form."""
+    if isinstance(value, (str, int, float, bool, type(None))):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_safe_json_value(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _safe_json_value(v) for k, v in value.items()}
+    if isinstance(value, set):
+        return [_safe_json_value(v) for v in value]
+    # For other objects (including custom objects), return string representation
+    return str(value)
+
+
 def record(
     action: str,
     detail: str,
     ok: bool = True,
     session: str = "",
-    meta: dict | None = None,
+    meta: dict[str, Any] | None = None,
 ) -> None:
     """Append one audit entry. Never raises."""
     try:
         AUDIT_FILE.parent.mkdir(parents=True, exist_ok=True)
         tighten(AUDIT_FILE)
-        entry = {
+        entry: AuditEntry = {
             "timestamp": int(time.time()),
             "action": action,          # "shell" | "mcp" | "plan" | "complete" | "blocked"
             "detail": redact(detail),
             "ok": ok,
             "session": session,
+            "meta": {},
         }
         if meta:
             entry["meta"] = {
-                key: (redact(value) if isinstance(value, str) else value)
+                key: (redact(_safe_json_value(value)) if isinstance(value, str) else _safe_json_value(value))
                 for key, value in meta.items()
             }
         # Append via a private-mode handle so the file is 0600 from creation.
@@ -59,11 +84,11 @@ def record(
         pass
 
 
-def history(limit: int = 50) -> list:
+def history(limit: int = 50) -> list[AuditEntry]:
     """Return the most recent audit entries (newest last)."""
     if not AUDIT_FILE.exists():
         return []
-    out = []
+    out: list[AuditEntry] = []
     try:
         lines = AUDIT_FILE.read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -76,7 +101,7 @@ def history(limit: int = 50) -> list:
     return out
 
 
-def format_history(entries: list) -> str:
+def format_history(entries: list[AuditEntry]) -> str:
     if not entries:
         return "No audit history yet."
     lines = []

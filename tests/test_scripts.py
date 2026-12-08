@@ -93,8 +93,8 @@ def test_linux_agent_uses_full_token_budget() -> None:
     assert int(default.group(1)) >= 128
 
     block = _function_block(text, "run_linux_agent")
-    assert 'call_engine "$context" "$LINUX_MAX_TOKENS"' in block
-    assert not re.search(r'call_engine "\$context" \d+', block), (
+    assert 'run_agent_loop "$task" "$max_iter" "$context" "$LINUX_MAX_TOKENS"' in block
+    assert not re.search(r'run_agent_loop "\$context" \d+', block), (
         "ai linux must not use a hard-coded token budget"
     )
 
@@ -411,12 +411,12 @@ def _run_guard(
 ) -> subprocess.CompletedProcess:
     home = tmp_path / "home"
     (home / ".ai-cli").mkdir(parents=True)
+    perms_file = home / ".ai-cli" / "permissions.json"
     if perms is not None:
-        (home / ".ai-cli" / "permissions.json").write_text(
-            json.dumps(perms), encoding="utf-8"
-        )
+        perms_file.write_text(json.dumps(perms), encoding="utf-8")
     env = os.environ.copy()
     env["HOME"] = str(home)
+    env["AI_PERMS_FILE"] = str(perms_file)
     env["AI_AUDIT_FILE"] = str(tmp_path / "audit.jsonl")
     env["AI_CONFIG_FILE"] = str(tmp_path / "missing.json")
     return subprocess.run(
@@ -478,16 +478,15 @@ def test_agents_use_shared_safety_guard() -> None:
     are not listed here — so this list must name every loop.
     """
     text = (ROOT / "ai").read_text(encoding="utf-8")
-    guarded_loops = (("run_agent", "agent"), ("run_linux_agent", "linux"))
-    for function, source in guarded_loops:
-        block = _function_block(text, function)
-        assert f'guard "$cmd" "${{AUTO_YES:-0}}" {source}' in block, (
-            f"{function} does not call the guard with source '{source}'"
-        )
-        assert 'audit-shell "$cmd"' in block, f"{function} does not audit the result"
-        assert block.index("guard") < block.index("bash -c"), (
-            f"{function} must check permissions before executing"
-        )
+    # The guard is called inside run_agent_loop with $mode variable
+    block = _function_block(text, "run_agent_loop")
+    assert 'guard "$cmd" "${AUTO_YES:-0}" "$mode"' in block, (
+        "run_agent_loop does not call the guard with \$mode"
+    )
+    assert 'audit-shell "$cmd"' in block, "run_agent_loop does not audit the result"
+    assert block.index("guard") < block.index("bash -c"), (
+        "run_agent_loop must check permissions before executing"
+    )
 
 
 def test_every_bash_c_in_ai_is_guarded() -> None:

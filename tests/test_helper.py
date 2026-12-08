@@ -215,9 +215,8 @@ def test_perms_grant_revoke_list(tmp_path, monkeypatch):
 
     # List
     listed = perms.list_permissions()
-    assert "/tmp/test" in listed
-    assert listed["/tmp/test"]["read"] is True
-    assert listed["/tmp/test"]["write"] is True
+    assert "/tmp/test" in listed["read"]
+    assert "/tmp/test" in listed["write"]
 
     # Revoke
     result = perms.revoke("/tmp/test")
@@ -227,7 +226,8 @@ def test_perms_grant_revoke_list(tmp_path, monkeypatch):
 
     # List again
     listed = perms.list_permissions()
-    assert "/tmp/test" not in listed
+    assert "/tmp/test" not in listed["read"]
+    assert "/tmp/test" not in listed["write"]
 
 
 def test_perms_is_granted(tmp_path, monkeypatch):
@@ -416,8 +416,7 @@ when_to_use: test
 def test_format_discovery():
     import free_ai
     # Just ensure it doesn't crash with empty results
-    result = {"providers": [], "cached": True, "refreshed_at": 0}
-    out = free_ai.format_discovery(result)
+    out = free_ai.format_discovery([])
     assert "No free providers" in out or "providers" in out.lower()
 
 
