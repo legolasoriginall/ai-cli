@@ -164,6 +164,11 @@ from .multimodal import (
     generate_speech,
     generate_image,
 )
+from .contracts import (
+    ModelMarketplace,
+    MockERC20,
+    MarketplaceSmartContract,
+)
 
 __version__ = "0.1.0"
 __all__ = [
@@ -280,6 +285,9 @@ __all__ = [
     "transcribe_audio",
     "generate_speech",
     "generate_image",
+    "ModelMarketplace",
+    "MockERC20",
+    "MarketplaceSmartContract",
     "WebUI",
     "DistributedAI",
 ]
