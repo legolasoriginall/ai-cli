@@ -70,7 +70,10 @@ def redact(text: str, max_len: int | None = None) -> str:
         out,
     )
     out = _KV_RE.sub(
-        lambda m: m.group(0) if m.group(3).strip("\"'") == MASK
+        lambda m: m.group(0) if (
+            m.group(3).strip("\"'") == MASK
+            or "bearer" in m.group(3).lower()
+        )
         else m.group(1) + m.group(2) + MASK,
         out,
     )

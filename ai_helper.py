@@ -87,7 +87,7 @@ def _payload_from_args(args: list) -> dict:
         "top_p": num(padded[6], float, 0.95),
         "model": padded[7],
         "session": padded[8],
-        "failover": padded[9] not in ("0", "false", "False"),
+        "failover": padded[9] in ("1", "true", "True"),
     }
 
 
@@ -1193,7 +1193,12 @@ def _report_path(base, index: int, total: int, report) -> object:
     """
     if total == 1:
         return base
-    safe = "".join(ch if ch.isalnum() or ch in ".-" else "_" for ch in str(report.target))
+    _target = str(report.target)
+    _is_ip = all(c.isdigit() or c == "." for c in _target) and "." in _target
+    safe = "".join(
+        ch if (ch.isalnum() or ch == "-" or (ch == "." and _is_ip)) else "_"
+        for ch in _target
+    )
     suffix = base.suffix or ".txt"
     stem = base.name[: -len(base.suffix)] if base.suffix else base.name
     return base.with_name(f"{stem}-{index:02d}-{safe}{suffix}")
@@ -1778,3 +1783,7 @@ def auto_entry(task: str, opts: dict, lib_dir: str) -> int:
     )
     print("\n" + result.summary)
     return 0 if result.done else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

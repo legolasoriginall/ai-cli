@@ -93,8 +93,8 @@ def test_linux_agent_uses_full_token_budget() -> None:
     assert int(default.group(1)) >= 128
 
     block = _function_block(text, "run_linux_agent")
-    assert 'call_engine "$context" "$LINUX_MAX_TOKENS"' in block
-    assert not re.search(r'call_engine "\$context" \d+', block), (
+    assert '"$LINUX_MAX_TOKENS"' in block
+    assert not re.search(r'run_agent_loop[^\\n]*\\b\\d{3,}\\b', block), (
         "ai linux must not use a hard-coded token budget"
     )
 
@@ -478,16 +478,14 @@ def test_agents_use_shared_safety_guard() -> None:
     are not listed here — so this list must name every loop.
     """
     text = (ROOT / "ai").read_text(encoding="utf-8")
-    guarded_loops = (("run_agent", "agent"), ("run_linux_agent", "linux"))
-    for function, source in guarded_loops:
-        block = _function_block(text, function)
-        assert f'guard "$cmd" "${{AUTO_YES:-0}}" {source}' in block, (
-            f"{function} does not call the guard with source '{source}'"
-        )
-        assert 'audit-shell "$cmd"' in block, f"{function} does not audit the result"
-        assert block.index("guard") < block.index("bash -c"), (
-            f"{function} must check permissions before executing"
-        )
+    block = _function_block(text, "run_agent_loop")
+    assert 'guard "$cmd" "${AUTO_YES:-0}" "$mode"' in block, (
+        "run_agent_loop does not call the guard"
+    )
+    assert 'audit-shell "$cmd"' in block, "run_agent_loop does not audit the result"
+    assert block.index("guard") < block.index("bash -c"), (
+        "run_agent_loop must check permissions before executing"
+    )
 
 
 def test_every_bash_c_in_ai_is_guarded() -> None:

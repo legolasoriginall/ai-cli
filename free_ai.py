@@ -358,6 +358,8 @@ def _record_usage(name: str, ok: bool) -> None:
 
 def format_discovery(providers: list[Provider] | None = None) -> str:
     """Human-readable view of what auto-discovery currently sees."""
+    if isinstance(providers, dict):
+        providers = providers.get("providers", []) if isinstance(providers.get("providers", []), list) else []
     providers = providers if providers is not None else discover()
     lines = [
         "Free AI providers (auto-discovered; no key required)",

@@ -43,10 +43,17 @@ def record(
             "session": session,
         }
         if meta:
-            entry["meta"] = {
-                key: (redact(value) if isinstance(value, str) else value)
-                for key, value in meta.items()
-            }
+            safe_meta = {}
+            for key, value in meta.items():
+                if isinstance(value, str):
+                    safe_meta[key] = redact(value)
+                else:
+                    try:
+                        json.dumps(value, ensure_ascii=False)
+                        safe_meta[key] = value
+                    except (TypeError, ValueError):
+                        safe_meta[key] = repr(value)
+            entry["meta"] = safe_meta
         # Append via a private-mode handle so the file is 0600 from creation.
         fd = os.open(AUDIT_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:

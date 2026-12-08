@@ -954,7 +954,7 @@ def trim_context(parts: list[str], budget: int) -> list[str]:
     return [project] + list(reversed(kept)) + [task]
 
 
-def persist(state: State, output=None) -> str:
+def persist(state: State, output=None) -> "Path":
     """Save the session continuously, not only when the REPL exits."""
     path = save_session(
         state.session, state.history,
@@ -963,6 +963,7 @@ def persist(state: State, output=None) -> str:
             "todo": state.todo, "short": state.short,
         },
     )
+    path = Path(path)
     if output:
         output(f"  Session saved: {path}")
     return path
