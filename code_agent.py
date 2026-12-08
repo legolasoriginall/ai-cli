@@ -1376,6 +1376,7 @@ def build_generator(helper: str, python: str):
             [python, helper, "generate", json.dumps(payload, ensure_ascii=False)],
             capture_output=True,
             text=True,
+            timeout=120,
         )
         if result.returncode != 0 or not result.stdout.strip():
             raise RuntimeError(result.stderr.strip() or "model returned no answer")
