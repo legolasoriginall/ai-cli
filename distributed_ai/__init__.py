@@ -131,6 +131,19 @@ from .webrtc import WebRTCSignalingServer, WebRTCSignal, WebRTCPeer, SignalingMe
 from .pwa import PWAConfig, PWAManager, PWAServer, generate_pwa_html
 from .web_ui import WebUI
 from .node import DistributedAI
+from .sdk import (
+    DistributedAIConfig,
+    InferenceOptions,
+    InferenceResult,
+    ModelInfo,
+    DistributedAIClient,
+    DistributedAISyncClient,
+    quick_infer,
+    infer_sync,
+    stream_infer,
+    create_client,
+    create_sync_client,
+)
 
 __version__ = "0.1.0"
 __all__ = [
@@ -218,6 +231,17 @@ __all__ = [
     "get_metrics",
     "record_metric",
     "trace",
+    "DistributedAIConfig",
+    "InferenceOptions",
+    "InferenceResult",
+    "ModelInfo",
+    "DistributedAIClient",
+    "DistributedAISyncClient",
+    "quick_infer",
+    "infer_sync",
+    "stream_infer",
+    "create_client",
+    "create_sync_client",
     "WebUI",
     "DistributedAI",
 ]
