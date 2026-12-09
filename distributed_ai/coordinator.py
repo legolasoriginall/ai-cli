@@ -4,9 +4,7 @@ Inference Coordinator for Distributed AI
 
 import asyncio
 import time
-import uuid
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set, Any
+from typing import Dict, List
 
 from .network import P2PNetwork
 from .sharding import ModelRegistry
@@ -46,16 +44,9 @@ class InferenceCoordinator:
         locations = self.registry.get_shard_locations(model_id)
 
         if not locations:
-            return InferenceResponse(
-                request_id=request.request_id,
-                model_id=model_id,
-                text="",
-                tokens_generated=0,
-                latency_ms=0,
-                nodes_involved=[],
-                success=False,
-                error=f"Model {model_id} not available in network"
-            )
+            # No sharded model available — fall back to a local free backend so a
+            # single node works out of the box as a "free AI cloud" endpoint.
+            return await self._fallback_inference(request)
 
         pipeline = self._build_pipeline(request, locations)
         start_time = time.time()
@@ -73,6 +64,77 @@ class InferenceCoordinator:
             error=result.get("error")
         )
 
+    def _fallback_candidates(self, model: str) -> list[tuple[str, str]]:
+        explicit = model.split("/", 1)[0] if model.startswith(("ollama/", "lmstudio/", "opencode/")) else None
+        candidates = [(explicit, model)] if explicit else []
+        candidates.extend([
+            ("ollama", (model if not explicit else "") or "qwen2.5:0.5b"),
+            ("lmstudio", (model if not explicit else "") or "qwen2.5-1.5b-instruct"),
+            ("opencode", (model if not explicit else "") or "opencode/big-pickle"),
+        ])
+        seen: set[tuple[str, str]] = set()
+        ordered = []
+        for item in candidates:
+            if item not in seen:
+                seen.add(item)
+                ordered.append(item)
+        return ordered
+
+    def _try_local_backend(self, provider: str, model: str, prompt: str, system: str,
+                           history: str, max_tokens: int, temperature: float, top_p: float) -> str:
+        name = model.split("/", 1)[-1] if model.startswith(f"{provider}/") else model
+        if provider == "ollama":
+            from ollama_provider import generate as gen
+            return gen(prompt, model=name, system=system, history=history,
+                       temperature=temperature, top_p=top_p, max_tokens=max_tokens)
+        if provider == "lmstudio":
+            from lmstudio_provider import generate as gen
+            return gen(prompt, model=name, system=system, history=history,
+                       temperature=temperature, top_p=top_p, max_tokens=max_tokens)
+        from opencode_provider import generate as gen
+        return gen(prompt, model=model or "opencode/big-pickle", system=system, history=history)
+
+    async def _fallback_inference(self, request: InferenceRequest) -> InferenceResponse:
+        """Serve inference via a local free backend when no shard is available."""
+        start = time.time()
+        prompt = request.prompt
+        model_id = (request.model_id or "").strip()
+        model = "" if model_id in ("free-auto", "auto", "free", "default") else model_id
+        params = request.params or {}
+        opts = {
+            "system": params.get("system", ""),
+            "history": params.get("history", ""),
+            "max_tokens": int(params.get("max_tokens", request.max_tokens or 256)),
+            "temperature": float(params.get("temperature", request.temperature or 0.7)),
+            "top_p": float(params.get("top_p", request.top_p or 0.9)),
+        }
+
+        def _call():
+            errors = []
+            for provider, m in self._fallback_candidates(model):
+                try:
+                    text = self._try_local_backend(provider, m, prompt, **opts)
+                    return text, [f"local:{provider}"]
+                except Exception as e:  # noqa: BLE001
+                    errors.append(f"{provider}: {e}")
+            raise RuntimeError("No free backend available. " + " | ".join(errors[-3:]))
+
+        try:
+            text, nodes = await asyncio.to_thread(_call)
+            latency = (time.time() - start) * 1000
+            return InferenceResponse(
+                request_id=request.request_id, model_id=model_id or "free-auto", text=text,
+                tokens_generated=len((text or "").split()), latency_ms=latency,
+                nodes_involved=nodes, success=True, error=None,
+            )
+        except Exception as e:  # noqa: BLE001
+            latency = (time.time() - start) * 1000
+            return InferenceResponse(
+                request_id=request.request_id, model_id=model_id or "free-auto", text="",
+                tokens_generated=0, latency_ms=latency, nodes_involved=[],
+                success=False, error=str(e),
+            )
+
     def _build_pipeline(self, request: "InferenceRequest",
                         locations: Dict[int, List[str]]) -> List[Dict]:
         """Build execution pipeline for distributed inference"""
@@ -83,8 +145,6 @@ class InferenceCoordinator:
             if not nodes:
                 continue
 
-            # Import here to avoid circular import
-            from .sharding import ModelRegistry
             node = self.registry.find_best_node_for_shard(
                 request.model_id, shard_idx
             )
@@ -176,16 +236,12 @@ class InferenceCoordinator:
         """Execute a shard locally using actual model inference"""
         model_id = payload.get("model_id")
         shard_index = payload.get("shard_index")
-        input_data = payload.get("input")
-        params = payload.get("params", {})
         is_first = payload.get("is_first", False)
         is_last = payload.get("is_last", False)
 
         # Get or create engine for this shard
         engine_key = f"{model_id}:{shard_index}"
         if engine_key not in self.local_engines:
-            # Create engine config
-            from .inference import ShardConfig
             config = ShardConfig(
                 model_id=model_id,
                 shard_index=shard_index,
@@ -204,10 +260,6 @@ class InferenceCoordinator:
         engine = self.local_engines[engine_key]
 
         # Run inference
-        is_first = payload.get("is_first", False)
-        is_last = payload.get("is_last", False)
-        generation_config = payload.get("params", {})
-
         result = await engine.infer(
             input_data=payload.get("input"),
             is_first=is_first,
@@ -234,10 +286,3 @@ class InferenceCoordinator:
     async def _handle_shard_assignment(self, data: dict, sender):
         """Handle shard assignment from coordinator"""
         pass
-
-
-import time
-import json
-import uuid
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set, Any

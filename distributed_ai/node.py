@@ -18,9 +18,7 @@ except ImportError:  # pragma: no cover - optional dep
     WebUI = None  # type: ignore[assignment,misc]
 from dataclasses import asdict
 
-from dataclasses import asdict
-
-from .network import NodeInfo, ModelShard
+from .network import NodeInfo
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +40,7 @@ class DistributedAI:
         self.network = P2PNetwork(self.node_id, bootstrap_nodes=self.bootstrap_nodes)
         self.registry = ModelRegistry()
         self.coordinator = InferenceCoordinator(self.network, self.registry, self.node_id)
-        self.web_ui = WebUI(self.network, self.coordinator, self.registry, port=web_port)
+        self.web_ui = WebUI(self.network, self.coordinator, self.registry, port=web_port) if WebUI else None
 
         self.running = False
 
@@ -55,14 +53,19 @@ class DistributedAI:
         await self.network.start()
 
         # Start web UI
-        await self.web_ui.start()
+        if self.web_ui:
+            await self.web_ui.start()
 
         # If worker, announce available models/shards
         if self.role in (NodeRole.WORKER, NodeRole.COORDINATOR):
             await self._announce_capabilities()
 
         logger.info(f"Node {self.node_id} started successfully")
-        logger.info(f"Web UI: http://localhost:{self.web_ui.port}")
+        if self.web_ui:
+            logger.info(f"Web UI: http://localhost:{self.web_ui.port}")
+            logger.info("Free AI cloud endpoint: POST /api/inference {\"prompt\":\"...\"}")
+        else:
+            logger.warning("Web UI unavailable (aiohttp not installed). Install aiohttp to serve inference.")
 
     async def _announce_capabilities(self):
         """Announce this node's models and shards to the network"""

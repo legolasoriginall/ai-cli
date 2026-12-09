@@ -84,14 +84,21 @@ def _parse_response(raw):
     return str(text).strip() if isinstance(text, str) else str(text)
 
 
-def generate(prompt, model="", system="", history="", url=None, timeout=DEFAULT_TIMEOUT):
-    """Generate text via a running distributed node."""
+def generate(prompt, model="", system="", history="", url=None, timeout=DEFAULT_TIMEOUT,
+             max_tokens=300, temperature=0.7, top_p=0.95):
+    """Generate text via a running distributed node (`ai node`)."""
     base = _resolve_url(url)
     endpoint = f"{base}/api/inference"
     body = {
-        "prompt": _build_prompt(system, history, prompt),
+        "prompt": prompt,
         "model": _normalise_model(model),
-        "params": {},
+        "system": system or "",
+        "history": history or "",
+        "params": {
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "top_p": top_p,
+        },
     }
     raw = _post(endpoint, body, timeout)
     return _parse_response(raw)

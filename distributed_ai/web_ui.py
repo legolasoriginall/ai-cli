@@ -22,6 +22,7 @@ class WebUI:
 
     def _register_routes(self):
         """Build the aiohttp application and register routes (testable)."""
+        self._start_time = time.time()
         self.app = web.Application()
         self.app.router.add_get("/", self._index)
         self.app.router.add_get("/api/status", self._api_status)
@@ -52,7 +53,9 @@ class WebUI:
             "node_id": self.network.node_id,
             "peers": len(self.network.peers),
             "models": list(self.registry.models.keys()),
-            "uptime": time.time() - getattr(self, '_start_time', time.time())
+            "uptime": time.time() - getattr(self, '_start_time', time.time()),
+            "free_cloud": True,
+            "endpoint": "/api/inference",
         })
 
     async def _api_nodes(self, request):
@@ -83,15 +86,19 @@ class WebUI:
         return web.json_response({"models": models})
 
     async def _api_inference(self, request):
-        """Handle inference request from web UI"""
+        """Handle inference request from web UI / distributed_provider."""
         try:
             data = await request.json()
             prompt = data.get("prompt", "")
-            model_id = data.get("model", "")
-            params = data.get("params", {})
+            model_id = data.get("model", "") or "free-auto"
+            params = dict(data.get("params") or {})
+            # distributed_provider sends these at top level; merge for fallback.
+            for key in ("system", "history", "max_tokens", "temperature", "top_p"):
+                if key in data and key not in params:
+                    params[key] = data[key]
 
-            if not prompt or not model_id:
-                return web.json_response({"error": "Missing prompt or model"}, status=400)
+            if not prompt:
+                return web.json_response({"error": "Missing prompt"}, status=400)
 
             from .inference import InferenceRequest
 
@@ -101,7 +108,10 @@ class WebUI:
                 prompt=prompt,
                 params=params,
                 requester_id=self.network.node_id,
-                timestamp=time.time()
+                timestamp=time.time(),
+                max_tokens=int(params.get("max_tokens", 256)),
+                temperature=float(params.get("temperature", 0.7)),
+                top_p=float(params.get("top_p", 0.9)),
             )
 
             response = await self.coordinator.coordinate_inference(req)

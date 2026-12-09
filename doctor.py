@@ -268,6 +268,29 @@ def _format_modules(modules: dict) -> list:
     return lines
 
 
+def _format_extras(report: dict) -> list:
+    lines = []
+    tools = report.get("tools", {})
+    if tools:
+        lines.append("Tools:")
+        for name, path in tools.items():
+            lines.append(f"  {name:10} {path or 'not found'}")
+    paths = report.get("paths", {})
+    if paths:
+        lines.extend(["", "Paths:"])
+        for path, info in sorted(paths.items()):
+            lines.append(f"  {path}: {'found' if info.get('exists') else 'not found'}")
+    core = report.get("core_modules", {})
+    if core:
+        broken = [n for n, i in core.items() if not i.get("ok")]
+        if broken:
+            lines.extend(["", "Core modules failing to import: " + ", ".join(broken)])
+    issues = report.get("issues", [])
+    healthy = report.get("healthy", True)
+    lines.extend(["", f"Overall: {'healthy' if healthy else 'issues: ' + '; '.join(issues)}"])
+    return lines
+
+
 def format_report(report: dict) -> str:
     """Render a health report.
 
@@ -285,50 +308,20 @@ def format_report(report: dict) -> str:
         accel = "CUDA" if hw.get("cuda") else ("CPU only" if hw.get("cuda") is False else "unknown")
         lines.append(f"Hardware:   {hw.get('cpus')} CPUs, {hw.get('ram_gb', '?')} GB RAM, {accel}")
     lines += [""] + _format_modules(report.get("modules", {})) + [""]
-
     srv = report.get("server", {})
     state = "READY" if srv.get("ready") else ("LOADING" if srv.get("running") else "stopped")
     lines.append(f"Server:     {srv.get('url', server_url())} [{state}]")
     if srv.get("model"):
         lines.append(f"  model: {srv['model']}")
     lines.append("")
-
     install = report.get("install", {})
     if install:
-        lines.append("Install:")
-        lines.append(f"  launcher   {install.get('launcher')}")
-        lines.append(f"  modules    {install.get('lib_dir')}")
-        lines.append(f"  config     {install.get('config')}")
-    lines.append("")
-
+        lines.extend(["Install:", f"  launcher   {install.get('launcher')}",
+                      f"  modules    {install.get('lib_dir')}", f"  config     {install.get('config')}", ""])
     knowledge = _format_knowledge(report.get("knowledge", {}))
     if knowledge:
         lines += knowledge + [""]
-
-    tools = report.get("tools", {})
-    if tools:
-        lines.append("Tools:")
-        for name, path in tools.items():
-            lines.append(f"  {name:10} {path or 'not found'}")
-
-    paths = report.get("paths", {})
-    if paths:
-        lines.append("")
-        lines.append("Paths:")
-        for path, info in sorted(paths.items()):
-            lines.append(f"  {path}: {'found' if info.get('exists') else 'not found'}")
-
-    core = report.get("core_modules", {})
-    if core:
-        broken = [n for n, i in core.items() if not i.get("ok")]
-        if broken:
-            lines.append("")
-            lines.append("Core modules failing to import: " + ", ".join(broken))
-
-    issues = report.get("issues", [])
-    healthy = report.get("healthy", True)
-    lines.append("")
-    lines.append(f"Overall: {'healthy' if healthy else 'issues: ' + '; '.join(issues)}")
+    lines.extend(_format_extras(report))
     return "\n".join(lines)
 
 

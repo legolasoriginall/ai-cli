@@ -44,6 +44,20 @@ def list_models() -> list[str]:
         return []
 
 
+def _build_messages(system: str, history: str, prompt: str) -> list:
+    messages = []
+    if history:
+        for line in history.strip().split("\n"):
+            if line.startswith("User: "):
+                messages.append({"role": "user", "content": line[6:]})
+            elif line.startswith("Assistant: "):
+                messages.append({"role": "assistant", "content": line[11:]})
+    if system:
+        messages.insert(0, {"role": "system", "content": system})
+    messages.append({"role": "user", "content": prompt})
+    return messages
+
+
 def generate(
     prompt: str,
     model: str = "qwen2.5:1.5b",
@@ -54,48 +68,27 @@ def generate(
     top_p: float = 0.95,
     max_tokens: int = 300,
 ) -> str:
-    """Generate text using Ollama /api/generate."""
-    # Build messages from history + system + prompt
-    messages = []
-    if history:
-        # Parse simple "User: ...\nAssistant: ..." format
-        for line in history.strip().split("\n"):
-            if line.startswith("User: "):
-                messages.append({"role": "user", "content": line[6:]})
-            elif line.startswith("Assistant: "):
-                messages.append({"role": "assistant", "content": line[11:]})
-
-    if system:
-        messages.insert(0, {"role": "system", "content": system})
-    messages.append({"role": "user", "content": prompt})
-
+    """Generate text using Ollama /api/chat."""
     payload = {
         "model": model,
-        "messages": messages,
+        "messages": _build_messages(system, history, prompt),
         "stream": False,
-        "options": {
-            "temperature": temperature,
-            "top_p": top_p,
-            "num_predict": max_tokens,
-        },
+        "options": {"temperature": temperature, "top_p": top_p, "num_predict": max_tokens},
     }
-
     data = json.dumps(payload).encode()
     req = _request("/api/chat", data=data, method="POST")
-
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-            result = json.loads(resp.read().decode())
-            return result.get("message", {}).get("content", "")
+            return json.loads(resp.read().decode()).get("message", {}).get("content", "")
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "ignore")
         try:
             msg = json.loads(detail).get("error", detail)
         except json.JSONDecodeError:
             msg = detail
-        raise RuntimeError(f"Ollama error {exc.code}: {msg}")
+        raise RuntimeError(f"Ollama error {exc.code}: {msg}") from exc
     except Exception as exc:
-        raise RuntimeError(f"Ollama request failed: {exc}")
+        raise RuntimeError(f"Ollama request failed: {exc}") from exc
 
 
 def generate_stream(
@@ -108,36 +101,16 @@ def generate_stream(
     max_tokens: int = 300,
     callback=None,
 ) -> str:
-    """Generate with streaming callback."""
-    messages = []
-    if history:
-        for line in history.strip().split("\n"):
-            if line.startswith("User: "):
-                messages.append({"role": "user", "content": line[6:]})
-            elif line.startswith("Assistant: "):
-                messages.append({"role": "assistant", "content": line[11:]})
-
-    if system:
-        messages.insert(0, {"role": "system", "content": system})
-    messages.append({"role": "user", "content": prompt})
-
+    """Generate with streaming callback (uses /api/generate)."""
     payload = {
-        "model": prompt,  # ollama uses "model" for /api/generate
+        "model": model,
         "prompt": prompt,
         "system": system,
         "stream": True,
-        "options": {
-            "temperature": temperature,
-            "top_p": top_p,
-            "num_predict": max_tokens,
-        },
+        "options": {"temperature": temperature, "top_p": top_p, "num_predict": max_tokens},
     }
-
-    # Note: Ollama's /api/generate uses "prompt" not "messages"
-    # For chat use /api/chat with "messages"
     data = json.dumps(payload).encode()
     req = _request("/api/generate", data=data, method="POST")
-
     chunks = []
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
@@ -146,21 +119,20 @@ def generate_stream(
                     continue
                 try:
                     chunk = json.loads(line.decode())
-                    token = chunk.get("response", "")
-                    if token:
-                        chunks.append(token)
-                        if callback:
-                            callback(token)
                 except json.JSONDecodeError:
                     continue
+                token = chunk.get("response", "")
+                if token:
+                    chunks.append(token)
+                    if callback:
+                        callback(token)
                 if chunk.get("done"):
                     break
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "ignore")
-        raise RuntimeError(f"Ollama error {exc.code}: {detail}")
+        raise RuntimeError(f"Ollama error {exc.code}: {detail}") from exc
     except Exception as exc:
-        raise RuntimeError(f"Ollama stream failed: {exc}")
-
+        raise RuntimeError(f"Ollama stream failed: {exc}") from exc
     return "".join(chunks)
 
 

@@ -87,7 +87,15 @@ async def test_api_infer_alias(ui):
 async def test_api_inference_missing_fields(ui):
     ui._register_routes()
     async with test_utils.TestClient(test_utils.TestServer(ui.app)) as client:
-        resp = await client.post("/api/inference", json={"prompt": "hi"})
+        # prompt is required
+        resp = await client.post("/api/inference", json={"model": "m1"})
         assert resp.status == 400
-        resp2 = await client.post("/api/inference", json={"model": "m1"})
-        assert resp2.status == 400
+        data = await resp.json()
+        assert "prompt" in data["error"].lower()
+        # model defaults to free-auto when omitted
+        resp2 = await client.post("/api/inference", json={"prompt": "hi"})
+        assert resp2.status == 200
+        body = await resp2.json()
+        assert body["success"] is True
+        req = ui.coordinator.coordinate_inference.await_args.args[0]
+        assert req.model_id == "free-auto"

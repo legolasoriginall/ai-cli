@@ -44,6 +44,20 @@ def list_models() -> list[str]:
         return []
 
 
+def _build_messages(system: str, history: str, prompt: str) -> list:
+    messages = []
+    if history:
+        for line in history.strip().split("\n"):
+            if line.startswith("User: "):
+                messages.append({"role": "user", "content": line[6:]})
+            elif line.startswith("Assistant: "):
+                messages.append({"role": "assistant", "content": line[11:]})
+    if system:
+        messages.insert(0, {"role": "system", "content": system})
+    messages.append({"role": "user", "content": prompt})
+    return messages
+
+
 def generate(
     prompt: str,
     model: str = "qwen2.5-1.5b-instruct",
@@ -55,46 +69,30 @@ def generate(
     max_tokens: int = 300,
 ) -> str:
     """Generate text using LM Studio /v1/chat/completions (OpenAI-compatible)."""
-    messages = []
-    if history:
-        for line in history.strip().split("\n"):
-            if line.startswith("User: "):
-                messages.append({"role": "user", "content": line[6:]})
-            elif line.startswith("Assistant: "):
-                messages.append({"role": "assistant", "content": line[11:]})
-
-    if system:
-        messages.insert(0, {"role": "system", "content": system})
-    messages.append({"role": "user", "content": prompt})
-
     payload = {
         "model": model,
-        "messages": messages,
+        "messages": _build_messages(system, history, prompt),
         "temperature": temperature,
         "top_p": top_p,
         "max_tokens": max_tokens,
         "stream": False,
     }
-
     data = json.dumps(payload).encode()
     req = _request("/chat/completions", data=data, method="POST")
-
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
             result = json.loads(resp.read().decode())
             choices = result.get("choices", [])
-            if choices:
-                return choices[0].get("message", {}).get("content", "")
-            return ""
+            return choices[0].get("message", {}).get("content", "") if choices else ""
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "ignore")
         try:
             msg = json.loads(detail).get("error", {}).get("message", detail)
         except json.JSONDecodeError:
             msg = detail
-        raise RuntimeError(f"LM Studio error {exc.code}: {msg}")
+        raise RuntimeError(f"LM Studio error {exc.code}: {msg}") from exc
     except Exception as exc:
-        raise RuntimeError(f"LM Studio request failed: {exc}")
+        raise RuntimeError(f"LM Studio request failed: {exc}") from exc
 
 
 def generate_stream(
@@ -108,57 +106,41 @@ def generate_stream(
     callback=None,
 ) -> str:
     """Generate with streaming callback."""
-    messages = []
-    if history:
-        for line in history.strip().split("\n"):
-            if line.startswith("User: "):
-                messages.append({"role": "user", "content": line[6:]})
-            elif line.startswith("Assistant: "):
-                messages.append({"role": "assistant", "content": line[11:]})
-
-    if system:
-        messages.insert(0, {"role": "system", "content": system})
-    messages.append({"role": "user", "content": prompt})
-
     payload = {
         "model": model,
-        "messages": messages,
+        "messages": _build_messages(system, history, prompt),
         "temperature": temperature,
         "top_p": top_p,
         "max_tokens": max_tokens,
         "stream": True,
     }
-
     data = json.dumps(payload).encode()
     req = _request("/chat/completions", data=data, method="POST")
-
     chunks = []
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-            for line in resp:
-                if not line:
+            for raw in resp:
+                if not raw:
                     continue
-                line = line.decode().strip()
+                line = raw.decode().strip()
                 if not line or not line.startswith("data: "):
                     continue
                 if line == "data: [DONE]":
                     break
                 try:
                     chunk = json.loads(line[6:])
-                    delta = chunk.get("choices", [{}])[0].get("delta", {})
-                    token = delta.get("content", "")
-                    if token:
-                        chunks.append(token)
-                        if callback:
-                            callback(token)
+                    token = chunk.get("choices", [{}])[0].get("delta", {}).get("content", "")
                 except json.JSONDecodeError:
                     continue
+                if token:
+                    chunks.append(token)
+                    if callback:
+                        callback(token)
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "ignore")
-        raise RuntimeError(f"LM Studio error {exc.code}: {detail}")
+        raise RuntimeError(f"LM Studio error {exc.code}: {detail}") from exc
     except Exception as exc:
-        raise RuntimeError(f"LM Studio stream failed: {exc}")
-
+        raise RuntimeError(f"LM Studio stream failed: {exc}") from exc
     return "".join(chunks)
 
 
