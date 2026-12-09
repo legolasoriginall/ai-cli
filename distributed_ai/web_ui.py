@@ -2,7 +2,10 @@
 Web UI for Distributed AI Network
 """
 
-from typing import Optional
+import json
+import time
+import uuid
+
 from aiohttp import web
 
 
@@ -91,7 +94,6 @@ class WebUI:
                 return web.json_response({"error": "Missing prompt or model"}, status=400)
 
             from .inference import InferenceRequest
-            from .coordinator import InferenceResponse
 
             req = InferenceRequest(
                 request_id=str(uuid.uuid4()),
@@ -123,7 +125,7 @@ class WebUI:
 
         async for msg in ws:
             if msg.type == web.WSMsgType.TEXT:
-                data = json.loads(msg.data)
+                json.loads(msg.data)
                 # Handle client messages
 
         return ws
@@ -323,9 +325,3 @@ class WebUI:
 </body>
 </html>
         """
-
-
-import time
-import uuid
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set, Any

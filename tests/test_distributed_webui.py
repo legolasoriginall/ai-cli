@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from aiohttp import test_utils, web
+from aiohttp import test_utils
 
 from distributed_ai.web_ui import WebUI
 
