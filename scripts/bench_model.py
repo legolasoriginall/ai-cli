@@ -19,6 +19,8 @@ import json
 import os
 import sys
 import time
+import threading
+import subprocess
 from pathlib import Path
 from statistics import mean, median, stdev
 
@@ -159,62 +161,86 @@ def bench_generation(model_id: str, prompt: str, max_tokens: int = 100, runs: in
     }
 
 
-def bench_server_throughput(model_id: str, prompt: str, max_tokens: int, concurrent: int, duration: int) -> dict:
-    """Benchmark server throughput with concurrent requests."""
-    import subprocess
-    import threading
-    import time
-
-    # Start server
-    server_proc = subprocess.Popen([
-        sys.executable, str(ROOT / "ai_server.py"),
-        "--model", model_id, "--port", "0"  # 0 = auto port
-    ], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-
-    # Wait for server to start
+def _start_bench_server(model_id: str):
+    """Start ai_server.py and return (process, port)."""
+    server_proc = subprocess.Popen(
+        [sys.executable, str(ROOT / "ai_server.py"),
+         "--model", model_id, "--port", "0"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
     time.sleep(10)
-    # Extract port from output
-    # This is simplified - in practice you'd parse the server output
-    port = 8787  # default
+    # Simplified port handling; default port.
+    port = 8787
+    return server_proc, port
 
-    try:
-        import urllib.request
-        import json
 
-        url = f"http://127.0.0.1:{port}/generate"
-        results = []
-        errors = 0
+def _run_server_requests(url: str, prompt: str, max_tokens: int,
+                        concurrent: int, duration: int) -> tuple[list, int]:
+    """Run concurrent requests for duration; return (latencies, errors)."""
+    results = []
+    errors = 0
+    lock = threading.Lock()
 
-        def make_request():
-            nonlocal errors
-            payload = json.dumps({
-                "prompt": prompt,
-                "max_new_tokens": max_tokens,
-                "temperature": 0.7,
-                "top_p": 0.95,
-            }).encode()
-
-            start = time.perf_counter()
-            try:
-                req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-                with urllib.request.urlopen(req, timeout=30) as resp:
-                    resp.read()
-                elapsed = time.perf_counter() - start
+    def make_request():
+        nonlocal errors
+        payload = json.dumps({
+            "prompt": prompt,
+            "max_new_tokens": max_tokens,
+            "temperature": 0.7,
+            "top_p": 0.95,
+        }).encode()
+        start = time.perf_counter()
+        try:
+            req = urllib_request(url, payload)
+            with req:
+                pass
+            elapsed = time.perf_counter() - start
+            with lock:
                 results.append(elapsed)
-            except Exception:
+        except Exception:
+            with lock:
+                nonlocal errors
                 errors += 1
 
-        start_time = time.perf_counter()
-        threads = []
-        while time.perf_counter() - start_time < duration:
-            for _ in range(concurrent):
-                t = threading.Thread(target=make_request)
-                t.start()
-                threads.append(t)
-            for t in threads:
-                t.join(timeout=5)
-            threads.clear()
+    start_time = time.perf_counter()
+    threads = []
+    while time.perf_counter() - start_time < duration:
+        for _ in range(concurrent):
+            t = threading.Thread(target=make_request)
+            t.start()
+            threads.append(t)
+        for t in threads:
+            t.join(timeout=5)
+        threads.clear()
 
+    return results, errors
+
+
+def urllib_request(url: str, payload: bytes):
+    import urllib.request
+
+    req = urllib.request.Request(url, data=payload,
+                                headers={"Content-Type": "application/json"})
+    return urllib.request.urlopen(req, timeout=30)
+
+
+def _stop_bench_server(server_proc) -> None:
+    server_proc.terminate()
+    try:
+        server_proc.wait(timeout=5)
+    except Exception:
+        server_proc.kill()
+
+
+def bench_server_throughput(model_id: str, prompt: str, max_tokens: int,
+                           concurrent: int, duration: int) -> dict:
+    """Benchmark server throughput with concurrent requests."""
+    server_proc, port = _start_bench_server(model_id)
+    url = f"http://127.0.0.1:{port}/generate"
+
+    try:
+        results, errors = _run_server_requests(url, prompt, max_tokens,
+                                             concurrent, duration)
         return {
             "model": model_id,
             "concurrent": concurrent,
@@ -230,8 +256,7 @@ def bench_server_throughput(model_id: str, prompt: str, max_tokens: int, concurr
             } if results else {},
         }
     finally:
-        server_proc.terminate()
-        server_proc.wait(timeout=5)
+        _stop_bench_server(server_proc)
 
 
 def _parse_args(argv=None):
@@ -249,49 +274,50 @@ def _parse_args(argv=None):
     return parser.parse_args(argv)
 
 
-def _run_one_model(model, args):
-    print(f"\n{'='*60}")
-    print(f"Benchmarking: {model}")
-    print(f"{'='*60}")
+def _run_bench(args):
+    results = {}
+    models = args.compare if args.compare else [args.model]
+    for model in models:
+        print(f"\n{'='*60}")
+        print(f"Benchmarking: {model}")
+        print(f"{'='*60}")
 
-    model_results = {}
+        model_results = {}
 
-    print("  Loading model...")
-    load_result = bench_model_loading(model, args.load_runs)
-    model_results["load"] = load_result
-    print(f"    Load time: {load_result.get('load_time', {}).get('mean', 'N/A'):.2f}s")
+        print("  Loading model...")
+        load_result = bench_model_loading(model, args.load_runs)
+        model_results["load"] = load_result
+        print(f"    Load time: {load_result.get('load_time', {}).get('mean', 'N/A'):.2f}s" if isinstance(load_result.get('load_time', {}).get('mean'), (int, float)) else f"    Load time: {load_result.get('load_time', {}).get('mean', 'N/A')}")
 
-    print("  Generating tokens...")
-    gen_result = bench_generation(model, args.prompt, args.tokens, args.runs)
-    model_results["generation"] = gen_result
-    print(f"    TTFT: {gen_result.get('ttft_ms', {}).get('mean', 'N/A'):.1f}ms")
-    print(f"    Tokens/sec: {gen_result.get('tokens_per_sec', {}).get('mean', 'N/A'):.1f}")
+        print("  Generating tokens...")
+        gen_result = bench_generation(model, args.prompt, args.tokens, args.runs)
+        model_results["generation"] = gen_result
+        print(f"    TTFT: {gen_result.get('ttft_ms', {}).get('mean', 'N/A')}")
+        print(f"    Tokens/sec: {gen_result.get('tokens_per_sec', {}).get('mean', 'N/A')}")
 
-    if args.server:
-        print("  Server throughput...")
-        server_result = bench_server_throughput(model, args.prompt, args.tokens, args.concurrent, args.duration)
-        model_results["server"] = server_result
-        print(f"    Req/sec: {server_result.get('requests_per_sec', 'N/A'):.1f}")
+        if args.server:
+            print("  Server throughput...")
+            server_result = bench_server_throughput(model, args.prompt, args.tokens, args.concurrent, args.duration)
+            model_results["server"] = server_result
+            print(f"    Req/sec: {server_result.get('requests_per_sec', 'N/A')}")
 
-    return model_results
+        results[model] = model_results
+    return results
 
 
-def _emit_results(results, output):
-    if output:
-        with open(output, "w") as f:
+def _print_results(results, args):
+    if args.output:
+        with open(args.output, "w") as f:
             json.dump(results, f, indent=2)
-        print(f"\nResults saved to {output}")
+        print(f"\nResults saved to {args.output}")
     else:
         print(f"\n{json.dumps(results, indent=2)}")
 
 
-def main():
-    args = _parse_args()
-    models = args.compare if args.compare else [args.model]
-    results = {}
-    for model in models:
-        results[model] = _run_one_model(model, args)
-    _emit_results(results, args.output)
+def main(argv=None):
+    args = _parse_args(argv)
+    results = _run_bench(args)
+    _print_results(results, args)
 
 
 if __name__ == "__main__":

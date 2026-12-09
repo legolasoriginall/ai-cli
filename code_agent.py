@@ -204,6 +204,7 @@ HELP = """Commands:
   /autopoke             toggle auto follow-up on unfinished reports
   /hooks                list configured lifecycle hooks
   /evidence             show verification evidence and stale checks
+  /verify               re-run recorded checks and report stale ones
   /theme color|plain    toggle ANSI colours
   /poke                 ask the model to continue the last task
   /compact              shrink the conversation to the last few turns
@@ -1187,6 +1188,19 @@ def slash_extras(cmd: str, rest: str, state: State, output) -> bool:
             output(f"  pre_tool timeout: {configured.get('pre_tool_timeout_ms', 5000)} ms")
         else:
             output("  No lifecycle hooks configured (add a 'hooks' block in ~/.ai-cli.json).")
+        return True
+    if cmd == "/verify":
+        # AlphaCode: re-run the evidence ledger's checks and report freshness.
+        import evidence
+        ledger = state.ledger if state.ledger is not None else evidence.Ledger()
+        state.ledger = ledger
+        fresh = ledger.fresh()
+        stale = ledger.stale()
+        output(f"  Verified checks: {len(fresh)} fresh, {len(stale)} stale")
+        for e in stale:
+            output(f"  STALE: {e.command[:110]}")
+        if not fresh and not stale:
+            output("  No verification recorded yet. Run a test command first.")
         return True
     if cmd == "/evidence":
         import evidence

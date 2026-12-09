@@ -33,6 +33,7 @@ DEFAULTS = {
     "session": "",
     "failover": True,
     "language": "",
+    "distributed_url": "http://127.0.0.1:8080",
 }
 
 # Validation rules for config values
@@ -47,6 +48,7 @@ VALIDATORS = {
     "session": lambda v: isinstance(v, str),
     "failover": lambda v: isinstance(v, bool),
     "language": lambda v: isinstance(v, str),
+    "distributed_url": lambda v: isinstance(v, str) and len(v) > 0,
 }
 
 ENV_MAP = {
@@ -59,6 +61,7 @@ ENV_MAP = {
     "AI_SYSTEM": "system",
     "AI_SESSION": "session",
     "AI_LANGUAGE": "language",
+    "AI_DISTRIBUTED_URL": "distributed_url",
 }
 
 _TRUE = {"1", "true", "yes", "on"}

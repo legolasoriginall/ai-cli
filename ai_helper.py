@@ -96,6 +96,18 @@ def _postprocess(text: str, payload: dict) -> str:
     return text
 
 
+def distributed_generate(prompt: str = "", model: str = "", system: str = "",
+                       history: str = "", payload: dict | None = None, **kwargs) -> str:
+    """Helper that routes generation to a running distributed node."""
+    if payload is not None:
+        prompt = payload.get("prompt", prompt)
+        model = payload.get("model", model) or model
+        system = payload.get("system", system)
+        history = payload.get("history", history)
+    from distributed_provider import generate as _dist_generate
+    return _dist_generate(prompt, model=model, system=system, history=history, **kwargs)
+
+
 def _generate_cloud(model: str, payload: dict, stream_callback=None) -> str:
     """Generate with a cloud provider (no torch import needed).
     
@@ -103,9 +115,11 @@ def _generate_cloud(model: str, payload: dict, stream_callback=None) -> str:
     """
     provider = payload.get("provider") or ""
 
-    if model.startswith("distributed/") or provider == "distributed":
+    if model.startswith("distributed/") or provider == "distributed" or model == "distributed":
         from distributed_provider import generate as dist_generate
         name = model.split("/", 1)[1] if model.startswith("distributed/") else model
+        if name == "distributed":
+            name = ""
         return dist_generate(
             payload.get("prompt", ""),
             model=name,

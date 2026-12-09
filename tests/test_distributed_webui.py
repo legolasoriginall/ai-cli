@@ -1,0 +1,93 @@
+"""HTTP tests for distributed_ai.web_ui endpoints."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from aiohttp import test_utils, web
+
+from distributed_ai.web_ui import WebUI
+
+
+class FakeNetwork:
+    node_id = "node-test-1234"
+    peers = {}
+
+
+class FakeRegistry:
+    def __init__(self):
+        self.models = {"m1": {"shards": [0]}}
+
+    def get_shard_locations(self, model_id):
+        return {0: ["node-test-1234"]}
+
+
+class FakeCoordinator:
+    def __init__(self):
+        self.coordinate_inference = AsyncMock(
+            return_value=SimpleNamespace(
+                text="hello world",
+                tokens_generated=5,
+                latency_ms=12.5,
+                nodes_involved=["node-test-1234"],
+                success=True,
+                error=None,
+            )
+        )
+
+
+@pytest.fixture
+def ui():
+    return WebUI(FakeNetwork(), FakeCoordinator(), FakeRegistry(), host="127.0.0.1", port=0)
+
+
+@pytest.mark.asyncio
+async def test_api_status(ui):
+    ui._register_routes()
+    async with test_utils.TestClient(test_utils.TestServer(ui.app)) as client:
+        resp = await client.get("/api/status")
+        assert resp.status == 200
+        data = await resp.json()
+        assert data["node_id"] == "node-test-1234"
+        assert data["peers"] == 0
+        assert data["models"] == ["m1"]
+
+
+@pytest.mark.asyncio
+async def test_api_inference_success(ui):
+    ui._register_routes()
+    async with test_utils.TestClient(test_utils.TestServer(ui.app)) as client:
+        resp = await client.post(
+            "/api/inference",
+            json={"prompt": "hi", "model": "m1", "params": {}},
+        )
+        assert resp.status == 200
+        data = await resp.json()
+        assert data["success"] is True
+        assert data["text"] == "hello world"
+        assert data["tokens"] == 5
+
+
+@pytest.mark.asyncio
+async def test_api_infer_alias(ui):
+    ui._register_routes()
+    async with test_utils.TestClient(test_utils.TestServer(ui.app)) as client:
+        resp = await client.post(
+            "/api/infer",
+            json={"prompt": "hi", "model": "m1", "params": {}},
+        )
+        assert resp.status == 200
+        data = await resp.json()
+        assert data["success"] is True
+
+
+@pytest.mark.asyncio
+async def test_api_inference_missing_fields(ui):
+    ui._register_routes()
+    async with test_utils.TestClient(test_utils.TestServer(ui.app)) as client:
+        resp = await client.post("/api/inference", json={"prompt": "hi"})
+        assert resp.status == 400
+        resp2 = await client.post("/api/inference", json={"model": "m1"})
+        assert resp2.status == 400

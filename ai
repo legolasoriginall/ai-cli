@@ -208,7 +208,7 @@ USAGE
 
 MODEL & PROVIDER
   -m, --model <id>                  Hugging Face id or cloud model id
-  --provider local|opencode|blockrun|ollama|lmstudio
+  --provider local|opencode|blockrun|distributed|ollama|lmstudio
   --max-tokens <n>                  Max new tokens (default 300)
   --temperature <t>                 Sampling temperature (0 = greedy, default 0.7)
   --top-p <p>                       Nucleus sampling (default 0.95)
@@ -347,13 +347,15 @@ effective_model() {
         m="$DEFAULT_OC_MODEL"
     elif [[ "$PROVIDER" == "blockrun" && "$m" != blockrun/* ]]; then
         m="blockrun/nvidia/nemotron-3.5-lightning"
+    elif [[ "$PROVIDER" == "distributed" ]]; then
+        m="distributed"
     fi
     echo "$m"
 }
 
 is_cloud() {
-    [[ "$PROVIDER" == "opencode" || "$PROVIDER" == "blockrun" \
-        || "$MODEL" == opencode/* || "$MODEL" == blockrun/* ]]
+    [[ "$PROVIDER" == "opencode" || "$PROVIDER" == "blockrun" || "$PROVIDER" == "distributed" \
+        || "$MODEL" == opencode/* || "$MODEL" == blockrun/* || "$MODEL" == distributed/* ]]
 }
 
 with_language() {

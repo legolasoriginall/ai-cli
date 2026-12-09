@@ -51,7 +51,7 @@ class UnsafeURLError(ValueError):
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Refuse redirects so validation cannot be bypassed by a 30x."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(self, req, fp, code, msg, headers, newurl) -> None:
         raise UnsafeURLError(f"MCP server redirected to {newurl}; redirects are not followed")
 
 

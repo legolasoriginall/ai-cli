@@ -90,7 +90,7 @@ class WebUI:
             if not prompt or not model_id:
                 return web.json_response({"error": "Missing prompt or model"}, status=400)
 
-            from .network import InferenceRequest
+            from .inference import InferenceRequest
             from .coordinator import InferenceResponse
 
             req = InferenceRequest(

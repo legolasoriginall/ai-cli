@@ -111,6 +111,7 @@ def build_defaults(config: dict) -> dict:
         "system": config.get("system", ""),
         "failover": bool(config.get("failover", True)),
         "language": config.get("language", ""),
+        "distributed_url": config.get("distributed_url", "http://127.0.0.1:8080"),
     }
     # Environment variables override config file
     env_map = {
@@ -122,6 +123,7 @@ def build_defaults(config: dict) -> dict:
         "AI_AGENT_MAX_ITER": "agent_max_iter",
         "AI_SYSTEM": "system",
         "AI_LANGUAGE": "language",
+        "AI_DISTRIBUTED_URL": "distributed_url",
     }
     for env_key, cfg_key in env_map.items():
         if env_key in os.environ:
