@@ -147,7 +147,7 @@ jobs:
     name: test (py3.11, macos)
     needs: [lint, test]
     if: vars.CI_MACOS == '1'
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
