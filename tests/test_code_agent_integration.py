@@ -66,7 +66,7 @@ def test_code_agent_grep_tool(tmp_path):
     _calls = {"n": 0}
 
     def mock_generate(payload: dict) -> str:
-        call_log.append(payload.get("prompt", "")[:100])
+        call_log.append(payload.get("prompt", ""))
         _calls["n"] += 1
         if _calls["n"] == 1:
             return '''```grep
@@ -85,9 +85,10 @@ import
         output=lambda x: None,
     )
 
-    # Check grep was called
-    grep_calls = [c for c in call_log if "grep" in c.lower()]
-    assert len(grep_calls) > 0
+    # The grep result must be fed back into the next prompt. (Full prompt,
+    # not a prefix slice: long tmp paths on macOS push the tool section
+    # beyond the first 100 chars.)
+    assert any("a.py:1" in c for c in call_log)
     assert exit_code == 0
 
 
