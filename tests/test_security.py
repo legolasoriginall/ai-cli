@@ -620,8 +620,6 @@ def test_permissions_grant_all_implies_read_and_write(tmp_path, monkeypatch):
 
 def test_mcp_url_validation_edge_cases(monkeypatch):
     """Test MCP URL validation edge cases."""
-    import socket
-
     def _fake_getaddrinfo(host, *a, **k):
         return [(None, None, None, None, ("93.184.216.34", 0))]
 
@@ -732,7 +730,6 @@ def test_server_auth_load_or_create_is_idempotent(tmp_path, monkeypatch):
 def test_audit_record_never_raises(tmp_path, monkeypatch):
     """audit.record should never raise, even with unserializable meta."""
     import audit
-    from pathlib import Path
 
     audit_file = tmp_path / "audit.jsonl"
     audit.AUDIT_FILE = audit_file
