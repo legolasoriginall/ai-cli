@@ -3,47 +3,32 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ai-cli — دستیار خط فرمان لینوکس با هوش مصنوعی</title>
+<title>گفتگو با هوش مصنوعی — ai-cli</title>
 <meta name="description" content="دستیار خط فرمان لینوکس با هوش مصنوعی: مدل محلی یا ابری رایگان، بدون کلید API. عامل کدنویسی، تست نفوذ محدودبه‌scope و ابر رایگان P2P.">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:type" content="website">
 <meta property="og:title" content="ai-cli — دستیار خط فرمان لینوکس با هوش مصنوعی">
 <meta property="og:description" content="مدل محلی یا ابری رایگان، بدون کلید API. عامل کدنویسی، تست نفوذ scope-gated و ابر هوش مصنوعی رایگان P2P.">
 <meta property="og:url" content="https://legolasoriginall.github.io/ai-cli/">
+<meta property="og:image" content="https://legolasoriginall.github.io/ai-cli/og.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="ai-cli — دستیار خط فرمان لینوکس با هوش مصنوعی">
+<meta name="twitter:description" content="مدل محلی یا ابری رایگان، بدون کلید API. عامل کدنویسی، تست نفوذ scope-gated و ابر هوش مصنوعی رایگان P2P.">
+<meta name="twitter:image" content="https://legolasoriginall.github.io/ai-cli/og.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0f17'/%3E%3Ctext x='8' y='42' font-family='monospace' font-size='28' fill='%2358a6ff'%3E%3E_%3C/text%3E%3C/svg%3E">
 <style>
   :root { --bg:#0b0f17; --fg:#e6edf3; --muted:#9aa4b2; --accent:#58a6ff; --card:#161b22; --border:#30363d; }
   * { box-sizing:border-box; }
   body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--fg); line-height:1.7; }
-  header { padding:4rem 1.5rem 2rem; text-align:center; }
-  h1 { font-size:2.6rem; margin:0; background:linear-gradient(90deg,#58a6ff,#bc8cff); -webkit-background-clip:text; background-clip:text; color:transparent; }
-  .tag { color:var(--muted); font-size:1.1rem; margin-top:.5rem; }
-  .badges { margin-top:1rem; }
-  .badges img { height:20px; margin:0 .15rem; vertical-align:middle; }
-  main { max-width:960px; margin:0 auto; padding:1rem 1.5rem 4rem; }
-  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:1.5rem; margin:1.5rem 0; }
-  h2 { color:var(--accent); margin-top:0; font-size:1.35rem; }
-  h3 { margin-bottom:.3rem; }
-  pre { background:#0d1117; border:1px solid var(--border); border-radius:8px; padding:1rem; overflow:auto; direction:ltr; text-align:left; }
-  code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.9rem; }
-  .btn { display:inline-block; padding:.6rem 1.2rem; background:var(--accent); color:#0b0f17; border-radius:8px; text-decoration:none; font-weight:600; margin:.3rem; }
-  .btn.ghost { background:transparent; color:var(--accent); border:1px solid var(--border); }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:1rem; }
-  .grid .card { margin:0; }
-  nav.quick { text-align:center; margin:0 0 1rem; }
-  nav.quick a { color:var(--muted); margin:0 .6rem; text-decoration:none; font-size:.95rem; }
-  nav.quick a:hover { color:var(--accent); }
-  ul { margin:.4rem 0; padding-inline-start:1.3rem; }
-  li { margin:.25rem 0; }
-  .chip { display:inline-block; border:1px solid var(--border); border-radius:999px; padding:.1rem .7rem; margin:.15rem; font-size:.85rem; direction:ltr; }
-  footer { text-align:center; color:var(--muted); padding:2rem; font-size:.85rem; }
-  footer a { margin:0 .5rem; }
+  html, body { height:100%; }
+  body { overflow:hidden; }
   a { color:var(--accent); }
-  button.btn { font:inherit; cursor:pointer; }
+  code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.9rem; }
   /* Chat widget */
-  #ai-fab { position:fixed; left:1rem; bottom:1rem; z-index:9998; background:var(--accent); color:#0b0f17; border:0; border-radius:999px; padding:.8rem 1.2rem; font:inherit; font-weight:700; cursor:pointer; box-shadow:0 8px 24px rgba(0,0,0,.45); display:flex; gap:.5rem; align-items:center; }
-  #ai-panel { position:fixed; left:1rem; bottom:5.4rem; z-index:9999; width:min(430px, calc(100vw - 2rem)); max-height:min(640px, calc(100vh - 7rem)); display:flex; flex-direction:column; background:var(--card); border:1px solid var(--border); border-radius:16px; box-shadow:0 16px 48px rgba(0,0,0,.55); overflow:hidden; }
-  #ai-panel[hidden] { display:none; }
+  #ai-panel { position:fixed; inset:0; z-index:9999; display:flex; flex-direction:column; background:var(--card); overflow:hidden; }
   .ai-head { display:flex; align-items:center; gap:.5rem; padding:.7rem 1rem; border-bottom:1px solid var(--border); background:#0d1117; }
   .ai-head .ttl { font-weight:700; }
   .ai-head .sp { flex:1; }
@@ -75,154 +60,19 @@
   .ai-model { font-size:.7rem; color:var(--muted); margin-top:.3rem; direction:ltr; text-align:left; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
   .ai-msg pre { direction:ltr; text-align:left; margin:.5rem 0; }
   .ai-msg code { background:#1c2431; padding:.05rem .3rem; border-radius:5px; }
+  .ai-msg ul, .ai-msg ol { margin:.2rem 0; padding-inline-start:1.4rem; }
+  .ai-msg table { border-collapse:collapse; margin:.4rem 0; font-size:.92em; }
+  .ai-msg th, .ai-msg td { border:1px solid var(--border); padding:.25rem .55rem; text-align:start; }
 </style>
 </head>
 <body>
-<header>
-  <h1>ai-cli</h1>
-  <div class="tag">دستیار خط فرمان با هوش مصنوعی — رایگان، محلی، امن</div>
-  <div class="badges">
-    <a href="https://github.com/legolasoriginall/ai-cli/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/legolasoriginall/ai-cli/actions/workflows/ci.yml/badge.svg"></a>
-    <a href="https://legolasoriginall.github.io/ai-cli/"><img alt="GitHub Pages" src="https://img.shields.io/badge/GitHub%20Pages-live-brightgreen"></a>
-    <img alt="Version" src="https://img.shields.io/badge/version-6.1.0-blue">
-    <img alt="Python" src="https://img.shields.io/badge/python-3.11%2B-blue">
-    <img alt="License" src="https://img.shields.io/badge/license-MIT-green">
-  </div>
-  <div style="margin-top:1.2rem">
-    <a class="btn" href="https://github.com/legolasoriginall/ai-cli">GitHub</a>
-    <a class="btn" href="#install">نصب سریع</a>
-    <a class="btn ghost" href="https://github.com/legolasoriginall/ai-cli/blob/main/README.md">مستندات کامل</a>
-    <a class="btn ghost" href="https://github.com/legolasoriginall/ai-cli/releases">دانلودها</a>
-    <button class="btn ghost" type="button" data-ai-open>گفتگو با هوش مصنوعی</button>
-  </div>
-</header>
-<nav class="quick">
-  <a href="#code-agent">عامل کدنویسی</a>
-  <a href="#free-cloud">ابر رایگان P2P</a>
-  <a href="#commands">دستورها</a>
-  <a href="#security">امنیت</a>
-  <a href="#skills">مهارت‌ها</a>
-  <a href="#docs">مستندات</a>
-</nav>
-<main>
-  <div class="card">
-    <h2>چیست؟</h2>
-    <p>یک CLI به سبک Claude Code برای لینوکس. کار را به زبان ساده بنویسید؛ مدل فایل‌ها را می‌خواند، تغییر می‌دهد و دستورات امن را اجرا می‌کند — بدون منوی شماره‌دار و بدون پرامپت گیج‌کننده. با اجرای <code>ai</code> وارد محیط تعاملی عامل کدنویسی می‌شوید؛ دستور خطرناک قبل از اجرا تأیید می‌خواهد و هر تغییر فایل قبل از نوشتن نسخهٔ پشتیبان می‌گیرد (<code>ai recover</code>).</p>
-  </div>
-  <div class="grid">
-    <div class="card"><h2>local</h2><p>بدون کلید API، بدون ثبت‌نام، بدون ارسال داده به بیرون. مدل‌های Hugging Face محلی روی CPU شما.</p></div>
-    <div class="card"><h2>ابری رایگان</h2><p>opencode و blockrun: کشف خودکار مدل‌های رایگان در دسترس با failover خودکار بین ارائه‌دهندگان.</p></div>
-    <div class="card"><h2>امن</h2><p>gate مجوزها برای مسیرها و دستورات، audit log ماسک‌شده از secretها، backup خودکار قبل از هر ویرایش.</p></div>
-    <div class="card"><h2>P2P / Free AI Cloud</h2><p>ابر هوش مصنوعی رایگان توزیع‌شده: هر نود یک endpoint است و اگر shard توزیع‌شده موجود نباشد، از backend رایگان محلی پاسخ می‌دهد.</p></div>
-  </div>
-
-  <div class="card" id="install">
-    <h2>نصب سریع</h2>
-    <pre><code>curl -fsSL https://raw.githubusercontent.com/legolasoriginall/ai-cli/main/install.sh | bash
-ai --version</code></pre>
-    <p>روی اتصال کند یا اگر مدل محلی لازم ندارید، حالت لایت (بدون دانلود torch) در چند ثانیه نصب می‌شود:</p>
-    <pre><code>curl -fsSL https://raw.githubusercontent.com/legolasoriginall/ai-cli/main/install.sh | AI_CLI_LITE=1 bash</code></pre>
-    <p>یا از روی مخزن کلون‌شده:</p>
-    <pre><code>git clone https://github.com/legolasoriginall/ai-cli.git
-cd ai-cli
-bash install.sh          # یا: pip install -e .</code></pre>
-  </div>
-
-  <div class="card" id="code-agent">
-    <h2>عامل کدنویسی (<code>ai code</code>)</h2>
-    <pre><code>ai code                    # REPL تعاملی — کار را به زبان ساده بنویسید
-ai code "task"             # اجرای یک کار و خروج
-ai code --json "task"      # خروجی JSON ماشین‌خوان برای CI و اسکریپت‌ها
-ai run "task"              # معادل one-shot</code></pre>
-    <p>ابزارها: <code>read</code>، <code>list</code>، <code>grep</code>، <code>bash</code>، <code>batch</code>، <code>write</code>، <code>edit</code>، <code>multiedit</code>، <code>apply_patch</code>، <code>webfetch</code>، <code>websearch</code>، <code>session_search</code>، <code>mcp</code>، <code>todo</code> و اجرای مهارت‌ها. بعد از هر تغییر، عامل تست‌های مربوطه را اجرا می‌کند و در سه خط «تغییرات / تأییدشده / باقیمانده» گزارش می‌دهد. دستورات داخلی REPL: <code>/plan</code>، <code>/diff</code>، <code>/verify</code>، <code>/evidence</code>، <code>/swarm</code>، <code>/doctor</code>، <code>/compact</code>، <code>/resume</code>.</p>
-  </div>
-
-  <div class="card" id="free-cloud">
-    <h2>ابر هوش مصنوعی رایگان (Free AI Cloud)</h2>
-    <p>یک نود سبک اجرا کن؛ اگر shard توزیع‌شده موجود نباشد، نود به‌صورت خودکار از backend رایگان محلی (ollama / lmstudio / opencode) پاسخ می‌دهد. بدون کلید API.</p>
-    <pre><code># 1) اجرای نود
-ai node --web-port 8080
-
-# 2) استفاده از CLI به‌صورت ابری/رایگان
-AI_DISTRIBUTED_URL=http://127.0.0.1:8080 ai --provider distributed "سلام"
-
-# 3) فراخوانی مستقیم API
-curl -s http://127.0.0.1:8080/api/inference \
-  -H 'Content-Type: application/json' \
-  -d '{"prompt":"hello","model":"free-auto"}'</code></pre>
-    <p style="margin-bottom:0">Endpoint: <code>POST /api/inference</code> — خروجی: <code>{text, success, nodes_involved, latency_ms}</code>. وضعیت: <code>GET /api/status</code>.</p>
-  </div>
-
-  <div class="card" id="commands">
-    <h2>دستورهای اصلی</h2>
-    <ul>
-      <li><code>ai "سؤال"</code> — یک پرسش، یک پاسخ؛ <code>ai chat</code> چت تعاملی با تاریخچهٔ ذخیره‌شونده</li>
-      <li><code>ai agent</code> / <code>ai linux</code> / <code>ai auto</code> — عامل مرحله‌به‌مرحله، متخصص لینوکس، و اجرای خودکار با checkpoint</li>
-      <li><code>ai free "سؤال"</code> — کشف خودکار بهترین مدل رایگان موجود و استفاده از آن</li>
-      <li><code>ai tools</code> / <code>ai tool &lt;name&gt;</code> — دانش‌نامهٔ آفلاین ۲۳۲ ابزار لینوکس با دام‌ها و نکات ایمنی هر دستور</li>
-      <li><code>ai do "کار" --yes</code> — واقعاً انجام بده: plan ← اجرا ← تأیید واقعی</li>
-      <li><code>ai pentest</code> / <code>ai wifi</code> — اسکن غیرمخرب و محدودبه-scope (بدون فایل مجوز هیچ چیز اسکن نمی‌شود)</li>
-      <li><code>ai serve</code> — سرور دائمی محلی (مدل یک بار لود می‌شود)؛ <code>ai doctor</code> گزارش سلامت سیستم</li>
-      <li><code>ai protect</code> / <code>ai recover</code> / <code>ai backups</code> — نسخه‌برداری و بازگردانی فایل‌های حساس</li>
-    </ul>
-  </div>
-
-  <div class="card" id="security">
-    <h2>امنیت</h2>
-    <ul>
-      <li>دستورات خطرناک (مثل <code>rm -rf /</code>، <code>sudo</code>، <code>curl | bash</code>) حتی پشت لایه‌های پنهان‌کننده شناسایی و قبل از اجرا تأیید می‌شوند.</li>
-      <li>اسکنرهای <code>pentest</code> و <code>wifi</code> فقط روی سیستم‌هایی کار می‌کنند که در فایل scope با مجوز صاحب/مدیر ثبت شده‌اند؛ متادیتای ابری و شبکه‌های خصوصی همیشه رد می‌شوند.</li>
-      <li>هر اقدام در <code>~/.ai-cli/audit.jsonl</code> با مجوز 0600 ثبت می‌شود و secretها در لاگ و گزارش‌ها ماسک می‌شوند.</li>
-      <li>سرور محلی توکن می‌خواهد، هدر <code>Host</code> غیر-loopback را رد می‌کند؛ ابزارهای وب در برابر SSRF محافظت می‌شوند.</li>
-    </ul>
-    <p style="margin-bottom:0">گزارش کامل ارزیابی امنیتی و مدل تهدید: <a href="https://github.com/legolasoriginall/ai-cli/blob/main/SECURITY.md">SECURITY.md</a></p>
-  </div>
-
-  <div class="card" id="skills">
-    <h2>مهارت‌ها (Skills)</h2>
-    <p>هشت مهارت همراه پروژه که مدل قبل از دست‌زدن به سیستم طبق آن‌ها عمل می‌کند:</p>
-    <p>
-      <span class="chip">disk-triage</span><span class="chip">service-triage</span><span class="chip">log-dig</span><span class="chip">network-triage</span><span class="chip">package-repair</span><span class="chip">backup-restore</span><span class="chip">llmfit-advisor</span><span class="chip">pentest</span>
-    </p>
-    <pre><code>ai skills list
-ai skills show disk-triage
-ai skills match "the disk is full"</code></pre>
-  </div>
-
-  <div class="card" id="docs">
-    <h2>مستندات و توسعه</h2>
-    <div class="grid">
-      <div><h3><a href="https://github.com/legolasoriginall/ai-cli/blob/main/README.md">README کامل</a></h3><p>همهٔ دستورها، گزینه‌ها و متغیرهای محیطی به فارسی.</p></div>
-      <div><h3><a href="https://github.com/legolasoriginall/ai-cli/blob/main/docs/ARCHITECTURE.md">معماری</a></h3><p>نحوهٔ کار موتور، عامل و گیت‌های ایمنی.</p></div>
-      <div><h3><a href="https://github.com/legolasoriginall/ai-cli/blob/main/CONTRIBUTING.md">مشارکت</a></h3><p>تست‌ها، review gate و قراردادهای پروژه.</p></div>
-      <div><h3><a href="https://github.com/legolasoriginall/ai-cli/blob/main/CHANGELOG.md">تاریخچهٔ تغییرات</a></h3><p>تغییرات هر نسخه از ۵٫۰ تا کنون.</p></div>
-    </div>
-    <pre><code>make check                       # bash -n + py_compile
-make test                        # pytest
-python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></pre>
-    <p style="margin-bottom:0">گزارش باگ یا پیشنهاد قابلیت: <a href="https://github.com/legolasoriginall/ai-cli/issues/new/choose">Issues</a> · انتشارها: <a href="https://github.com/legolasoriginall/ai-cli/releases">Releases</a></p>
-  </div>
-</main>
-<footer>
-  MIT License — ai-cli
-  <br>
-  <a href="https://github.com/legolasoriginall/ai-cli">GitHub</a>
-  <a href="https://github.com/legolasoriginall/ai-cli/issues">Issues</a>
-  <a href="https://github.com/legolasoriginall/ai-cli/releases">Releases</a>
-  <a href="https://github.com/legolasoriginall/ai-cli/blob/main/README.md">README</a>
-</footer>
-<button id="ai-fab" type="button" aria-expanded="false" aria-controls="ai-panel">
-  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.8-.9L3 21l1.9-5.7a8.5 8.5 0 1 1 16.1-3.8Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
-  گفتگو با هوش مصنوعی
-</button>
-<section id="ai-panel" hidden aria-label="گفتگو با هوش مصنوعی">
+<section id="ai-panel" aria-label="گفتگو با هوش مصنوعی">
   <div class="ai-head">
     <span class="ttl">دستیار هوش مصنوعی</span>
     <span id="ai-mode-label" class="ai-msg typing" style="padding:0;border:0;background:none"></span>
     <span class="sp"></span>
     <button id="ai-gear" type="button" class="ai-icon-btn" aria-expanded="false" aria-controls="ai-settings">تنظیمات</button>
     <button id="ai-clear" type="button" class="ai-icon-btn">پاک‌کردن گفتگو</button>
-    <button id="ai-close" type="button" class="ai-icon-btn" aria-label="بستن چت">✕</button>
   </div>
   <div id="ai-settings" hidden>
     <label for="ai-mode">حالت اتصال</label>
@@ -266,14 +116,14 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
     <textarea id="ai-input" rows="1" placeholder="پیام خود را بنویسید… (Enter برای ارسال)" aria-label="متن پیام"></textarea>
     <button id="ai-send" type="submit">ارسال</button>
   </form>
-  <div class="ai-hint">پاسخ‌ها توسط یک مدل زنده تولید می‌شوند و ممکن است دقیق نباشند. گفتگو در مرورگر شما ذخیره می‌شود؛ برای حذف کامل، «پاک‌کردن گفتگو» را بزنید. کلید API (در صورت وارد کردن) فقط در مرورگر شما می‌ماند و مستقیم از مرورگرتان ارسال می‌شود.</div>
+  <div class="ai-hint">پاسخ‌ها ممکن است دقیق نباشند. گفتگو و کلید احتمالی فقط در مرورگر شما ذخیره می‌شوند.</div>
 </section>
 <script>
 (function () {
   'use strict';
   var LS_KEY = 'ai-cli-chat-settings-v1';
   var HIST_KEY = 'ai-cli-chat-history-v1';
-  var WELCOME_TEXT = 'سلام! من دستیار هوش مصنوعی صفحهٔ ai-cli هستم. دربارهٔ نصب، عامل کدنویسی ai code، ابر رایگان P2P یا هر سؤال دیگری بپرسید.\n\nپاسخ‌ها توسط یک مدل زنده و رایگان تولید می‌شوند؛ برای اتصال دائمی‌تر می‌توانید در «تنظیمات» نود محلی خودتان (ai node) یا کلید API خودتان را وارد کنید.';
+  var WELCOME_TEXT = 'سلام! سوالتان را بپرسید. می‌توانید «تنظیمات» را هم باز کنید تا نود محلی خودتان (ai node) یا کلید API خودتان را وصل کنید.';
   var SYS = 'You are the AI assistant embedded in the ai-cli project website. Answer in the same language the user writes in (Persian if they write Persian). Be concise, friendly and accurate. '
     + 'Context: ai-cli is a free Linux CLI AI assistant (local Hugging Face models or free cloud models, no API key needed) with a Claude-Code-style coding agent (ai code), scope-gated pentest/wifi scanners, bundled skills, and a free P2P AI cloud node (ai node). '
     + 'Install: curl -fsSL https://raw.githubusercontent.com/legolasoriginall/ai-cli/main/install.sh | bash — Docs: https://legolasoriginall.github.io/ai-cli/';
@@ -314,7 +164,7 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
   } catch (e) {}
 
   var $ = function (id) { return document.getElementById(id); };
-  var fab = $('ai-fab'), panel = $('ai-panel'), msgs = $('ai-msgs'),
+  var panel = $('ai-panel'), msgs = $('ai-msgs'),
       form = $('ai-form'), input = $('ai-input'), sendBtn = $('ai-send'),
       gearBtn = $('ai-gear'), settingsBox = $('ai-settings'),
       modeSel = $('ai-mode'), savedNote = $('ai-saved'), modeLabel = $('ai-mode-label');
@@ -386,16 +236,12 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
   function showWelcome() {
     addMsg('bot', WELCOME_TEXT);
   }
-  function setPanel(open) {
-    panel.hidden = !open;
-    fab.setAttribute('aria-expanded', String(open));
-    if (open) {
-      if (!welcomed) {
-        welcomed = true;
-        showWelcome();
-      }
-      input.focus();
+  function openChat() {
+    if (!welcomed) {
+      welcomed = true;
+      showWelcome();
     }
+    input.focus();
   }
   $('ai-clear').addEventListener('click', function () {
     history = [];
@@ -404,17 +250,9 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
     try { localStorage.removeItem(HIST_KEY); } catch (e) {}
     showWelcome();
     welcomed = true;
-    if (panel.hidden) setPanel(true);
     input.focus();
   });
-  fab.addEventListener('click', function () { setPanel(panel.hidden); });
-  $('ai-close').addEventListener('click', function () { setPanel(false); });
-  document.querySelectorAll('[data-ai-open]').forEach(function (el) {
-    el.addEventListener('click', function (ev) { ev.preventDefault(); setPanel(true); });
-  });
-  document.addEventListener('keydown', function (ev) {
-    if (ev.key === 'Escape' && !panel.hidden) setPanel(false);
-  });
+  // The chat is always visible: the whole page is the chat environment.
 
   function escapeHtml(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -423,20 +261,88 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
   // Minimal XSS-safe Markdown: escape everything first, then re-introduce
   // a small allow-list of tags (code fences/spans, bold, italic, https
   // links). Model output is untrusted, so nothing raw ever becomes HTML.
+  function inlineMd(escaped) {
+    return escaped
+      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,
+        '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  }
   function renderMarkdown(src) {
     var blocks = [];
     var work = String(src).replace(/```[^\n`]*\n?([\s\S]*?)(```|$)/g, function (m, code) {
       blocks.push('<pre><code>' + escapeHtml(code.replace(/\n+$/, '')) + '</code></pre>');
       return '\uE000' + (blocks.length - 1) + '\uE001';
     });
-    var html = escapeHtml(work)
-      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,
-        '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
-      .replace(/\n/g, '<br>');
-    return html.replace(/\uE000(\d+)\uE001/g, function (m, i) { return blocks[+i]; });
+    var lines = escapeHtml(work).split('\n');
+    var parts = []; // {html, block}
+    function isTableSep(s) {
+      return /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/.test(s) && s.indexOf('-') >= 0;
+    }
+    function tableCells(s) {
+      var t = s.trim();
+      if (t.charAt(0) === '|') t = t.slice(1);
+      if (t.charAt(t.length - 1) === '|') t = t.slice(0, -1);
+      return t.split('|').map(function (c) { return inlineMd(c.trim()); });
+    }
+    var i = 0;
+    while (i < lines.length) {
+      var line = lines[i];
+      var fence = line.trim().match(/^\uE000(\d+)\uE001$/);
+      if (fence) { parts.push({ html: blocks[+fence[1]], block: true }); i++; continue; }
+      if (line.indexOf('|') >= 0 && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+        var head = tableCells(line), rows = [];
+        i += 2;
+        while (i < lines.length && lines[i].indexOf('|') >= 0 && lines[i].trim() !== '') {
+          var cells = tableCells(lines[i]);
+          while (cells.length < head.length) cells.push('');
+          rows.push(cells.slice(0, head.length));
+          i++;
+        }
+        var tbl = '<table><thead><tr>' + head.map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr></thead>';
+        if (rows.length) {
+          tbl += '<tbody>' + rows.map(function (r) {
+            return '<tr>' + r.map(function (c) { return '<td>' + c + '</td>'; }).join('') + '</tr>';
+          }).join('') + '</tbody>';
+        }
+        parts.push({ html: tbl + '</table>', block: true });
+        continue;
+      }
+      var ulItem = line.match(/^\s*[-*•]\s+(.*)$/);
+      if (ulItem) {
+        var items = [];
+        while (i < lines.length) {
+          var m1 = lines[i].match(/^\s*[-*•]\s+(.*)$/);
+          if (!m1) break;
+          items.push('<li>' + inlineMd(m1[1]) + '</li>');
+          i++;
+        }
+        parts.push({ html: '<ul>' + items.join('') + '</ul>', block: true });
+        continue;
+      }
+      var olItem = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      if (olItem) {
+        var oitems = [];
+        while (i < lines.length) {
+          var m2 = lines[i].match(/^\s*\d+[.)]\s+(.*)$/);
+          if (!m2) break;
+          oitems.push('<li>' + inlineMd(m2[1]) + '</li>');
+          i++;
+        }
+        parts.push({ html: '<ol>' + oitems.join('') + '</ol>', block: true });
+        continue;
+      }
+      parts.push({ html: inlineMd(line), block: false });
+      i++;
+    }
+    var joined = '';
+    parts.forEach(function (p, idx) {
+      if (idx > 0 && !p.block && !parts[idx - 1].block) joined += '<br>';
+      else if (idx > 0 && !p.block && parts[idx - 1].block) joined += '<br>';
+      joined += p.html;
+    });
+    return joined.replace(/\uE000(\d+)\uE001/g, function (m, n) { return blocks[+n]; });
   }
   function appendModelCaption(bubble, model) {
     if (!model) return;
@@ -671,6 +577,7 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
 
   syncForm();
   loadHistory();
+  openChat();
 })();
 </script>
 </body>

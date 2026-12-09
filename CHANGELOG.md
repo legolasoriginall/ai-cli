@@ -26,6 +26,24 @@ All notable changes to this project are documented here.
   API key can be stored in settings (sent as a Bearer header) or
   bootstrapped from a `#k=…` fragment link for trusted sharing.
 
+### Chat-only page; bash cwd; mypy strict complete
+
+- The project page is now only the chat environment: hero, cards and
+  footer were removed and the chat panel fills the viewport (no
+  open/close plumbing). Bot answers now also render lists and tables
+  in the same XSS-safe Markdown subset (verified against script and
+  `javascript:` injection in jsdom end-to-end tests).
+- Added a 1280x630 `docs/og.png` social-preview image and og:/twitter:
+  meta tags so shared links render a proper preview card.
+- `ai code`'s bash tool now runs in the project directory
+  (`state.cwd`): `autopilot.run_command` gained a `cwd` parameter and
+  `tool_bash` passes it, instead of inheriting the host process cwd.
+  Regression test: `test_bash_tool_runs_in_state_cwd`.
+- mypy strict debt closed: all 517 strict findings across the 51 root
+  modules are fixed (annotation-only, plus integration fixes for
+  redundant casts and cross-module signatures), and
+  `[tool.mypy] strict = true` now enforces zero errors in CI.
+
 ## [6.1.0] - 2026-12-09
 
 ### GitHub launch: green CI, complete Pages site, first release
