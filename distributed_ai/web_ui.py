@@ -9,6 +9,23 @@ import uuid
 from aiohttp import web
 
 
+@web.middleware
+async def _cors_middleware(request, handler):
+    """Allow browser pages on other origins (e.g. the GitHub Pages chat
+    widget) to call this node, including Chrome's Private Network Access
+    preflight for public-page -> loopback requests."""
+    if request.method == "OPTIONS":
+        response = web.Response(status=204)
+    else:
+        response = await handler(request)
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+    if request.headers.get("Access-Control-Request-Private-Network"):
+        response.headers["Access-Control-Allow-Private-Network"] = "true"
+    return response
+
+
 class WebUI:
     """Web interface for interacting with the distributed AI network."""
 
@@ -23,7 +40,10 @@ class WebUI:
     def _register_routes(self):
         """Build the aiohttp application and register routes (testable)."""
         self._start_time = time.time()
-        self.app = web.Application()
+        self.app = web.Application(middlewares=[_cors_middleware])
+        self.app.router.add_options("/api/inference", self._preflight)
+        self.app.router.add_options("/api/infer", self._preflight)
+        self.app.router.add_options("/api/status", self._preflight)
         self.app.router.add_get("/", self._index)
         self.app.router.add_get("/api/status", self._api_status)
         self.app.router.add_get("/api/nodes", self._api_nodes)
@@ -41,6 +61,9 @@ class WebUI:
         site = web.TCPSite(runner, self.host, self.port)
         await site.start()
         print(f"Web UI started at http://{self.host}:{self.port}")
+
+    async def _preflight(self, request):
+        return web.Response(status=204)
 
     async def _index(self, request):
         """Serve main HTML page"""

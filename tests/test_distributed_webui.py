@@ -90,6 +90,33 @@ async def test_api_infer_alias(ui):
 
 
 @pytest.mark.asyncio
+async def test_cors_preflight_and_headers(ui):
+    """Browser pages on other origins (GitHub Pages chat) must be able to call the node."""
+    ui._register_routes()
+    async with test_utils.TestClient(test_utils.TestServer(ui.app)) as client:
+        resp = await client.options(
+            "/api/inference",
+            headers={
+                "Origin": "https://legolasoriginall.github.io",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Private-Network": "true",
+            },
+        )
+        assert resp.status == 204
+        assert resp.headers["Access-Control-Allow-Origin"] == "*"
+        assert "POST" in resp.headers["Access-Control-Allow-Methods"]
+        assert resp.headers["Access-Control-Allow-Private-Network"] == "true"
+        # Plain responses carry the CORS headers too.
+        resp2 = await client.post(
+            "/api/inference",
+            json={"prompt": "hi"},
+            headers={"Origin": "https://legolasoriginall.github.io"},
+        )
+        assert resp2.status == 200
+        assert resp2.headers["Access-Control-Allow-Origin"] == "*"
+
+
+@pytest.mark.asyncio
 async def test_api_inference_missing_fields(ui):
     ui._register_routes()
     async with test_utils.TestClient(test_utils.TestServer(ui.app)) as client:

@@ -39,6 +39,39 @@
   footer { text-align:center; color:var(--muted); padding:2rem; font-size:.85rem; }
   footer a { margin:0 .5rem; }
   a { color:var(--accent); }
+  button.btn { font:inherit; cursor:pointer; }
+  /* Chat widget */
+  #ai-fab { position:fixed; left:1rem; bottom:1rem; z-index:9998; background:var(--accent); color:#0b0f17; border:0; border-radius:999px; padding:.8rem 1.2rem; font:inherit; font-weight:700; cursor:pointer; box-shadow:0 8px 24px rgba(0,0,0,.45); display:flex; gap:.5rem; align-items:center; }
+  #ai-panel { position:fixed; left:1rem; bottom:5.4rem; z-index:9999; width:min(430px, calc(100vw - 2rem)); max-height:min(640px, calc(100vh - 7rem)); display:flex; flex-direction:column; background:var(--card); border:1px solid var(--border); border-radius:16px; box-shadow:0 16px 48px rgba(0,0,0,.55); overflow:hidden; }
+  #ai-panel[hidden] { display:none; }
+  .ai-head { display:flex; align-items:center; gap:.5rem; padding:.7rem 1rem; border-bottom:1px solid var(--border); background:#0d1117; }
+  .ai-head .ttl { font-weight:700; }
+  .ai-head .sp { flex:1; }
+  .ai-icon-btn { background:transparent; color:var(--muted); border:1px solid var(--border); border-radius:8px; padding:.25rem .6rem; cursor:pointer; font:inherit; font-size:.85rem; }
+  .ai-icon-btn:hover { color:var(--accent); border-color:var(--accent); }
+  #ai-settings { padding:.8rem 1rem; border-bottom:1px solid var(--border); display:grid; gap:.5rem; font-size:.88rem; }
+  #ai-settings[hidden] { display:none; }
+  #ai-settings label { color:var(--muted); }
+  #ai-settings input, #ai-settings select { width:100%; background:#0d1117; color:var(--fg); border:1px solid var(--border); border-radius:8px; padding:.45rem .6rem; font:inherit; }
+  .ai-row-f { display:grid; gap:.5rem; }
+  .ai-row-f[hidden] { display:none; }
+  .ai-presets { display:flex; flex-wrap:wrap; gap:.3rem; }
+  .ai-presets button { background:#0d1117; color:var(--accent); border:1px solid var(--border); border-radius:999px; padding:.15rem .7rem; cursor:pointer; font:inherit; font-size:.8rem; }
+  #ai-msgs { flex:1; overflow-y:auto; padding:1rem; display:flex; flex-direction:column; gap:.6rem; min-height:170px; }
+  .ai-msg { max-width:88%; padding:.6rem .9rem; border-radius:14px; white-space:pre-wrap; word-break:break-word; line-height:1.65; }
+  .ai-msg.user { align-self:flex-end; background:var(--accent); color:#0b0f17; }
+  .ai-msg.bot { align-self:flex-start; background:#0d1117; border:1px solid var(--border); }
+  .ai-msg.err { align-self:flex-start; background:#2a1215; border:1px solid #a33; color:#ffb4b4; }
+  .ai-msg.typing { align-self:flex-start; color:var(--muted); }
+  .ai-dots span { display:inline-block; animation:ai-blink 1.2s infinite; }
+  .ai-dots span:nth-child(2) { animation-delay:.2s; }
+  .ai-dots span:nth-child(3) { animation-delay:.4s; }
+  @keyframes ai-blink { 0%,80%,100% { opacity:.2; } 40% { opacity:1; } }
+  #ai-form { display:flex; gap:.5rem; padding:.8rem; border-top:1px solid var(--border); background:#0d1117; }
+  #ai-input { flex:1; resize:none; max-height:120px; background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:10px; padding:.6rem .8rem; font:inherit; }
+  #ai-send { background:var(--accent); color:#0b0f17; border:0; border-radius:10px; padding:.6rem 1.1rem; font:inherit; font-weight:700; cursor:pointer; }
+  #ai-send:disabled { opacity:.5; cursor:wait; }
+  .ai-hint { padding:0 .8rem .6rem; color:var(--muted); font-size:.75rem; background:#0d1117; }
 </style>
 </head>
 <body>
@@ -57,6 +90,7 @@
     <a class="btn" href="#install">نصب سریع</a>
     <a class="btn ghost" href="https://github.com/legolasoriginall/ai-cli/blob/main/README.md">مستندات کامل</a>
     <a class="btn ghost" href="https://github.com/legolasoriginall/ai-cli/releases">دانلودها</a>
+    <button class="btn ghost" type="button" data-ai-open>گفتگو با هوش مصنوعی</button>
   </div>
 </header>
 <nav class="quick">
@@ -174,5 +208,371 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
   <a href="https://github.com/legolasoriginall/ai-cli/releases">Releases</a>
   <a href="https://github.com/legolasoriginall/ai-cli/blob/main/README.md">README</a>
 </footer>
+<button id="ai-fab" type="button" aria-expanded="false" aria-controls="ai-panel">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.8-.9L3 21l1.9-5.7a8.5 8.5 0 1 1 16.1-3.8Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+  گفتگو با هوش مصنوعی
+</button>
+<section id="ai-panel" hidden aria-label="گفتگو با هوش مصنوعی">
+  <div class="ai-head">
+    <span class="ttl">دستیار هوش مصنوعی</span>
+    <span id="ai-mode-label" class="ai-msg typing" style="padding:0;border:0;background:none"></span>
+    <span class="sp"></span>
+    <button id="ai-gear" type="button" class="ai-icon-btn" aria-expanded="false" aria-controls="ai-settings">تنظیمات</button>
+    <button id="ai-close" type="button" class="ai-icon-btn" aria-label="بستن چت">✕</button>
+  </div>
+  <div id="ai-settings" hidden>
+    <label for="ai-mode">حالت اتصال</label>
+    <select id="ai-mode">
+      <option value="auto">خودکار: سرویس رایگان ← نود محلی شما</option>
+      <option value="pollinations">Pollinations (رایگان، بدون کلید)</option>
+      <option value="node">نود ai-cli روی همین کامپیوتر</option>
+      <option value="openai">سازگار با OpenAI (کلید خودتان)</option>
+    </select>
+    <div class="ai-row-f" data-for="node auto">
+      <label for="ai-node-url">آدرس نود محلی</label>
+      <input id="ai-node-url" type="url" dir="ltr" placeholder="http://127.0.0.1:8080">
+      <span>روی کامپیوتر خودتان اجرا کنید: <code dir="ltr">ai node --web-port 8080</code></span>
+    </div>
+    <div class="ai-row-f" data-for="openai">
+      <label>پیش‌تنظیم سریع</label>
+      <div class="ai-presets">
+        <button type="button" data-preset="openrouter">OpenRouter</button>
+        <button type="button" data-preset="groq">Groq</button>
+        <button type="button" data-preset="github">GitHub Models</button>
+        <button type="button" data-preset="ollama">Ollama محلی</button>
+        <button type="button" data-preset="pollinations">Pollinations</button>
+      </div>
+      <label for="ai-base-url">آدرس endpoint</label>
+      <input id="ai-base-url" type="url" dir="ltr" placeholder="https://openrouter.ai/api/v1">
+      <label for="ai-api-key">کلید API (فقط در مرورگر شما ذخیره می‌شود)</label>
+      <input id="ai-api-key" type="password" dir="ltr" autocomplete="off" placeholder="sk-…">
+      <label for="ai-model">مدل</label>
+      <input id="ai-model" type="text" dir="ltr" placeholder="gpt-4o-mini">
+    </div>
+    <div><button id="ai-save" type="button" class="ai-icon-btn">ذخیره تنظیمات</button>
+    <span id="ai-saved" role="status"></span></div>
+  </div>
+  <div id="ai-msgs" role="log" aria-live="polite"></div>
+  <form id="ai-form">
+    <textarea id="ai-input" rows="1" placeholder="پیام خود را بنویسید… (Enter برای ارسال)" aria-label="متن پیام"></textarea>
+    <button id="ai-send" type="submit">ارسال</button>
+  </form>
+  <div class="ai-hint">پاسخ‌ها توسط یک مدل زنده تولید می‌شوند و ممکن است دقیق نباشند. کلید API (در صورت وارد کردن) فقط در مرورگر شما می‌ماند و مستقیم از مرورگرتان ارسال می‌شود.</div>
+</section>
+<script>
+(function () {
+  'use strict';
+  var LS_KEY = 'ai-cli-chat-settings-v1';
+  var SYS = 'You are the AI assistant embedded in the ai-cli project website. Answer in the same language the user writes in (Persian if they write Persian). Be concise, friendly and accurate. '
+    + 'Context: ai-cli is a free Linux CLI AI assistant (local Hugging Face models or free cloud models, no API key needed) with a Claude-Code-style coding agent (ai code), scope-gated pentest/wifi scanners, bundled skills, and a free P2P AI cloud node (ai node). '
+    + 'Install: curl -fsSL https://raw.githubusercontent.com/legolasoriginall/ai-cli/main/install.sh | bash — Docs: https://legolasoriginall.github.io/ai-cli/';
+  var PRESETS = {
+    openrouter: ['https://openrouter.ai/api/v1', 'deepseek/deepseek-chat-v3-0324:free'],
+    groq: ['https://api.groq.com/openai/v1', 'llama-3.3-70b-versatile'],
+    github: ['https://models.github.ai/inference', 'gpt-4o-mini'],
+    ollama: ['http://127.0.0.1:11434/v1', 'llama3.1'],
+    pollinations: ['https://text.pollinations.ai/openai', 'openai-fast']
+  };
+  var MODE_LABELS = {
+    auto: 'حالت خودکار', pollinations: 'Pollinations رایگان',
+    node: 'نود محلی شما', openai: 'endpoint شخصی شما'
+  };
+
+  var settings = {
+    mode: 'auto', nodeUrl: 'http://127.0.0.1:8080',
+    baseUrl: PRESETS.openrouter[0], apiKey: '', model: PRESETS.openrouter[1]
+  };
+  try {
+    var saved = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
+    if (saved) settings = Object.assign(settings, saved);
+  } catch (e) { /* private mode etc. — defaults are fine */ }
+  function saveSettings() {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(settings)); } catch (e) {}
+  }
+
+  var $ = function (id) { return document.getElementById(id); };
+  var fab = $('ai-fab'), panel = $('ai-panel'), msgs = $('ai-msgs'),
+      form = $('ai-form'), input = $('ai-input'), sendBtn = $('ai-send'),
+      gearBtn = $('ai-gear'), settingsBox = $('ai-settings'),
+      modeSel = $('ai-mode'), savedNote = $('ai-saved'), modeLabel = $('ai-mode-label');
+  var history = [], busy = false, welcomed = false;
+
+  function trimSlash(u) { return (u || '').trim().replace(/\/+$/, ''); }
+  function isTypeError(err) {
+    return !!err && (err.name === 'TypeError' || err instanceof TypeError);
+  }
+  function completionsUrl(u) {
+    u = trimSlash(u);
+    if (!u) throw new Error('آدرس endpoint را در تنظیمات وارد کنید.');
+    if (u.endsWith('/chat/completions') || u.endsWith('/openai')) return u;
+    return u + '/chat/completions';
+  }
+
+  function syncForm() {
+    modeSel.value = settings.mode;
+    $('ai-node-url').value = settings.nodeUrl || '';
+    $('ai-base-url').value = settings.baseUrl || '';
+    $('ai-api-key').value = settings.apiKey || '';
+    $('ai-model').value = settings.model || '';
+    syncModeVisibility();
+    modeLabel.textContent = '· ' + (MODE_LABELS[settings.mode] || '');
+  }
+  function readForm() {
+    settings.mode = modeSel.value;
+    settings.nodeUrl = $('ai-node-url').value.trim() || settings.nodeUrl;
+    settings.baseUrl = $('ai-base-url').value.trim();
+    settings.apiKey = $('ai-api-key').value.trim();
+    settings.model = $('ai-model').value.trim();
+    saveSettings();
+    syncModeVisibility();
+    modeLabel.textContent = '· ' + (MODE_LABELS[settings.mode] || '');
+  }
+  function syncModeVisibility() {
+    var rows = settingsBox.querySelectorAll('[data-for]');
+    Array.prototype.forEach.call(rows, function (row) {
+      row.hidden = row.getAttribute('data-for').split(' ').indexOf(settings.mode) < 0;
+    });
+  }
+  modeSel.addEventListener('change', readForm);
+  $('ai-save').addEventListener('click', function () {
+    readForm();
+    savedNote.textContent = 'ذخیره شد.';
+    setTimeout(function () { savedNote.textContent = ''; }, 2500);
+  });
+  Array.prototype.forEach.call(settingsBox.querySelectorAll('[data-preset]'), function (btn) {
+    btn.addEventListener('click', function () {
+      var p = PRESETS[btn.getAttribute('data-preset')];
+      if (!p) return;
+      settings.mode = 'openai';
+      settings.baseUrl = p[0];
+      settings.model = p[1];
+      if (btn.getAttribute('data-preset') === 'pollinations') settings.apiKey = '';
+      saveSettings();
+      syncForm();
+      savedNote.textContent = 'پیش‌تنظیم اعمال شد؛ کلید (در صورت نیاز) را وارد و ذخیره کنید.';
+    });
+  });
+  gearBtn.addEventListener('click', function () {
+    var open = settingsBox.hidden;
+    settingsBox.hidden = !open;
+    gearBtn.setAttribute('aria-expanded', String(open));
+  });
+
+  function setPanel(open) {
+    panel.hidden = !open;
+    fab.setAttribute('aria-expanded', String(open));
+    if (open) {
+      if (!welcomed) {
+        welcomed = true;
+        addMsg('bot', 'سلام! من دستیار هوش مصنوعی صفحهٔ ai-cli هستم. دربارهٔ نصب، عامل کدنویسی ai code، ابر رایگان P2P یا هر سؤال دیگری بپرسید.\n\nپاسخ‌ها توسط یک مدل زنده و رایگان تولید می‌شوند؛ برای اتصال دائمی‌تر می‌توانید در «تنظیمات» نود محلی خودتان (ai node) یا کلید API خودتان را وارد کنید.');
+      }
+      input.focus();
+    }
+  }
+  fab.addEventListener('click', function () { setPanel(panel.hidden); });
+  $('ai-close').addEventListener('click', function () { setPanel(false); });
+  document.querySelectorAll('[data-ai-open]').forEach(function (el) {
+    el.addEventListener('click', function (ev) { ev.preventDefault(); setPanel(true); });
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && !panel.hidden) setPanel(false);
+  });
+
+  function addMsg(role, text, extraClass) {
+    var div = document.createElement('div');
+    div.className = 'ai-msg ' + (role === 'user' ? 'user' : role === 'err' ? 'err' : 'bot') + (extraClass ? ' ' + extraClass : '');
+    div.textContent = text;
+    msgs.appendChild(div);
+    msgs.scrollTop = msgs.scrollHeight;
+    return div;
+  }
+
+  function httpError(status, body) {
+    if (status === 401 || status === 403)
+      return new Error('کلید API رد شد یا دسترسی ندارید (HTTP ' + status + '). کلید و مدل را در تنظیمات بررسی کنید.');
+    if (status === 402 || status === 429)
+      return new Error('سقف پاسخ رایگان این سرویس پر شده است (HTTP ' + status + '). کمی بعد دوباره تلاش کنید یا در تنظیمات، endpoint و کلید خودتان را وارد کنید.');
+    if (status === 404)
+      return new Error('endpoint یا مدل پیدا نشد (HTTP 404). آدرس و نام مدل را در تنظیمات بررسی کنید.');
+    var snippet = (body || '').slice(0, 160).trim();
+    return new Error('خطای سرویس مدل (HTTP ' + status + ')' + (snippet ? ': ' + snippet : ''));
+  }
+
+  function fetchWithTimeout(url, opts) {
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, 90000);
+    opts = Object.assign({}, opts, { signal: controller.signal });
+    return fetch(url, opts).then(function (r) {
+      clearTimeout(timer);
+      return r;
+    }, function (err) {
+      clearTimeout(timer);
+      if (err && err.name === 'AbortError')
+        throw new Error('پاسخ مدل بیش از حد طول کشید. دوباره تلاش کنید.');
+      throw err;
+    });
+  }
+
+  // OpenAI-compatible chat (also used for Pollinations). Streams when the
+  // server sends SSE, otherwise parses the single JSON response.
+  function chatCompletions(opts, onToken) {
+    var url = completionsUrl(opts.url);
+    var headers = { 'Content-Type': 'application/json' };
+    if (opts.key) headers['Authorization'] = 'Bearer ' + opts.key;
+    var body = {
+      model: opts.model || undefined,
+      messages: [{ role: 'system', content: SYS }].concat(history.slice(-12)),
+      stream: true
+    };
+    return fetchWithTimeout(url, {
+      method: 'POST', headers: headers, body: JSON.stringify(body)
+    }).then(function (resp) {
+      if (!resp.ok) {
+        return resp.text().then(function (t) { throw httpError(resp.status, t); });
+      }
+      var ctype = resp.headers.get('content-type') || '';
+      if (ctype.indexOf('text/event-stream') >= 0 && resp.body) {
+        var reader = resp.body.getReader();
+        var decoder = new TextDecoder();
+        var buf = '', full = '', started = false;
+        function pump() {
+          return reader.read().then(function (res) {
+            if (res.done) {
+              if (!full.trim()) throw new Error('پاسخ مدل خالی بود. دوباره تلاش کنید.');
+              return full;
+            }
+            buf += decoder.decode(res.value, { stream: true });
+            var lines = buf.split('\n');
+            buf = lines.pop();
+            lines.forEach(function (line) {
+              line = line.trim();
+              if (line.indexOf('data:') !== 0) return;
+              var payload = line.slice(5).trim();
+              if (payload === '[DONE]') return;
+              try {
+                var json = JSON.parse(payload);
+                var delta = json.choices && json.choices[0] &&
+                  (json.choices[0].delta.content || json.choices[0].text);
+                if (delta) { full += delta; started = true; onToken(delta); }
+              } catch (e) { /* partial line — ignore */ }
+            });
+            return pump();
+          });
+        }
+        return pump().catch(function (err) {
+          if (full) return full;
+          throw err;
+        });
+      }
+      return resp.json().then(function (data) {
+        var content = data.choices && data.choices[0] && data.choices[0].message &&
+          data.choices[0].message.content;
+        if (!content) throw new Error('پاسخ مدل خالی بود. دوباره تلاش کنید.');
+        onToken(content);
+        return content;
+      });
+    }).catch(function (err) {
+      if (isTypeError(err))
+        throw new Error('اتصال به سرویس مدل برقرار نشد (احتمالاً محدودیت شبکه یا CORS). در تنظیمات حالت دیگری را امتحان کنید.');
+      throw err;
+    });
+  }
+
+  // Local ai-cli node (distributed_ai web UI): POST /api/inference.
+  function chatNode(onToken) {
+    var base = trimSlash(settings.nodeUrl || 'http://127.0.0.1:8080');
+    var transcript = history.map(function (m) {
+      return (m.role === 'user' ? 'کاربر' : 'دستیار') + ': ' + m.content;
+    }).join('\n');
+    var prompt = SYS + '\n\n' + transcript + '\nدستیار:';
+    return fetchWithTimeout(base + '/api/inference', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: prompt, model: 'free-auto' })
+    }).then(function (resp) {
+      if (!resp.ok) {
+        return resp.text().then(function (t) { throw httpError(resp.status, t); });
+      }
+      return resp.json().then(function (data) {
+        var content = data.text || data.response || data.output || '';
+        if (!content) throw new Error('نود محلی پاسخ خالی برگرداند. وضعیت نود را با ai node بررسی کنید.');
+        onToken(content);
+        return content;
+      });
+    }).catch(function (err) {
+      if (isTypeError(err))
+        throw new Error('اتصال به نود محلی (' + base + ') برقرار نشد. مطمئن شوید روی همین کامپیوتر با دستور ai node --web-port 8080 اجرا شده است.');
+      throw err;
+    });
+  }
+
+  function askAssistant(onToken) {
+    if (settings.mode === 'openai') {
+      return chatCompletions(
+        { url: settings.baseUrl, key: settings.apiKey, model: settings.model }, onToken);
+    }
+    if (settings.mode === 'node') return chatNode(onToken);
+    if (settings.mode === 'pollinations') {
+      return chatCompletions(
+        { url: 'https://text.pollinations.ai/openai', key: '', model: 'openai-fast' }, onToken);
+    }
+    // auto: free service first; fall back to the local node only if the
+    // service failed before producing any token.
+    var started = false;
+    return chatCompletions(
+      { url: 'https://text.pollinations.ai/openai', key: '', model: 'openai-fast' },
+      function (tok) { started = true; onToken(tok); }
+    ).catch(function (err) {
+      if (started) throw err;
+      return chatNode(onToken);
+    });
+  }
+
+  form.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var text = input.value.trim();
+    if (!text || busy) return;
+    input.value = '';
+    input.style.height = 'auto';
+    history.push({ role: 'user', content: text });
+    addMsg('user', text);
+    busy = true;
+    sendBtn.disabled = true;
+    var bubble = addMsg('bot', '', 'typing');
+    bubble.innerHTML = 'در حال نوشتن<span class="ai-dots"><span>.</span><span>.</span><span>.</span></span>';
+    var firstToken = true;
+    askAssistant(function (tok) {
+      if (firstToken) { bubble.classList.remove('typing'); bubble.textContent = ''; firstToken = false; }
+      bubble.textContent += tok;
+      msgs.scrollTop = msgs.scrollHeight;
+    }).then(function (reply) {
+      if (reply) history.push({ role: 'assistant', content: reply });
+      if (history.length > 40) history = history.slice(-24);
+      busy = false;
+      sendBtn.disabled = false;
+      input.focus();
+    }).catch(function (err) {
+      bubble.remove();
+      addMsg('err', (err && err.message) || String(err));
+      busy = false;
+      sendBtn.disabled = false;
+      input.focus();
+    });
+  });
+
+  input.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && !ev.shiftKey) {
+      ev.preventDefault();
+      form.requestSubmit();
+    }
+  });
+  input.addEventListener('input', function () {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+  });
+
+  syncForm();
+})();
+</script>
 </body>
 </html>

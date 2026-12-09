@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Chat with AI on the project page
+
+- The GitHub Pages site now has a built-in Persian chat widget
+  (`docs/index.html`): talk to a live model right from the page, no
+  install and no API key. Default mode uses the free Pollinations API
+  (CORS-open, anonymous quota) and falls back to your own local
+  `ai node` when needed; you can also bring your own key/endpoint
+  (OpenAI-compatible presets: OpenRouter, Groq, GitHub Models, local
+  Ollama) — settings, including any key, stay in the browser's
+  `localStorage` only. Responses stream when the backend sends SSE.
+- `distributed_ai.web_ui` gained CORS + Private-Network-Access
+  preflight handling (and `OPTIONS` routes) so browser pages on other
+  origins — the Pages chat included — can call a local node; covered
+  by a new preflight test in `tests/test_distributed_webui.py`.
+
 ## [6.1.0] - 2026-12-09
 
 ### GitHub launch: green CI, complete Pages site, first release
