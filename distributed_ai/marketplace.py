@@ -12,7 +12,7 @@ import logging
 import os
 import secrets
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
@@ -54,7 +54,7 @@ class LicenseType(Enum):
     PROPRIETARY = "proprietary"
 
 
-@dataclass
+@dataclass(slots=True)
 class ModelMetadata:
     """Model metadata for marketplace listing"""
     model_id: str
@@ -108,7 +108,7 @@ class ModelMetadata:
     benchmark_results: Dict = field(default_factory=dict)
 
 
-@dataclass
+@dataclass(slots=True)
 class ModelReview:
     """User review for a model"""
     review_id: str
@@ -122,7 +122,7 @@ class ModelReview:
     helpful_votes: int = 0
 
 
-@dataclass
+@dataclass(slots=True)
 class PurchaseRecord:
     """Record of model purchase/access"""
     purchase_id: str
@@ -137,7 +137,7 @@ class PurchaseRecord:
     tx_hash: str = ""
 
 
-@dataclass
+@dataclass(slots=True)
 class ModelSubscription:
     """Subscription to a model"""
     subscription_id: str
@@ -973,14 +973,14 @@ class MarketplaceAPI:
             limit=limit,
             offset=offset
         )
-        return web.json_response({"models": [m.__dict__ for m in models]})
+        return web.json_response({"models": [asdict(m) for m in models]})
     
     async def get_model(self, request):
         model_id = request.match_info["model_id"]
         model = self.marketplace.get_model(model_id)
         if not model:
             return web.json_response({"error": "Model not found"}, status=404)
-        return web.json_response(model.__dict__)
+        return web.json_response(asdict(model))
     
     async def create_model(self, request):
         try:
@@ -1017,13 +1017,13 @@ class MarketplaceAPI:
     async def trending_models(self, request):
         limit = int(request.query.get("limit", 10))
         models = self.marketplace.get_trending_models(limit)
-        return web.json_response({"models": [m.__dict__ for m in models]})
+        return web.json_response({"models": [asdict(m) for m in models]})
     
     async def get_reviews(self, request):
         model_id = request.match_info["model_id"]
         limit = int(request.query.get("limit", 20))
         reviews = self.marketplace.get_reviews(model_id, limit)
-        return web.json_response({"reviews": [r.__dict__ for r in reviews]})
+        return web.json_response({"reviews": [asdict(r) for r in reviews]})
     
     async def add_review(self, request):
         model_id = request.match_info["model_id"]
@@ -1037,7 +1037,7 @@ class MarketplaceAPI:
                 content=data["content"],
                 verified_purchase=data.get("verified_purchase", False)
             )
-            return web.json_response(review.__dict__)
+            return web.json_response(asdict(review))
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
     
@@ -1056,7 +1056,7 @@ class MarketplaceAPI:
                 data["buyer_address"],
                 data.get("purchase_type", "full")
             )
-            return web.json_response(purchase.__dict__)
+            return web.json_response(asdict(purchase))
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
     
@@ -1068,7 +1068,7 @@ class MarketplaceAPI:
                 data["subscriber_address"],
                 data.get("plan_id", "default")
             )
-            return web.json_response(sub.__dict__)
+            return web.json_response(asdict(sub))
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
     
@@ -1082,7 +1082,7 @@ class MarketplaceAPI:
     
     async def get_purchases(self, request):
         user = request.query.get("user")
-        purchases = [p.__dict__ for p in self.marketplace.purchases.values() 
+        purchases = [asdict(p) for p in self.marketplace.purchases.values() 
                      if p.buyer_address == user or p.seller_address == user]
         return web.json_response({"purchases": purchases})
     

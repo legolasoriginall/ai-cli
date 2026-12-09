@@ -25,7 +25,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-@dataclass
+@dataclass(slots=True)
 class EncryptionKey:
     """Encryption key with metadata"""
     key_id: str
@@ -37,7 +37,7 @@ class EncryptionKey:
     metadata: Dict = field(default_factory=dict)
 
 
-@dataclass
+@dataclass(slots=True)
 class EncryptedData:
     """Encrypted data container"""
     ciphertext: bytes

@@ -37,7 +37,7 @@ class TransactionType(Enum):
     GOVERNANCE_VOTE = "governance_vote"     # Vote on governance proposal
 
 
-@dataclass
+@dataclass(slots=True)
 class Transaction:
     """Blockchain-style transaction"""
     tx_id: str
@@ -79,7 +79,7 @@ class Transaction:
             return False
 
 
-@dataclass
+@dataclass(slots=True)
 class Block:
     """Block in the incentive blockchain"""
     block_id: str
@@ -120,7 +120,7 @@ class Block:
         return tx_hashes[0]
 
 
-@dataclass
+@dataclass(slots=True)
 class Account:
     """User account with token balance"""
     address: str

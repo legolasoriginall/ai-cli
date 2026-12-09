@@ -29,7 +29,7 @@ ADD = "*** Add File:"
 DELETE = "*** Delete File:"
 
 
-@dataclass
+@dataclass(slots=True)
 class Operation:
     kind: str            # "update" | "add" | "delete"
     path: str

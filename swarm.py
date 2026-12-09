@@ -11,7 +11,7 @@ import concurrent.futures
 import json
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 PLANNER_SYSTEM = (
     "You are a task planner. Split the user's goal into at most N independent "
@@ -90,7 +90,7 @@ def run_swarm(
     if successes:
         return {
             "task": task,
-            "tasks": [r.__dict__ for r in results],
+            "tasks": [asdict(r) for r in results],
             "summary": format_summary(results),
         }
 
@@ -116,7 +116,7 @@ def run_swarm(
     results.sort(key=lambda r: order.get(r.task, 999))
     return {
         "task": task,
-        "tasks": [r.__dict__ for r in results],
+        "tasks": [asdict(r) for r in results],
         "summary": format_summary(results),
         "backend": "local-fallback",
     }

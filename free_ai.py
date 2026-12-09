@@ -48,7 +48,7 @@ DEFAULT_MODELS = {
 PROVIDER_NAMES = ("opencode", "blockrun")
 
 
-@dataclass
+@dataclass(slots=True)
 class Provider:
     """One provider's live state."""
 

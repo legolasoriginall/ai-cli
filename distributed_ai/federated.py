@@ -9,7 +9,7 @@ import asyncio
 import logging
 import secrets
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Callable, Tuple, Set
@@ -42,7 +42,7 @@ class AggregationStrategy(Enum):
     TRIMMED_MEAN = "trimmed_mean"              # Trimmed mean
 
 
-@dataclass
+@dataclass(slots=True)
 class FederatedConfig:
     """Configuration for federated learning round"""
     algorithm: FederatedAlgorithm = FederatedAlgorithm.FEDAVG
@@ -64,7 +64,7 @@ class FederatedConfig:
     dp_max_grad_norm: float = 1.0
 
 
-@dataclass
+@dataclass(slots=True)
 class ClientUpdate:
     """Model update from a client"""
     client_id: str
@@ -78,7 +78,7 @@ class ClientUpdate:
     metadata: Dict = field(default_factory=dict)
 
 
-@dataclass
+@dataclass(slots=True)
 class FederatedRound:
     """Results from a federated learning round"""
     round_num: int
@@ -699,7 +699,7 @@ def save_federated_checkpoint(server: FederatedServer, path: str):
     checkpoint = {
         "round": server.current_round,
         "global_weights": {k: v.cpu() for k, v in server._get_model_weights().items()},
-        "config": server.config.__dict__,
+        "config": serverasdict(server.config),
         "round_history": [
             {
                 "round_num": r.round_num,

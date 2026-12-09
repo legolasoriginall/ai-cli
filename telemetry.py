@@ -33,7 +33,7 @@ _counters: dict[str, int] = {}
 _histograms: dict[str, list[float]] = {}
 
 
-@dataclass
+@dataclass(slots=True)
 class LogRecord:
     timestamp: str
     level: str

@@ -35,7 +35,7 @@ _CHECK_RE = re.compile("|".join(CHECK_PATTERNS))
 FAILURE_LIMIT = 3
 
 
-@dataclass
+@dataclass(slots=True)
 class Evidence:
     """One recorded check result."""
 
@@ -45,7 +45,7 @@ class Evidence:
     stale: bool = False
 
 
-@dataclass
+@dataclass(slots=True)
 class Ledger:
     """Evidence collected during one agent turn."""
 

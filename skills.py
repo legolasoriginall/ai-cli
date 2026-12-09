@@ -196,7 +196,7 @@ def _binary_available(binary: str) -> bool:
     return False
 
 
-@dataclass
+@dataclass(slots=True)
 class Skill:
     name: str
     description: str

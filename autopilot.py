@@ -561,7 +561,7 @@ def confirm_dangerous(command: str, reason: str, assume_yes: bool = False, confi
     return answer.strip().lower() in ("y", "yes")
 
 
-@dataclass
+@dataclass(slots=True)
 class Decision:
     """The outcome of the safety gate for one command.
 
@@ -614,7 +614,7 @@ def evaluate(command: str, assume_yes: bool = False, confirmer=None) -> Decision
     return Decision(True, danger=danger, notable=notable)
 
 
-@dataclass
+@dataclass(slots=True)
 class Step:
     number: int
     command: str = ""
@@ -623,7 +623,7 @@ class Step:
     error: str = ""
 
 
-@dataclass
+@dataclass(slots=True)
 class AutoResult:
     goal: str
     steps: list = field(default_factory=list)
@@ -818,7 +818,7 @@ def _restore_steps(raw: list) -> list[Step]:
     return steps
 
 
-@dataclass
+@dataclass(slots=True)
 class _RunState:
     """Everything `run_autopilot` needs before its loop starts.
 
