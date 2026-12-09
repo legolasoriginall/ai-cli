@@ -211,6 +211,7 @@ PREFIX=$HOME/.local AI_CLI_LITE=1 bash install.sh
 ai init          # ویزارد: انتخاب provider، مدل، زبان پاسخ
 ai doctor        # گزارش سلامت: حافظه، ماژول‌ها، سرور، ایندکس دانش، ابزارها
 ai node          # گره P2P برای ابر هوش مصنوعی رایگان (Tor-like)
+ai --provider distributed "hi"   # استفاده از ابر P2P
 ```
 
 > **صادقانه درباره‌ی مدل محلی:** مدل `Qwen2.5-0.5B` روی CPU سریع است ولی پاسخ‌های فارسی‌اش
