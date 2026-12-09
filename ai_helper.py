@@ -27,7 +27,6 @@ start). All chat/agent bookkeeping therefore costs only ~0.2s per call.
 
 import json
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -1644,7 +1643,6 @@ def code_agent_entry(task: str, opts: dict, resume: str, lib_dir: str) -> int:
 
 def chat_entry(opts: dict) -> int:
     """Entry point for `ai chat`."""
-    import ai_engine
     from ai_client import is_ready, is_running
 
     def start_server_if_needed() -> bool:
@@ -1710,10 +1708,8 @@ def agent_entry(task: str, opts: dict, lib_dir: str) -> int:
     if not task:
         print('usage: ai agent "task description"', file=sys.stderr)
         return 2
-    max_iter = opts.get("agent_max_iter", 10)
     # Reuse the bash launcher's agent logic via helper
     sys.path.insert(0, lib_dir)
-    import autopilot
     from ai_engine import batch_generate_with_timeout
 
     model = opts.get("model", "Qwen/Qwen2.5-1.5B-Instruct")

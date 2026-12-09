@@ -106,7 +106,7 @@ def load_config(path: Path | None = None) -> dict:
             data = json.loads(target.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 config.update({k: v for k, v in data.items() if k in DEFAULTS})
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError):
             # Log but continue with defaults
             pass
 

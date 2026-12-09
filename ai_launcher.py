@@ -5,7 +5,6 @@ This module replaces the complex bash logic in the `ai` launcher with clean Pyth
 The bash wrapper becomes a thin shim that calls `ai_launcher.main()`.
 """
 
-import json
 import os
 import sys
 from pathlib import Path
@@ -319,8 +318,6 @@ def main(argv: list[str] | None = None) -> int:
     mode = parsed["mode"]
     prompt = parsed["prompt"]
     resume_name = parsed["resume_name"]
-    subcommand_args = parsed["subcommand_args"]
-
     # Import helpers
     sys.path.insert(0, lib_dir)
     import ai_helper

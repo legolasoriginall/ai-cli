@@ -11,6 +11,7 @@ Usage:
 import json
 import os
 import sys
+import subprocess
 import threading
 import time
 from contextlib import contextmanager
@@ -151,4 +152,3 @@ def run_logged(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
         return subprocess.run(cmd, **kwargs)
 
 
-import subprocess  # noqa: E402 - placed here to avoid circular import with run_logged
