@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -198,7 +199,10 @@ def _offline_providers() -> list[Provider]:
     ])
 
 
-def discover(refresh: bool = False, probes: dict | None = None) -> list[Provider]:
+_DISCOVER_LOCK = threading.Lock()
+
+
+def _discover_unlocked(refresh: bool = False, probes: dict | None = None) -> list[Provider]:
     """Probe each free provider. Uses the cache unless ``refresh`` is set.
 
     ``probes`` is injectable so tests can simulate an offline or saturated
@@ -223,6 +227,12 @@ def discover(refresh: bool = False, probes: dict | None = None) -> list[Provider
     results = _rank(results)
     _save_cache(results)
     return results
+
+
+def discover(refresh: bool = False, probes: dict | None = None) -> list[Provider]:
+    """Thread-safe wrapper around :func:`_discover_unlocked`."""
+    with _DISCOVER_LOCK:
+        return _discover_unlocked(refresh=refresh, probes=probes)
 
 
 def discover_order(refresh: bool = False) -> tuple[str, ...]:
