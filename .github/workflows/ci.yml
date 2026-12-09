@@ -35,8 +35,8 @@ jobs:
       matrix:
         python-version: ['3.11', '3.12']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install linters
@@ -55,11 +55,12 @@ jobs:
       - name: Pyflakes
         run: python3 -m pyflakes *.py tests/*.py
       - name: MyPy type check
-        # Settings live in pyproject.toml [tool.mypy]. The previous
+        # Settings live in pyproject.toml [tool.mypy] (strict = true;
+        # distributed_ai is ratcheted per-module there). The previous
         # --strict invocation never passed (500+ legacy findings) and was
         # reported as skipped behind the pyflakes failure, so it gated
-        # nothing; the baseline config is enforced at zero errors instead.
-        run: python3 -m mypy *.py
+        # nothing; the config is now enforced at zero errors instead.
+        run: python3 -m mypy *.py distributed_ai/web_ui.py distributed_ai/__init__.py
       - name: Review gates
         # The countable parts of CODE_REVIEW.md: function-length budget, the
         # shell-execution allow-list, the safety-gate regression tests, and
@@ -84,8 +85,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       - name: Write a loopback-only scope
@@ -116,8 +117,8 @@ jobs:
         os: [ubuntu-latest]
         python-version: ['3.11', '3.12']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install package + test deps
@@ -146,8 +147,8 @@ jobs:
     if: vars.CI_MACOS == '1'
     runs-on: macos-14
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       - name: Install package + test deps
@@ -163,8 +164,8 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       - name: Install package
@@ -215,8 +216,8 @@ jobs:
     needs: smoke
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       - name: Build sdist and wheel
@@ -246,7 +247,7 @@ jobs:
           print("installed wheel exposes", len(items), "skills")
           PY
           bash ai skills list >/dev/null
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist-${{ github.run_id }}
           path: dist/
@@ -259,8 +260,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       - name: Install optional image support
@@ -295,7 +296,7 @@ jobs:
           fi
       - name: Upload recovery artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: recover-full-${{ github.run_id }}
           path: ${{ runner.temp }}/recover-ci-artifact/

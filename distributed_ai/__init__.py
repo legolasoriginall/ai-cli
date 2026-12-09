@@ -8,6 +8,8 @@ A decentralized AI inference network that:
 - Works on consumer hardware
 """
 
+from typing import Any
+
 __version__ = "0.1.0"
 
 # Lazy import map: name -> (module, attribute). Modules are imported on first
@@ -32,10 +34,10 @@ _LAZY = {
     "DistributedAI": (".node", "DistributedAI"),
 }
 
-_cache = {}
+_cache: dict[str, Any] = {}
 
 
-def __getattr__(name):
+def __getattr__(name: str) -> Any:
     if name in _cache:
         return _cache[name]
     if name in _LAZY:
