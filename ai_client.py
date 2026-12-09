@@ -1,11 +1,13 @@
 """HTTP client helpers for the local ai-cli model server."""
 
+import asyncio
 import json
 import os
 import urllib.error
 import urllib.request
 
 import server_auth
+from errors import AiCliError, ErrorCode
 
 DEFAULT_URL = "http://127.0.0.1:8787"
 TIMEOUT = 600
@@ -65,13 +67,35 @@ def generate(payload: dict) -> str:
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "ignore")
         try:
-            message = json.loads(detail).get("error", detail)
+            payload = json.loads(detail)
+            message = payload.get("error", detail)
+            code = payload.get("code", "")
         except ValueError:
-            message = detail
-        raise RuntimeError(f"server error {exc.code}: {message[:300]}") from None
-    if "error" in data:
+            message, code = detail, ""
+        err = AiCliError(f"server error {exc.code}: {str(message)[:300]}",
+                         http_status=exc.code)
+        if code:
+            try:
+                err.code = ErrorCode(code)
+            except ValueError:
+                pass
+        raise err from None
+    if "error" in data and data.get("generated_text") is None and "status" not in data:
+        # A 200 body with only error text: keep the historical RuntimeError
+        # surface for non-structured servers, structured when a code exists.
+        if data.get("code"):
+            raise AiCliError(str(data["error"]), code=data["code"])
         raise RuntimeError(data["error"])
     return data.get("generated_text", "")
+
+
+async def generate_async(payload: dict) -> str:
+    """Async wrapper: the blocking HTTP call runs in a worker thread."""
+    return await asyncio.to_thread(generate, payload)
+
+
+async def health_async(timeout: float = 2.0) -> dict | None:
+    return await asyncio.to_thread(health, timeout)
 
 
 def shutdown() -> bool:

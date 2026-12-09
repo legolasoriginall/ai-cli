@@ -1,6 +1,7 @@
 # ai-cli
 
 [![CI](https://github.com/legolasoriginall/ai-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/legolasoriginall/ai-cli/actions/workflows/ci.yml)
+[![Pages](https://github.com/legolasoriginall/ai-cli/actions/workflows/pages.yml/badge.svg)](https://legolasoriginall.github.io/ai-cli/)
 ![Version](https://img.shields.io/badge/version-6.0.0-blue)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)

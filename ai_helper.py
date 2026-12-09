@@ -1217,12 +1217,7 @@ def _report_path(base, index: int, total: int, report) -> object:
     """
     if total == 1:
         return base
-    _target = str(report.target)
-    _is_ip = all(c.isdigit() or c == "." for c in _target) and "." in _target
-    safe = "".join(
-        ch if (ch.isalnum() or ch == "-" or (ch == "." and _is_ip)) else "_"
-        for ch in _target
-    )
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in str(report.target))
     suffix = base.suffix or ".txt"
     stem = base.name[: -len(base.suffix)] if base.suffix else base.name
     return base.with_name(f"{stem}-{index:02d}-{safe}{suffix}")

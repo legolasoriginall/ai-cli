@@ -16,13 +16,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=7", "pyflakes"]
+test = ["pytest>=7", "pyflakes", "hypothesis>=6"]
 dev = ["pre-commit>=3.6"]
 
 # The `ai` command is a bash script installed by install.sh, not a Python entry point.
 
 [tool.setuptools]
-py-modules = ["code_agent", "ai_engine", "ai_utils", "ai_server", "ai_client", "ai_helper", "ai_config", "wizard", "prompts", "swarm", "rate_limit", "mcp_client", "blockrun_provider", "memory", "router", "plugins", "permissions", "recover", "recover_advanced", "recover_mcp_server", "recover_full_test", "recover_ci_summary", "autopilot", "linux_expert", "linux_kb", "bench", "shell_integration", "doctor", "session", "skills", "audit", "opencode_provider", "redaction", "server_auth", "pentest", "pentest_probes", "pentest_report", "free_ai", "linux_kb_extra", "linux_guides", "wifi_pentest", "hooks", "schedule", "patcher", "evidence", "ollama_provider", "lmstudio_provider", "telemetry", "ai_entry", "distributed_provider"]
+py-modules = ["code_agent", "ai_engine", "ai_utils", "ai_server", "ai_client", "ai_helper", "ai_config", "wizard", "prompts", "swarm", "rate_limit", "mcp_client", "blockrun_provider", "memory", "router", "plugins", "permissions", "recover", "recover_advanced", "recover_mcp_server", "recover_full_test", "recover_ci_summary", "autopilot", "linux_expert", "linux_kb", "bench", "shell_integration", "doctor", "session", "skills", "audit", "opencode_provider", "redaction", "server_auth", "pentest", "pentest_probes", "pentest_report", "free_ai", "linux_kb_extra", "linux_guides", "wifi_pentest", "hooks", "schedule", "patcher", "evidence", "ollama_provider", "lmstudio_provider", "cli_utils", "cache_utils", "telemetry", "cli_pentest", "errors", "ai_entry", "distributed_provider"]
 
 # Skills ship next to the modules inside the wheel, so the layout is identical
 # whether you run from a git checkout, an editable install or a wheel:
@@ -42,9 +42,6 @@ py-modules = ["code_agent", "ai_engine", "ai_utils", "ai_server", "ai_client", "
 "lib/ai-cli/skills/backup-restore" = ["skills/backup-restore/SKILL.md"]
 "lib/ai-cli/skills/llmfit-advisor" = ["skills/llmfit-advisor/SKILL.md"]
 "lib/ai-cli/skills/pentest" = ["skills/pentest/SKILL.md"]
-
-[project.scripts]
-ai = "ai_entry:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

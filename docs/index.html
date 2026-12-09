@@ -3,85 +3,193 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="ai-cli — دستیار خط فرمان هوش مصنوعی برای لینوکس. رایگان، محلی، امن.">
 <title>ai-cli — دستیار خط فرمان با هوش مصنوعی</title>
 <style>
-  :root { --bg:#0b0f17; --fg:#e6edf3; --muted:#9aa4b2; --accent:#58a6ff; --card:#161b22; --border:#30363d; }
+  :root {
+    --bg:#0b0f17; --bg2:#0f1520; --fg:#e6edf3; --muted:#9aa4b2;
+    --accent:#58a6ff; --accent2:#bc8cff; --green:#3fb950;
+    --card:#161b22; --border:#30363d; --code:#0d1117;
+  }
   * { box-sizing:border-box; }
-  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--fg); line-height:1.7; }
-  header { padding:4rem 1.5rem 2rem; text-align:center; }
-  h1 { font-size:2.6rem; margin:0; background:linear-gradient(90deg,#58a6ff,#bc8cff); -webkit-background-clip:text; background-clip:text; color:transparent; }
-  .tag { color:var(--muted); font-size:1.1rem; margin-top:.5rem; }
-  main { max-width:960px; margin:0 auto; padding:1rem 1.5rem 4rem; }
-  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:1.5rem; margin:1.5rem 0; }
-  h2 { color:var(--accent); margin-top:0; }
-  pre { background:#0d1117; border:1px solid var(--border); border-radius:8px; padding:1rem; overflow:auto; direction:ltr; text-align:left; }
-  code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.9rem; }
-  .btn { display:inline-block; padding:.6rem 1.2rem; background:var(--accent); color:#0b0f17; border-radius:8px; text-decoration:none; font-weight:600; margin:.3rem; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:1rem; }
-  footer { text-align:center; color:var(--muted); padding:2rem; font-size:.85rem; }
-  a { color:var(--accent); }
+  body { margin:0; font-family:Vazirmatn,system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--fg); line-height:1.75; }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  .wrap { max-width:1040px; margin:0 auto; padding:0 1.25rem; }
+  header { padding:4.5rem 1.25rem 2.5rem; text-align:center; background:radial-gradient(ellipse 70% 60% at 50% 0%, #172033 0%, var(--bg) 70%); }
+  .badge { display:inline-block; padding:.25rem .75rem; border:1px solid var(--border); border-radius:999px; color:var(--muted); font-size:.85rem; margin-bottom:1rem; }
+  h1 { font-size:3.2rem; margin:.2rem 0; letter-spacing:-.02em; background:linear-gradient(90deg,var(--accent),var(--accent2)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .tag { color:var(--muted); font-size:1.2rem; margin:.6rem auto 0; max-width:700px; }
+  .cta { margin-top:1.6rem; display:flex; gap:.75rem; justify-content:center; flex-wrap:wrap; }
+  .btn { display:inline-block; padding:.7rem 1.35rem; border-radius:8px; font-weight:600; font-size:.95rem; border:1px solid transparent; }
+  .btn-primary { background:var(--accent); color:#0b0f17; }
+  .btn-primary:hover { filter:brightness(1.1); text-decoration:none; }
+  .btn-ghost { border-color:var(--border); color:var(--fg); background:transparent; }
+  .btn-ghost:hover { border-color:var(--accent); text-decoration:none; }
+  main { padding:1rem 0 4rem; }
+  section { margin:2rem 0; }
+  h2 { font-size:1.5rem; margin:0 0 .75rem; color:var(--fg); }
+  h2 .dim { color:var(--muted); font-weight:400; font-size:.95em; }
+  .lead { color:var(--muted); margin-top:0; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:1rem; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:1.25rem 1.35rem; }
+  .card h3 { margin:0 0 .4rem; font-size:1.05rem; color:var(--accent); }
+  .card p { margin:0; color:var(--muted); font-size:.95rem; }
+  pre { background:var(--code); border:1px solid var(--border); border-radius:10px; padding:1rem 1.1rem; overflow:auto; direction:ltr; text-align:left; margin:.75rem 0; }
+  code { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.88rem; }
+  .inline { background:#1c2432; padding:.1rem .4rem; border-radius:5px; font-size:.85em; direction:ltr; display:inline-block; }
+  .k { color:#79c0ff; }
+  .s { color:#a5d6ff; }
+  .c { color:#8b949e; }
+  .g { color:var(--green); }
+  .split { display:grid; grid-template-columns:1.1fr .9fr; gap:1.25rem; align-items:start; }
+  @media (max-width:800px) { .split { grid-template-columns:1fr; } h1{font-size:2.4rem;} }
+  ul.clean { margin:.5rem 0 0; padding-right:1.2rem; color:var(--muted); }
+  ul.clean li { margin:.35rem 0; }
+  .pill { display:inline-block; font-size:.75rem; padding:.15rem .55rem; border-radius:999px; background:#1f2a3a; color:var(--accent); border:1px solid #263248; margin-left:.35rem; vertical-align:middle; }
+  footer { border-top:1px solid var(--border); color:var(--muted); padding:2rem 1.25rem 3rem; text-align:center; font-size:.88rem; }
+  .note { color:var(--muted); font-size:.9rem; border-right:3px solid var(--border); padding-right:.9rem; margin-top:.8rem; }
 </style>
 </head>
 <body>
 <header>
-  <h1>ai-cli</h1>
-  <div class="tag">دستیار خط فرمان با هوش مصنوعی — رایگان، محلی، امن</div>
-  <div style="margin-top:1.2rem">
-    <a class="btn" href="https://github.com/legolasoriginall/ai-cli">GitHub</a>
-    <a class="btn" href="#install">نصب</a>
+  <div class="wrap">
+    <div class="badge">متن‌باز • MIT • v6.0.0</div>
+    <h1>ai-cli</h1>
+    <p class="tag">دستیار خط فرمان هوش مصنوعی برای لینوکس — رایگان، محلی و امن. مثل Claude Code، ولی بدون کلید API و بدون خروج داده از سیستم شما.</p>
+    <div class="cta">
+      <a class="btn btn-primary" href="https://github.com/legolasoriginall/ai-cli">مشاهده در GitHub</a>
+      <a class="btn btn-ghost" href="#install">نصب سریع</a>
+      <a class="btn btn-ghost" href="https://github.com/legolasoriginall/ai-cli#readme">مستندات</a>
+    </div>
   </div>
 </header>
-<main>
-  <div class="card">
-    <h2>چیست؟</h2>
-    <p>یک CLI به سبک Claude Code برای لینوکس. کار را به زبان ساده بنویسید؛ مدل فایل‌ها را می‌خواند، تغییر می‌دهد و دستورات امن را اجرا می‌کند — بدون منوی شماره‌دار.</p>
-  </div>
-  <div class="grid">
-    <div class="card"><h2>local</h2><p>بدون کلید API، بدون ثبت‌نام، بدون ارسال داده به بیرون. مدل‌های Hugging Face محلی.</p></div>
-    <div class="card"><h2>ابری رایگان</h2><p>opencode و blockrun: مدل‌های رایگان با failover خودکار.</p></div>
-    <div class="card"><h2>امن</h2><p>gate مجوزها، audit log، backup خودکار، redaction secretها.</p></div>
-    <div class="card"><h2>P2P / Free AI Cloud</h2><p>ابر هوش مصنوعی رایگان به سبک Tor: هر نود یک endpoint رایگان است و می‌تواند به شبکهٔ P2P بپیوندد.</p></div>
-  </div>
-  <div class="card" id="install">
+
+<main class="wrap">
+
+  <section class="split">
+    <div class="card">
+      <h2>یک دستور، جواب واقعی</h2>
+      <p class="lead">به زبان ساده بپرس؛ دستور آمادهٔ اجرا یا پاسخ دقیق لینوکسی بگیر.</p>
+<pre><code><span class="c"># پرسش ساده</span>
+ai <span class="s">"چطور فایل‌های بزرگ‌تر از ۱ گیگ را پیدا کنم؟"</span>
+
+<span class="c"># فقط دستور، بدون توضیح</span>
+ai --command-only <span class="s">"لیست پورت‌های باز TCP"</span>
+
+<span class="c"># اجرای امن با پیش‌نمایش</span>
+ai --execute --dry-run <span class="s">"نمایش مصرف دیسک /var"</span></code></pre>
+    </div>
+    <div class="card">
+      <h2>حالت کدنویسی <span class="dim"><code class="inline">ai code</code></span></h2>
+      <p class="lead">یک عامل تعاملی داخل ترمینال: فایل می‌خواند، ویرایش می‌کند، تست اجرا می‌کند و نتیجه واقعی را می‌بیند.</p>
+<pre><code><span class="g">❯</span> تست‌های مربوط به wifi را پیدا کن و خلاصه بده
+
+  <span class="k">Read</span>(tests/test_wifi_pentest.py)
+  <span class="k">Bash</span>(python3 -m pytest -q tests/test_wifi_pentest.py)
+
+  <span class="c">...خلاصهٔ مدل بر اساس خروجی واقعی</span></code></pre>
+      <p class="note">هر ویرایش قبل از نوشتن بکاپ می‌گیرد. دستور خطرناک تأیید می‌خواهد.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>چرا ai-cli؟</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>محلی و خصوصی</h3>
+        <p>در حالت <code class="inline">local</code> هیچ داده‌ای از سیستم شما بیرون نمی‌رود. مدل Hugging Face روی همان ماشین اجرا می‌شود.</p>
+      </div>
+      <div class="card">
+        <h3>رایگان، بدون کلید</h3>
+        <p>بدون API key و بدون ثبت‌نام. مدل‌های ابری رایگان (OpenCode / BlockRun) با failover خودکار وقتی مدل محلی در دسترس نیست.</p>
+      </div>
+      <div class="card">
+        <h3>امن به‌صورت پیش‌فرض</h3>
+        <p>gate مجوز مسیر، تأیید دستور خطرناک، audit log، بکاپ قبل از تغییر فایل و حذف خودکار secretها از خروجی.</p>
+      </div>
+      <div class="card">
+        <h3>حلقهٔ واقعی، نه حدس</h3>
+        <p>عامل بعد از تغییر کد، تست مربوط را اجرا می‌کند و خروجی واقعی را می‌خواند: درک → اقدام → مشاهده → تأیید.</p>
+      </div>
+      <div class="card">
+        <h3>سرور مدل دائمی</h3>
+        <p>مدل یک بار بارگذاری می‌شود و برای درخواست‌های بعدی آماده می‌ماند — بدون انتظار چند دقیقه‌ای روی هر دستور.</p>
+      </div>
+      <div class="card">
+        <h3>ابزارهای تخصصی لینوکس</h3>
+        <p>دانش آفلاین دستورات، autopilot چندمرحله‌ای با checkpoint، حافظهٔ نشست، مهارت‌ها (skills) و ارزیابی امنیتی scope-دار.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="install">
     <h2>نصب</h2>
-    <pre><code>git clone https://github.com/legolasoriginall/ai-cli.git
+<pre><code>git clone https://github.com/legolasoriginall/ai-cli.git
 cd ai-cli
 bash install.sh
-# یا
+
+<span class="c"># یا نصب توسعه‌ای</span>
 pip install -e .</code></pre>
-  </div>
-  <div class="card">
-    <h2>استفاده</h2>
-    <pre><code>ai "چطور فایل‌های بزرگ‌تر از ۱ گیگ را پیدا کنم؟"
-ai code          # REPL تعاملی
-ai run "task"    # اجرای یک کار و خروج
-ai node          # اجرای گره ابری رایگان (P2P)</code></pre>
-  </div>
-  <div class="card" id="free-cloud">
-    <h2>ابر هوش مصنوعی رایگان (Free AI Cloud)</h2>
-    <p>یک نود سبک اجرا کن؛ اگر shard توزیع‌شده موجود نباشد، نود به‌صورت خودکار از backend رایگان محلی (ollama / lmstudio / opencode) پاسخ می‌دهد. بدون کلید API.</p>
-    <pre><code># 1) اجرای نود
-ai node --web-port 8080
+    <p class="lead" style="margin-bottom:0">نیازمندی: Python 3.11+ و لینوکس. برای مدل محلی، اولین اجرا مدل را دانلود می‌کند.</p>
+  </section>
 
-# 2) استفاده از CLI به‌صورت ابری/رایگان
-AI_DISTRIBUTED_URL=http://127.0.0.1:8080 ai --provider distributed "سلام"
+  <section class="split">
+    <div class="card">
+      <h2>نمونه‌ها</h2>
+<pre><code><span class="c"># گفت‌وگوی تعاملی کدنویسی</span>
+ai code
 
-# 3) فراخوانی مستقیم API
-curl -s http://127.0.0.1:8080/api/inference \
-  -H 'Content-Type: application/json' \
-  -d '{"prompt":"hello","model":"free-auto"}'</code></pre>
-    <p style="color:var(--muted);margin-bottom:0">Endpoint: <code>POST /api/inference</code> — خروجی: <code>{text, success, nodes_involved, latency_ms}</code>. وضعیت: <code>GET /api/status</code>.</p>
-  </div>
-  <div class="card">
-    <h2>ویژگی‌ها</h2>
-    <ul>
-      <li>ابزارها: read, list, grep, bash, write, edit, multiedit, apply_patch, webfetch, websearch, todo, session_search, mcp</li>
-      <li>حلقهٔ AlphaCode: درک → اقدام → مشاهده → تأیید</li>
-      <li>checkpoint/resume، memory، skills، /plan، /swarm</li>
-      <li>pentest و wifi_pentest با scope-gating</li>
-    </ul>
-  </div>
+<span class="c"># اجرای یک کار و خروج (مناسب CI)</span>
+ai code "یک فایل hello.py بساز و تستش کن"
+
+<span class="c"># حالت خودکار چندمرحله‌ای</span>
+ai auto "لاگ‌های nginx را بررسی کن و مشکل را پیدا کن"
+
+<span class="c"># توضیح یک دستور</span>
+ai explain "tar -xzvf archive.tar.gz"
+
+<span class="c"># وضعیت سلامت</span>
+ai doctor</code></pre>
+    </div>
+    <div class="card">
+      <h2>امنیت و کنترل</h2>
+      <ul class="clean">
+        <li>دستورهای خطرناک قبل از اجرا تأیید می‌گیرند (<code class="inline">--yes</code> فقط وقتی خودتان می‌خواهید).</li>
+        <li>دسترسی به مسیرهای خارج از پروژه فقط با <code class="inline">ai grant &lt;path&gt; [read|write]</code>.</li>
+        <li>هر تغییر فایل بکاپ دارد: <code class="inline">ai recover &lt;path&gt;</code>.</li>
+        <li>لاگ ممیزی و redaction خودکار کلید/توکن.</li>
+        <li>اسکن امنیتی فقط روی دامنهٔ مجازِ از قبل ثبت‌شده (<code class="inline">ai pentest</code>).</li>
+      </ul>
+      <p class="note">این ابزار برای تست سیستم‌هایی است که مالک آن هستید یا اجازهٔ کتبی دارید.</p>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>معماری کوتاه</h2>
+    <div class="grid">
+      <div>
+        <h3 style="margin:0 0 .3rem;color:var(--accent)">رابط</h3>
+        <p class="lead" style="margin:0">لایهٔ bash نازک + هستهٔ Python. بدون بارگذاری torch برای مسیرهای سبک.</p>
+      </div>
+      <div>
+        <h3 style="margin:0 0 .3rem;color:var(--accent)">موتور</h3>
+        <p class="lead" style="margin:0">مدل محلی، سرور HTTP محلی، کش پاسخ، محدودیت نرخ و خطاهای ساخت‌یافته.</p>
+      </div>
+      <div>
+        <h3 style="margin:0 0 .3rem;color:var(--accent)">عامل</h3>
+        <p class="lead" style="margin:0">ابزارهای read/list/grep/bash/write/edit + حافظه + مهارت + checkpoint.</p>
+      </div>
+    </div>
+  </section>
+
 </main>
-<footer>MIT License — ai-cli</footer>
+
+<footer>
+  <div class="wrap">
+    <p><strong>ai-cli</strong> — پروژهٔ متن‌باز با مجوز MIT</p>
+    <p><a href="https://github.com/legolasoriginall/ai-cli">GitHub</a> · <a href="https://github.com/legolasoriginall/ai-cli/issues">Issues</a> · <a href="https://github.com/legolasoriginall/ai-cli#readme">README</a></p>
+  </div>
+</footer>
 </body>
 </html>

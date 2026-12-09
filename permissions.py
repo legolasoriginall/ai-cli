@@ -18,7 +18,7 @@ from redaction import write_private
 PERMS_FILE = Path(
     os.environ.get(
         "AI_PERMS_FILE",
-        os.path.expanduser("~/.ai-cli/permissions.json"),
+        os.path.join(os.environ.get("HOME", os.path.expanduser("~")), ".ai-cli", "permissions.json"),
     )
 )
 
@@ -43,26 +43,21 @@ def _save(data: dict[str, list[str] | bool]) -> None:
     write_private(PERMS_FILE, json.dumps(data, indent=2), mode=0o600)
 
 
-def _summary(path: str) -> dict:
-    resolved = str(Path(path).expanduser().resolve())
-    return {
-        "path": resolved,
-        "read": is_granted(resolved, "read"),
-        "write": is_granted(resolved, "write"),
-    }
-
-
 def grant(path: str, kind: str = "read") -> dict[str, list[str] | bool]:
     data = _load()
     resolved = str(Path(path).expanduser().resolve())
+    read_granted = False
+    write_granted = False
     if kind in ("read", "rw", "all"):
         if resolved not in data["read"]:
             data["read"].append(resolved)
+        read_granted = True
     if kind in ("write", "rw", "all"):
         if resolved not in data["write"]:
             data["write"].append(resolved)
+        write_granted = True
     _save(data)
-    return _summary(resolved)
+    return {"path": resolved, "read": read_granted, "write": write_granted}
 
 
 def revoke(path: str) -> dict[str, list[str] | bool]:
@@ -71,11 +66,7 @@ def revoke(path: str) -> dict[str, list[str] | bool]:
     data["read"] = [p for p in data["read"] if p != resolved]
     data["write"] = [p for p in data["write"] if p != resolved]
     _save(data)
-    return {
-        "path": resolved,
-        "read": False,
-        "write": False,
-    }
+    return {"path": resolved, "read": False, "write": False}
 
 
 def grant_system() -> dict[str, list[str] | bool]:
@@ -110,17 +101,8 @@ def is_granted(path: str, kind: str = "read") -> bool:
     return False
 
 
-def list_permissions() -> dict:
-    data = _load()
-    paths = set(data.get("read", [])) | set(data.get("write", []))
-    out = {}
-    for p in paths:
-        out[p] = {
-            "read": p in data.get("read", []),
-            "write": p in data.get("write", []),
-        }
-    out["system"] = bool(data.get("system", False))
-    return out
+def list_permissions() -> dict[str, list[str] | bool]:
+    return _load()
 
 
 def os_access(path: str, mode: int = os.R_OK) -> bool:
