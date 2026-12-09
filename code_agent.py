@@ -34,12 +34,16 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import audit
 import permissions
 import recover
 from autopilot import evaluate, run_command
 from session import list_sessions, load_session, save_session
+
+if TYPE_CHECKING:
+    import evidence
 
 CODE_SYSTEM = """You are an AI coding assistant working inside a terminal project.
 Answer briefly and use tools when you need to inspect or change files.
@@ -298,8 +302,8 @@ class State:
     hooks: dict | None = None
     auto_poke: bool = False
     pokes: int = 0
-    ledger: object | None = None
-    guard: object | None = None
+    ledger: evidence.Ledger | None = None
+    guard: evidence.FailureGuard | None = None
 
 
 class Emitter:
@@ -369,7 +373,7 @@ def rest_after_header(body: str) -> str:
 
 def tool_read(state: State, body: str) -> str:
     path = resolve_path(state, first_line(body), "read")
-    if not permissions.os_access(path):
+    if not permissions.os_access(str(path)):
         raise ValueError(f"not readable: {path}")
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     shown = [f"{i:>4} {line}" for i, line in enumerate(lines[:MAX_LINES], 1)]
@@ -964,14 +968,14 @@ def trim_context(parts: list[str], budget: int) -> list[str]:
 
 def persist(state: State, output=None) -> "Path":
     """Save the session continuously, not only when the REPL exits."""
-    path = save_session(
+    saved = save_session(
         state.session, state.history,
         {
             "model": state.model, "cwd": str(state.cwd), "context": state.context,
             "todo": state.todo, "short": state.short,
         },
     )
-    path = Path(path)
+    path = Path(saved)
     if output:
         output(f"  Session saved: {path}")
     return path

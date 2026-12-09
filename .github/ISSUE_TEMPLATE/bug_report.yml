@@ -1,0 +1,37 @@
+name: Bug report
+description: گزارش خرابی یا رفتار اشتباه در ai-cli
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        پیش از ثبت، مطمئن شوید روی آخرین نسخهٔ main هستید و خروجی `ai doctor` را آماده دارید.
+        روی سیستم‌هایی که مالک آن‌ها نیستید تست نفوذ یا اسکن اجرا نکنید.
+  - type: textarea
+    id: what
+    attributes:
+      label: چه اتفاقی افتاد؟
+      description: رفتار مورد انتظار در برابر رفتار واقعی.
+      placeholder: انتظار داشتم… ولی…
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: مراحل بازتولید
+      description: دقیق‌ترین دستوری که اجرا کردید و خروجی کامل آن.
+      placeholder: |
+        $ ai …
+  - type: input
+    id: version
+    attributes:
+      label: نسخه و محیط
+      description: خروجی `ai --version`، توزیع لینوکس و provider/model مورد استفاده (local یا ابری).
+      placeholder: "ai-cli 6.0.0 — Debian 13 — provider: local"
+  - type: textarea
+    id: doctor
+    attributes:
+      label: خروجی ai doctor
+      description: اختیاری ولی بسیار کمک‌کننده است. بخش‌های حساس را حذف کنید.
+      render: text

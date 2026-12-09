@@ -20,20 +20,21 @@ from __future__ import annotations
 
 import json
 import sys
+from typing import Any
 
 import recover as rec
 
 try:
     import recover_advanced as ra
 except ImportError:
-    ra = None
+    ra = None  # type: ignore[assignment]
 
 SERVER_NAME = "ai-cli-recover"
 SERVER_VERSION = "5.17.0"
 SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 
-TOOLS = [
+TOOLS: list[dict[str, Any]] = [
     {"name": "protect", "description": "Snapshot a file/dir before changing it; optional keep retention",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "keep": {"type": "integer"}}, "required": ["path"]}},
     {"name": "backup", "description": "Make a versioned backup; optional keep retention",

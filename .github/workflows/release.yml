@@ -38,7 +38,7 @@ jobs:
         id: version
         run: |
           python3 scripts/version_bump.py ${{ github.event.inputs.level }}
-          NEW_VERSION=$(grep -oP 'VERSION = "\K[\d.]+' ai 2>/dev/null || grep -oP 'VERSION = "\K[\d.]+' ai_launcher.py)
+          NEW_VERSION=$(grep -oP 'VERSION\s*=\s*"\K[\d.]+' ai 2>/dev/null || grep -oP 'VERSION\s*=\s*"\K[\d.]+' ai_launcher.py)
           echo "new_version=$NEW_VERSION" >> $GITHUB_OUTPUT
 
       - name: Commit and tag

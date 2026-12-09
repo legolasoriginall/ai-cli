@@ -53,7 +53,7 @@ def is_running(timeout: float = 2.0) -> bool:
 def is_ready(timeout: float = 2.0) -> bool:
     """True only when the model is loaded and /generate will succeed."""
     data = health(timeout)
-    return bool(data) and data.get("status") == "ok"
+    return data is not None and data.get("status") == "ok"
 
 
 def generate(payload: dict) -> str:

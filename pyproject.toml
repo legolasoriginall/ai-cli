@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ai-cli"
-version = "6.0.0"
+version = "6.1.0"
 description = "Free AI CLI for Linux: local Hugging Face models or free cloud models"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=7", "pyflakes"]
+test = ["pytest>=7", "pyflakes", "pytest-timeout", "pytest-asyncio", "aiohttp>=3.8"]
 dev = ["pre-commit>=3.6"]
 
 # The `ai` command is a bash script installed by install.sh, not a Python entry point.
@@ -49,3 +49,11 @@ ai = "ai_entry:main"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.mypy]
+# Baseline gate (what CI enforces), not --strict: the tree still carries
+# ~500 strict-mode findings, mostly unannotated legacy functions. All
+# default-mode errors are fixed and must stay at zero; tighten this config
+# per-module as functions gain annotations.
+ignore_missing_imports = true

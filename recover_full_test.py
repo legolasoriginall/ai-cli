@@ -26,12 +26,12 @@ import recover as rec
 try:
     import recover_advanced as ra
 except ImportError:  # pragma: no cover
-    ra = None
+    ra = None  # type: ignore[assignment]
 
 try:
     import recover_mcp_server as mcp
 except ImportError:  # pragma: no cover
-    mcp = None
+    mcp = None  # type: ignore[assignment]
 
 
 def _png_bytes(width: int = 8, height: int = 8) -> bytes:
@@ -354,7 +354,7 @@ def recover_full_test(tmp_dir: str | None = None) -> dict:
     rec.BACKUP_DIR = old_backup_dir
     rec.RECOVERY_AUDIT_FILE = old_audit_file
     ra.CHECKPOINT_FILE = old_checkpoint_file
-    __import__("autopilot").build_context = old_build_context
+    setattr(__import__("autopilot"), "build_context", old_build_context)
 
     sandbox_cleaned = _remove_tree(Path(sandbox_path)) if sandbox_path else True
     failed = [c for c in checks if not c["ok"]]

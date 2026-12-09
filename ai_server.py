@@ -29,6 +29,7 @@ import threading
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import server_auth
 from ai_engine import DEFAULT_MODEL, DEFAULT_TEMPERATURE, generate_reply, load_model
@@ -46,7 +47,7 @@ MAX_BODY_BYTES = int(os.environ.get("AI_MAX_BODY_BYTES", str(2 * 1024 * 1024)))
 
 # Token-prefix cache: tokenize static prompt prefixes only once. Safe and
 # effective on CPU where tokenization itself costs measurable time.
-TOKEN_CACHE = OrderedDict()
+TOKEN_CACHE: OrderedDict[int, Any] = OrderedDict()
 TOKEN_CACHE_MAX = int(os.environ.get("AI_TOKEN_CACHE_SIZE", "64"))
 TOKEN_LOCK = threading.Lock()
 
@@ -56,7 +57,7 @@ STARTUP_ERROR = ""
 # A single model instance is not thread-safe: serialize generation requests.
 GENERATION_LOCK = threading.Lock()
 # LRU cache: identical prompts get an instant answer with zero CPU.
-CACHE = OrderedDict()
+CACHE: OrderedDict[str, str] = OrderedDict()
 CACHE_LOCK = threading.Lock()
 CACHE_MAX = int(os.environ.get("AI_CACHE_SIZE", "128"))
 CACHE_HITS = 0

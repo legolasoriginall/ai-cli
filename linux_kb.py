@@ -206,7 +206,7 @@ def format_kb_context(task: str, top_n: int = 10) -> str:
     entries = retrieve_relevant(task, top_n)
     if not entries:
         return ""
-    groups = OrderedDict()
+    groups: OrderedDict[str, list[str]] = OrderedDict()
     for name, category, purpose, flags, example, _tags in entries:
         groups.setdefault(category, []).append(
             f"- {name}: {purpose}; flags: {flags}; e.g. {example}"

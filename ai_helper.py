@@ -30,6 +30,10 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    import wifi_pentest
 
 
 def _actionable_error(base: str, hint: str = "") -> str:
@@ -404,7 +408,7 @@ def _wifi_scan(rest: list) -> int:
     return 0
 
 
-def _wifi_find(identifier: str) -> object | None:
+def _wifi_find(identifier: str) -> "wifi_pentest.Network | None":
     import wifi_pentest as wp
 
     target = wp._normalise(identifier).casefold()
@@ -982,11 +986,11 @@ def _handle_skills(args: list) -> int:
         if not rest:
             print(f"usage: ai skills {sub} <name>", file=sys.stderr)
             return 2
-        skill = sk.get(rest[0])
-        if not skill:
+        found_skill = sk.get(rest[0])
+        if not found_skill:
             print(f"No such skill: {rest[0]} (see ai skills list)", file=sys.stderr)
             return 1
-        print(skill.render())
+        print(found_skill.render())
         return 0
 
     if sub == "match":
@@ -1208,7 +1212,7 @@ def _worst_rank(report) -> int:
     return max((_SEVERITY_RANK.get(f.severity, 0) for f in report.findings), default=0)
 
 
-def _report_path(base, index: int, total: int, report) -> object:
+def _report_path(base: Path, index: int, total: int, report) -> Path:
     """One file per host when a range is scanned.
 
     A single ``--output out.json`` over a /24 used to write the same file 254
@@ -1656,8 +1660,8 @@ def code_agent_entry(task: str, opts: dict, resume: str, lib_dir: str) -> int:
     return code_agent.run_code_agent(
         generate,
         task=task,
-        model=opts.get("model"),
-        provider=opts.get("provider"),
+        model=cast(str, opts.get("model")),
+        provider=cast(str, opts.get("provider")),
         yes=opts.get("yes", False),
         max_iter=opts.get("agent_max_iter", 12),
         resume=resume,

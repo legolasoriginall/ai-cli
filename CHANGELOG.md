@@ -4,6 +4,31 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [6.1.0] - 2026-12-09
+
+### GitHub launch: green CI, complete Pages site, first release
+
+- CI on `main` had been red for a full day, failing at the pyflakes step in
+  two test files; behind that sat 93 default-mode mypy errors (the
+  `--strict` invocation in CI had never passed and was merely reported as
+  skipped). All pyflakes and default-mode mypy findings are fixed, the
+  linters are pinned in CI, and the enforced mypy baseline now lives in
+  `pyproject.toml` (`[tool.mypy]`) at zero errors — strict mode (~500 legacy
+  findings, mostly unannotated functions) remains tracked future work.
+- CI test jobs now install `aiohttp` and `pytest-asyncio`, without which the
+  distributed web-UI tests could not even be collected; the test module also
+  skips cleanly in lite environments via `pytest.importorskip`.
+- The GitHub Pages site (`docs/index.html`) is now a complete project page:
+  live CI/Pages badges, one-line `curl` install, coding-agent and free-cloud
+  sections, command/security/skills overviews, and links to every doc.
+  README gained a Pages-live badge.
+- Added GitHub issue templates (bug report / feature request) wired to the
+  README, the Pages site and `SECURITY.md`.
+- Type-only fixes with one robustness gain: `permissions._paths` normalises
+  a corrupt permissions file to empty lists instead of crashing on
+  `in`/append against a bool, and `check_command` gained a `CommandPolicy`
+  TypedDict so callers see `violations` as a list.
+
 ### `ai code`: a Claude Code-style coding agent
 
 - Bare `ai` (in a terminal) and `./run` now open a coding REPL instead of a

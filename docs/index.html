@@ -3,7 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ai-cli — دستیار خط فرمان با هوش مصنوعی</title>
+<title>ai-cli — دستیار خط فرمان لینوکس با هوش مصنوعی</title>
+<meta name="description" content="دستیار خط فرمان لینوکس با هوش مصنوعی: مدل محلی یا ابری رایگان، بدون کلید API. عامل کدنویسی، تست نفوذ محدودبه‌scope و ابر رایگان P2P.">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ai-cli — دستیار خط فرمان لینوکس با هوش مصنوعی">
+<meta property="og:description" content="مدل محلی یا ابری رایگان، بدون کلید API. عامل کدنویسی، تست نفوذ scope-gated و ابر هوش مصنوعی رایگان P2P.">
+<meta property="og:url" content="https://legolasoriginall.github.io/ai-cli/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0f17'/%3E%3Ctext x='8' y='42' font-family='monospace' font-size='28' fill='%2358a6ff'%3E%3E_%3C/text%3E%3C/svg%3E">
 <style>
   :root { --bg:#0b0f17; --fg:#e6edf3; --muted:#9aa4b2; --accent:#58a6ff; --card:#161b22; --border:#30363d; }
   * { box-sizing:border-box; }
@@ -11,14 +18,26 @@
   header { padding:4rem 1.5rem 2rem; text-align:center; }
   h1 { font-size:2.6rem; margin:0; background:linear-gradient(90deg,#58a6ff,#bc8cff); -webkit-background-clip:text; background-clip:text; color:transparent; }
   .tag { color:var(--muted); font-size:1.1rem; margin-top:.5rem; }
+  .badges { margin-top:1rem; }
+  .badges img { height:20px; margin:0 .15rem; vertical-align:middle; }
   main { max-width:960px; margin:0 auto; padding:1rem 1.5rem 4rem; }
   .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:1.5rem; margin:1.5rem 0; }
-  h2 { color:var(--accent); margin-top:0; }
+  h2 { color:var(--accent); margin-top:0; font-size:1.35rem; }
+  h3 { margin-bottom:.3rem; }
   pre { background:#0d1117; border:1px solid var(--border); border-radius:8px; padding:1rem; overflow:auto; direction:ltr; text-align:left; }
   code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.9rem; }
   .btn { display:inline-block; padding:.6rem 1.2rem; background:var(--accent); color:#0b0f17; border-radius:8px; text-decoration:none; font-weight:600; margin:.3rem; }
+  .btn.ghost { background:transparent; color:var(--accent); border:1px solid var(--border); }
   .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:1rem; }
+  .grid .card { margin:0; }
+  nav.quick { text-align:center; margin:0 0 1rem; }
+  nav.quick a { color:var(--muted); margin:0 .6rem; text-decoration:none; font-size:.95rem; }
+  nav.quick a:hover { color:var(--accent); }
+  ul { margin:.4rem 0; padding-inline-start:1.3rem; }
+  li { margin:.25rem 0; }
+  .chip { display:inline-block; border:1px solid var(--border); border-radius:999px; padding:.1rem .7rem; margin:.15rem; font-size:.85rem; direction:ltr; }
   footer { text-align:center; color:var(--muted); padding:2rem; font-size:.85rem; }
+  footer a { margin:0 .5rem; }
   a { color:var(--accent); }
 </style>
 </head>
@@ -26,37 +45,61 @@
 <header>
   <h1>ai-cli</h1>
   <div class="tag">دستیار خط فرمان با هوش مصنوعی — رایگان، محلی، امن</div>
+  <div class="badges">
+    <a href="https://github.com/legolasoriginall/ai-cli/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/legolasoriginall/ai-cli/actions/workflows/ci.yml/badge.svg"></a>
+    <a href="https://legolasoriginall.github.io/ai-cli/"><img alt="GitHub Pages" src="https://img.shields.io/badge/GitHub%20Pages-live-brightgreen"></a>
+    <img alt="Version" src="https://img.shields.io/badge/version-6.1.0-blue">
+    <img alt="Python" src="https://img.shields.io/badge/python-3.11%2B-blue">
+    <img alt="License" src="https://img.shields.io/badge/license-MIT-green">
+  </div>
   <div style="margin-top:1.2rem">
     <a class="btn" href="https://github.com/legolasoriginall/ai-cli">GitHub</a>
-    <a class="btn" href="#install">نصب</a>
+    <a class="btn" href="#install">نصب سریع</a>
+    <a class="btn ghost" href="https://github.com/legolasoriginall/ai-cli/blob/main/README.md">مستندات کامل</a>
+    <a class="btn ghost" href="https://github.com/legolasoriginall/ai-cli/releases">دانلودها</a>
   </div>
 </header>
+<nav class="quick">
+  <a href="#code-agent">عامل کدنویسی</a>
+  <a href="#free-cloud">ابر رایگان P2P</a>
+  <a href="#commands">دستورها</a>
+  <a href="#security">امنیت</a>
+  <a href="#skills">مهارت‌ها</a>
+  <a href="#docs">مستندات</a>
+</nav>
 <main>
   <div class="card">
     <h2>چیست؟</h2>
-    <p>یک CLI به سبک Claude Code برای لینوکس. کار را به زبان ساده بنویسید؛ مدل فایل‌ها را می‌خواند، تغییر می‌دهد و دستورات امن را اجرا می‌کند — بدون منوی شماره‌دار.</p>
+    <p>یک CLI به سبک Claude Code برای لینوکس. کار را به زبان ساده بنویسید؛ مدل فایل‌ها را می‌خواند، تغییر می‌دهد و دستورات امن را اجرا می‌کند — بدون منوی شماره‌دار و بدون پرامپت گیج‌کننده. با اجرای <code>ai</code> وارد محیط تعاملی عامل کدنویسی می‌شوید؛ دستور خطرناک قبل از اجرا تأیید می‌خواهد و هر تغییر فایل قبل از نوشتن نسخهٔ پشتیبان می‌گیرد (<code>ai recover</code>).</p>
   </div>
   <div class="grid">
-    <div class="card"><h2>local</h2><p>بدون کلید API، بدون ثبت‌نام، بدون ارسال داده به بیرون. مدل‌های Hugging Face محلی.</p></div>
-    <div class="card"><h2>ابری رایگان</h2><p>opencode و blockrun: مدل‌های رایگان با failover خودکار.</p></div>
-    <div class="card"><h2>امن</h2><p>gate مجوزها، audit log، backup خودکار، redaction secretها.</p></div>
-    <div class="card"><h2>P2P / Free AI Cloud</h2><p>ابر هوش مصنوعی رایگان به سبک Tor: هر نود یک endpoint رایگان است و می‌تواند به شبکهٔ P2P بپیوندد.</p></div>
+    <div class="card"><h2>local</h2><p>بدون کلید API، بدون ثبت‌نام، بدون ارسال داده به بیرون. مدل‌های Hugging Face محلی روی CPU شما.</p></div>
+    <div class="card"><h2>ابری رایگان</h2><p>opencode و blockrun: کشف خودکار مدل‌های رایگان در دسترس با failover خودکار بین ارائه‌دهندگان.</p></div>
+    <div class="card"><h2>امن</h2><p>gate مجوزها برای مسیرها و دستورات، audit log ماسک‌شده از secretها، backup خودکار قبل از هر ویرایش.</p></div>
+    <div class="card"><h2>P2P / Free AI Cloud</h2><p>ابر هوش مصنوعی رایگان توزیع‌شده: هر نود یک endpoint است و اگر shard توزیع‌شده موجود نباشد، از backend رایگان محلی پاسخ می‌دهد.</p></div>
   </div>
+
   <div class="card" id="install">
-    <h2>نصب</h2>
+    <h2>نصب سریع</h2>
+    <pre><code>curl -fsSL https://raw.githubusercontent.com/legolasoriginall/ai-cli/main/install.sh | bash
+ai --version</code></pre>
+    <p>روی اتصال کند یا اگر مدل محلی لازم ندارید، حالت لایت (بدون دانلود torch) در چند ثانیه نصب می‌شود:</p>
+    <pre><code>curl -fsSL https://raw.githubusercontent.com/legolasoriginall/ai-cli/main/install.sh | AI_CLI_LITE=1 bash</code></pre>
+    <p>یا از روی مخزن کلون‌شده:</p>
     <pre><code>git clone https://github.com/legolasoriginall/ai-cli.git
 cd ai-cli
-bash install.sh
-# یا
-pip install -e .</code></pre>
+bash install.sh          # یا: pip install -e .</code></pre>
   </div>
-  <div class="card">
-    <h2>استفاده</h2>
-    <pre><code>ai "چطور فایل‌های بزرگ‌تر از ۱ گیگ را پیدا کنم؟"
-ai code          # REPL تعاملی
-ai run "task"    # اجرای یک کار و خروج
-ai node          # اجرای گره ابری رایگان (P2P)</code></pre>
+
+  <div class="card" id="code-agent">
+    <h2>عامل کدنویسی (<code>ai code</code>)</h2>
+    <pre><code>ai code                    # REPL تعاملی — کار را به زبان ساده بنویسید
+ai code "task"             # اجرای یک کار و خروج
+ai code --json "task"      # خروجی JSON ماشین‌خوان برای CI و اسکریپت‌ها
+ai run "task"              # معادل one-shot</code></pre>
+    <p>ابزارها: <code>read</code>، <code>list</code>، <code>grep</code>، <code>bash</code>، <code>batch</code>، <code>write</code>، <code>edit</code>، <code>multiedit</code>، <code>apply_patch</code>، <code>webfetch</code>، <code>websearch</code>، <code>session_search</code>، <code>mcp</code>، <code>todo</code> و اجرای مهارت‌ها. بعد از هر تغییر، عامل تست‌های مربوطه را اجرا می‌کند و در سه خط «تغییرات / تأییدشده / باقیمانده» گزارش می‌دهد. دستورات داخلی REPL: <code>/plan</code>، <code>/diff</code>، <code>/verify</code>، <code>/evidence</code>، <code>/swarm</code>، <code>/doctor</code>، <code>/compact</code>، <code>/resume</code>.</p>
   </div>
+
   <div class="card" id="free-cloud">
     <h2>ابر هوش مصنوعی رایگان (Free AI Cloud)</h2>
     <p>یک نود سبک اجرا کن؛ اگر shard توزیع‌شده موجود نباشد، نود به‌صورت خودکار از backend رایگان محلی (ollama / lmstudio / opencode) پاسخ می‌دهد. بدون کلید API.</p>
@@ -70,18 +113,66 @@ AI_DISTRIBUTED_URL=http://127.0.0.1:8080 ai --provider distributed "سلام"
 curl -s http://127.0.0.1:8080/api/inference \
   -H 'Content-Type: application/json' \
   -d '{"prompt":"hello","model":"free-auto"}'</code></pre>
-    <p style="color:var(--muted);margin-bottom:0">Endpoint: <code>POST /api/inference</code> — خروجی: <code>{text, success, nodes_involved, latency_ms}</code>. وضعیت: <code>GET /api/status</code>.</p>
+    <p style="margin-bottom:0">Endpoint: <code>POST /api/inference</code> — خروجی: <code>{text, success, nodes_involved, latency_ms}</code>. وضعیت: <code>GET /api/status</code>.</p>
   </div>
-  <div class="card">
-    <h2>ویژگی‌ها</h2>
+
+  <div class="card" id="commands">
+    <h2>دستورهای اصلی</h2>
     <ul>
-      <li>ابزارها: read, list, grep, bash, write, edit, multiedit, apply_patch, webfetch, websearch, todo, session_search, mcp</li>
-      <li>حلقهٔ AlphaCode: درک → اقدام → مشاهده → تأیید</li>
-      <li>checkpoint/resume، memory، skills، /plan، /swarm</li>
-      <li>pentest و wifi_pentest با scope-gating</li>
+      <li><code>ai "سؤال"</code> — یک پرسش، یک پاسخ؛ <code>ai chat</code> چت تعاملی با تاریخچهٔ ذخیره‌شونده</li>
+      <li><code>ai agent</code> / <code>ai linux</code> / <code>ai auto</code> — عامل مرحله‌به‌مرحله، متخصص لینوکس، و اجرای خودکار با checkpoint</li>
+      <li><code>ai free "سؤال"</code> — کشف خودکار بهترین مدل رایگان موجود و استفاده از آن</li>
+      <li><code>ai tools</code> / <code>ai tool &lt;name&gt;</code> — دانش‌نامهٔ آفلاین ۲۳۲ ابزار لینوکس با دام‌ها و نکات ایمنی هر دستور</li>
+      <li><code>ai do "کار" --yes</code> — واقعاً انجام بده: plan ← اجرا ← تأیید واقعی</li>
+      <li><code>ai pentest</code> / <code>ai wifi</code> — اسکن غیرمخرب و محدودبه-scope (بدون فایل مجوز هیچ چیز اسکن نمی‌شود)</li>
+      <li><code>ai serve</code> — سرور دائمی محلی (مدل یک بار لود می‌شود)؛ <code>ai doctor</code> گزارش سلامت سیستم</li>
+      <li><code>ai protect</code> / <code>ai recover</code> / <code>ai backups</code> — نسخه‌برداری و بازگردانی فایل‌های حساس</li>
     </ul>
   </div>
+
+  <div class="card" id="security">
+    <h2>امنیت</h2>
+    <ul>
+      <li>دستورات خطرناک (مثل <code>rm -rf /</code>، <code>sudo</code>، <code>curl | bash</code>) حتی پشت لایه‌های پنهان‌کننده شناسایی و قبل از اجرا تأیید می‌شوند.</li>
+      <li>اسکنرهای <code>pentest</code> و <code>wifi</code> فقط روی سیستم‌هایی کار می‌کنند که در فایل scope با مجوز صاحب/مدیر ثبت شده‌اند؛ متادیتای ابری و شبکه‌های خصوصی همیشه رد می‌شوند.</li>
+      <li>هر اقدام در <code>~/.ai-cli/audit.jsonl</code> با مجوز 0600 ثبت می‌شود و secretها در لاگ و گزارش‌ها ماسک می‌شوند.</li>
+      <li>سرور محلی توکن می‌خواهد، هدر <code>Host</code> غیر-loopback را رد می‌کند؛ ابزارهای وب در برابر SSRF محافظت می‌شوند.</li>
+    </ul>
+    <p style="margin-bottom:0">گزارش کامل ارزیابی امنیتی و مدل تهدید: <a href="https://github.com/legolasoriginall/ai-cli/blob/main/SECURITY.md">SECURITY.md</a></p>
+  </div>
+
+  <div class="card" id="skills">
+    <h2>مهارت‌ها (Skills)</h2>
+    <p>هشت مهارت همراه پروژه که مدل قبل از دست‌زدن به سیستم طبق آن‌ها عمل می‌کند:</p>
+    <p>
+      <span class="chip">disk-triage</span><span class="chip">service-triage</span><span class="chip">log-dig</span><span class="chip">network-triage</span><span class="chip">package-repair</span><span class="chip">backup-restore</span><span class="chip">llmfit-advisor</span><span class="chip">pentest</span>
+    </p>
+    <pre><code>ai skills list
+ai skills show disk-triage
+ai skills match "the disk is full"</code></pre>
+  </div>
+
+  <div class="card" id="docs">
+    <h2>مستندات و توسعه</h2>
+    <div class="grid">
+      <div><h3><a href="https://github.com/legolasoriginall/ai-cli/blob/main/README.md">README کامل</a></h3><p>همهٔ دستورها، گزینه‌ها و متغیرهای محیطی به فارسی.</p></div>
+      <div><h3><a href="https://github.com/legolasoriginall/ai-cli/blob/main/docs/ARCHITECTURE.md">معماری</a></h3><p>نحوهٔ کار موتور، عامل و گیت‌های ایمنی.</p></div>
+      <div><h3><a href="https://github.com/legolasoriginall/ai-cli/blob/main/CONTRIBUTING.md">مشارکت</a></h3><p>تست‌ها، review gate و قراردادهای پروژه.</p></div>
+      <div><h3><a href="https://github.com/legolasoriginall/ai-cli/blob/main/CHANGELOG.md">تاریخچهٔ تغییرات</a></h3><p>تغییرات هر نسخه از ۵٫۰ تا کنون.</p></div>
+    </div>
+    <pre><code>make check                       # bash -n + py_compile
+make test                        # pytest
+python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></pre>
+    <p style="margin-bottom:0">گزارش باگ یا پیشنهاد قابلیت: <a href="https://github.com/legolasoriginall/ai-cli/issues/new/choose">Issues</a> · انتشارها: <a href="https://github.com/legolasoriginall/ai-cli/releases">Releases</a></p>
+  </div>
 </main>
-<footer>MIT License — ai-cli</footer>
+<footer>
+  MIT License — ai-cli
+  <br>
+  <a href="https://github.com/legolasoriginall/ai-cli">GitHub</a>
+  <a href="https://github.com/legolasoriginall/ai-cli/issues">Issues</a>
+  <a href="https://github.com/legolasoriginall/ai-cli/releases">Releases</a>
+  <a href="https://github.com/legolasoriginall/ai-cli/blob/main/README.md">README</a>
+</footer>
 </body>
 </html>

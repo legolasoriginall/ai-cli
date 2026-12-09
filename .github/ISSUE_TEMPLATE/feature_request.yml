@@ -1,0 +1,32 @@
+name: Feature request
+description: پیشنهاد قابلیت تازه برای ai-cli
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: مسئله چیست؟
+      description: چه کاری الان سخت یا غیرممکن است؟
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: پیشنهاد شما
+      description: رفتار مطلوب، با مثال از دستور یا خروجی مورد انتظار.
+      placeholder: |
+        $ ai …
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: راه‌حل‌های جایگزین یا workaround فعلی
+      description: اگر راه‌حل دیگری را امتحان کرده‌اید، بنویسید.
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: ملاحظات ایمنی
+      options:
+        - label: این پیشنهاد مسیر تازه‌ای برای اجرای خودکار دستور یا دسترسی فایل باز نمی‌کند (یا گیت ایمنی لازم را توضیح داده‌ام).

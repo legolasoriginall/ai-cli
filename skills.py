@@ -273,7 +273,8 @@ def load_skill(path: Path) -> Skill | None:
         problems.append("no description in front matter")
     if not body.strip():
         problems.append("empty body")
-    metadata = meta.get("metadata") if isinstance(meta.get("metadata"), dict) else {}
+    raw_metadata = meta.get("metadata")
+    metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
     return Skill(
         name=name,
         description=description,
@@ -381,16 +382,18 @@ def _triggers(skill: Skill) -> list[set]:
 _MIN_TRIGGER_COVERAGE = 0.5
 
 
-def _score_skill(query_terms: set, skill: Skill) -> float:
+def _score_skill(query_terms: set, skill: Skill) -> tuple[float, int]:
     """Relevance of one skill to a query, in [0, 1].
 
     Three signals, because they fail in different ways:
       * trigger coverage - did the user describe a symptom the skill names?
       * name/description  - is the skill *about* the thing being asked?
       * name in query     - did the user name the skill outright?
+
+    Returns ``(score, specificity)``.
     """
     if not query_terms:
-        return 0.0
+        return 0.0, 0
 
     best_trigger = 0.0
     best_specificity = 0

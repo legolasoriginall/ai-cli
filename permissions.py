@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 from pathlib import Path
+from typing import TypedDict
 
 from redaction import write_private
 
@@ -43,6 +44,19 @@ def _save(data: dict[str, list[str] | bool]) -> None:
     write_private(PERMS_FILE, json.dumps(data, indent=2), mode=0o600)
 
 
+def _paths(data: dict[str, list[str] | bool], kind: str) -> list[str]:
+    """Normalised path list for `kind`, written back so appends persist.
+
+    A hand-edited or corrupt permissions file may hold a non-list (or
+    non-string entries) under a kind; treat that as "no paths" instead of
+    crashing on `in`/append against a bool.
+    """
+    raw = data.get(kind)
+    paths = [p for p in raw if isinstance(p, str)] if isinstance(raw, list) else []
+    data[kind] = paths
+    return paths
+
+
 def _summary(path: str) -> dict:
     resolved = str(Path(path).expanduser().resolve())
     return {
@@ -52,24 +66,26 @@ def _summary(path: str) -> dict:
     }
 
 
-def grant(path: str, kind: str = "read") -> dict[str, list[str] | bool]:
+def grant(path: str, kind: str = "read") -> dict:
     data = _load()
     resolved = str(Path(path).expanduser().resolve())
     if kind in ("read", "rw", "all"):
-        if resolved not in data["read"]:
-            data["read"].append(resolved)
+        read_paths = _paths(data, "read")
+        if resolved not in read_paths:
+            read_paths.append(resolved)
     if kind in ("write", "rw", "all"):
-        if resolved not in data["write"]:
-            data["write"].append(resolved)
+        write_paths = _paths(data, "write")
+        if resolved not in write_paths:
+            write_paths.append(resolved)
     _save(data)
     return _summary(resolved)
 
 
-def revoke(path: str) -> dict[str, list[str] | bool]:
+def revoke(path: str) -> dict:
     data = _load()
     resolved = str(Path(path).expanduser().resolve())
-    data["read"] = [p for p in data["read"] if p != resolved]
-    data["write"] = [p for p in data["write"] if p != resolved]
+    data["read"] = [p for p in _paths(data, "read") if p != resolved]
+    data["write"] = [p for p in _paths(data, "write") if p != resolved]
     _save(data)
     return {
         "path": resolved,
@@ -86,13 +102,15 @@ def grant_system() -> dict[str, list[str] | bool]:
     """
     data = _load()
     data["system"] = True
+    read_paths = _paths(data, "read")
+    write_paths = _paths(data, "write")
     for p in ("/etc", "/usr", "/var", "/root", "/opt", "/srv"):
-        if p not in data["read"]:
-            data["read"].append(p)
-        if p not in data["write"]:
-            data["write"].append(p)
-    if "/home" not in data["read"]:
-        data["read"].append("/home")
+        if p not in read_paths:
+            read_paths.append(p)
+        if p not in write_paths:
+            write_paths.append(p)
+    if "/home" not in read_paths:
+        read_paths.append("/home")
     _save(data)
     return data
 
@@ -102,7 +120,7 @@ def is_granted(path: str, kind: str = "read") -> bool:
     # `system` is only a marker set by grant_system(); the explicit paths it
     # adds are what grant access. A bare flag must not grant every path.
     resolved = str(Path(path).expanduser().resolve())
-    target = data["write"] if kind == "write" else data["read"]
+    target = _paths(data, "write" if kind == "write" else "read")
     # grant covers the path itself or any descendant
     for granted in target:
         if resolved == granted or resolved.startswith(granted.rstrip("/") + "/"):
@@ -112,12 +130,14 @@ def is_granted(path: str, kind: str = "read") -> bool:
 
 def list_permissions() -> dict:
     data = _load()
-    paths = set(data.get("read", [])) | set(data.get("write", []))
-    out = {}
+    read_paths = _paths(data, "read")
+    write_paths = _paths(data, "write")
+    paths = set(read_paths) | set(write_paths)
+    out: dict[str, object] = {}
     for p in paths:
         out[p] = {
-            "read": p in data.get("read", []),
-            "write": p in data.get("write", []),
+            "read": p in read_paths,
+            "write": p in write_paths,
         }
     out["system"] = bool(data.get("system", False))
     return out
@@ -311,7 +331,13 @@ def _interpreter_paths(segment: str) -> list[tuple[str, str]]:
     return checks
 
 
-def check_command(command: str) -> dict[str, bool | list[dict[str, str]]]:
+class CommandPolicy(TypedDict):
+    ok: bool
+    enforced: bool
+    violations: list[dict[str, str]]
+
+
+def check_command(command: str) -> CommandPolicy:
     """Check a shell command against the user's granted paths.
 
     Enforcement is opt-in: when no permissions file exists, nothing is

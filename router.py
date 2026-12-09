@@ -97,7 +97,7 @@ def route(
     local_model: str = "Qwen/Qwen2.5-0.5B-Instruct",
 ) -> dict:
     """Try providers in order; return {'answer','provider','model','tried'}."""
-    errors = {}
+    errors: dict[str, str] = {}
     order = _auto_order(order)
     for provider in order:
         try:

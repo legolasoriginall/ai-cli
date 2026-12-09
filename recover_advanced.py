@@ -174,7 +174,7 @@ def watch(
     Password comes from arg or env `AI_WATCH_PASSWORD`, never stored.
     """
     root = Path(path).expanduser()
-    known = {}
+    known: dict[str, tuple[int, int]] = {}
     keep = max(1, int(keep))
 
     def snapshot_once():

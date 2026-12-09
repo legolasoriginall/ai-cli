@@ -9,7 +9,7 @@ import os
 import sys
 from pathlib import Path
 
-VERSION = "6.0.0"
+VERSION = "6.1.0"
 
 # Default model
 DEFAULT_MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
@@ -41,7 +41,7 @@ def resolve_paths() -> tuple[str, str, str]:
         ai_self_dir = Path(__file__).resolve().parent
 
     # Source candidate: env.sh locations
-    env_candidates = [
+    env_candidates: list[str | Path] = [
         os.environ.get("AI_ENV_FILE", ""),
         ai_self_dir / "env.sh",
         ai_self_dir.parent / "lib" / "ai" / "env.sh",

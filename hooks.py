@@ -59,7 +59,7 @@ def load_hooks(path: Path | None = None) -> dict:
     section = data.get("hooks") if isinstance(data, dict) else None
     if not isinstance(section, dict):
         return {}
-    hooks = {k: str(v) for k, v in section.items() if k in HOOK_NAMES and v}
+    hooks: dict[str, str | int] = {k: str(v) for k, v in section.items() if k in HOOK_NAMES and v}
     try:
         timeout = int(section.get("pre_tool_timeout_ms", DEFAULT_TIMEOUT_MS))
         hooks["pre_tool_timeout_ms"] = max(1, min(timeout, 120000))

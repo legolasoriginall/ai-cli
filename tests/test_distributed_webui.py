@@ -6,6 +6,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+
+# Optional test deps (distributed_ai's own requirements): skip cleanly in
+# lite environments instead of breaking collection of the whole suite.
+pytest.importorskip("aiohttp", reason="aiohttp is an optional test dep")
+pytest.importorskip("pytest_asyncio", reason="pytest-asyncio is an optional test dep")
+
 from aiohttp import test_utils
 
 from distributed_ai.web_ui import WebUI

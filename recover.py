@@ -27,7 +27,7 @@ BACKUP_DIR = Path(
 )
 
 # Magic-byte signatures for integrity checks (pure Python, no `file` cmd).
-MAGIC = [
+MAGIC: list[tuple[str, bytes] | tuple[str, bytes, int]] = [
     ("png", b"\x89PNG\r\n\x1a\n"),
     ("jpeg", b"\xff\xd8\xff"),
     ("gif87a", b"GIF87a"),
@@ -448,7 +448,8 @@ def recover_all(root: str) -> dict:
         metas.sort(key=lambda m: int(m.get("version", 0) or 0), reverse=True)
         chosen = metas[0]
         try:
-            version = int(chosen.get("version")) if chosen.get("version") is not None else None
+            raw_version = chosen.get("version")
+            version = int(raw_version) if raw_version is not None else None
         except (TypeError, ValueError):
             version = None
         result = recover(original, version=version)
@@ -482,7 +483,7 @@ def protect_smart(root: str) -> dict:
             skipped += 1
             continue
         changed.append(str(f))
-    backed_up = [protect(str(f)) for f in (base if base.is_file() else base.rglob("*")) if f.is_file() and str(f) in changed]
+    backed_up = [protect(str(f)) for f in ([base] if base.is_file() else base.rglob("*")) if f.is_file() and str(f) in changed]
     return {"ok": True, "backed_up": len(backed_up), "skipped_unchanged": skipped, "changed": changed}
 
 

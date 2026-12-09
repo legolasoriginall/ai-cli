@@ -276,16 +276,16 @@ def best(refresh: bool = False) -> Provider | None:
 def _generate_one(name: str, model: str, prompt: str, system: str, history: str) -> tuple[str, str]:
     """Generate once; return (text, model that actually served it)."""
     if name == "blockrun":
-        from blockrun_provider import generate
+        from blockrun_provider import generate as blockrun_generate
 
-        text, served = generate(
+        text, served = blockrun_generate(
             prompt, model=model, system=system, history=history, return_served=True
         )
         return text, served
     if name == "opencode":
-        from opencode_provider import generate
+        from opencode_provider import generate as opencode_generate
 
-        return generate(prompt, model=model, system=system, history=history), model
+        return opencode_generate(prompt, model=model, system=system, history=history), model
     raise ValueError(f"unknown free provider: {name}")
 
 

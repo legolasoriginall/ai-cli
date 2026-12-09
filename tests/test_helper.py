@@ -4,9 +4,7 @@ These tests require no network, no model, no torch. They cover argument parsing,
 payload building, config, memory, permissions, tools, skills, and helpers.
 """
 
-import json
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -60,7 +58,6 @@ def test_payload_from_args_failover_false():
 # --- _postprocess -----------------------------------------------------------
 
 def test_postprocess_command_only_extracts_bash():
-    from ai_utils import extract_bash_command
     text = "Here is a command:\n```bash\necho hello\n```\nDone."
     payload = {"command_only": True}
     result = ah._postprocess(text, payload)
@@ -297,7 +294,7 @@ def test_skills_match_report():
 # --- _worst_rank / severity ranking -----------------------------------------
 
 def test_worst_rank():
-    from ai_helper import _worst_rank, _SEVERITY_RANK
+    from ai_helper import _SEVERITY_RANK
 
     class FakeFinding:
         def __init__(self, severity):
@@ -367,8 +364,6 @@ def test_report_path_special_chars_in_target():
 # --- cmd_pentest helpers ----------------------------------------------------
 
 def test_target_from_args():
-    from ai_helper import _target_from_args, _PENTEST_VALUE_FLAGS
-
     # Basic
     args = ["10.0.0.1"]
     assert ah._target_from_args(args) == "10.0.0.1"

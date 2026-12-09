@@ -22,14 +22,18 @@ import time
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 
 import audit
 import permissions
 from ai_utils import extract_bash_command
 
 # Optional structured logging
+telemetry: Any = None
+_log: Any = None
 try:
     import telemetry
+
     _log = telemetry.get_logger("autopilot")
 except Exception:  # noqa: BLE001
     telemetry = None

@@ -6,6 +6,7 @@ import platform
 import shutil
 import sys
 from pathlib import Path
+from typing import Any
 
 from ai_client import health, is_ready, is_running, server_url
 
@@ -86,7 +87,7 @@ def check_install() -> dict:
 
 
 def check_disk(paths: list) -> dict:
-    out = {}
+    out: dict[str, dict[str, object]] = {}
     for path in paths:
         p = Path(path).expanduser()
         if p.exists():
@@ -110,7 +111,7 @@ def check_core_modules() -> dict:
     A module that fails to import means the corresponding `ai` subcommand is
     broken at runtime, even when every heavy dependency is present.
     """
-    result = {}
+    result: dict[str, dict[str, object]] = {}
     for name in CORE_MODULES:
         try:
             importlib.import_module(name)
@@ -122,7 +123,7 @@ def check_core_modules() -> dict:
 
 def check_paths(paths: list | None = None) -> dict:
     """Report whether the config/data paths the runtime reads actually exist."""
-    out = {}
+    out: dict[str, dict[str, object]] = {}
     for path in paths or DEFAULT_PATHS:
         p = Path(path)
         try:
@@ -187,7 +188,7 @@ def _ram_gb() -> float | None:
 
 
 def check_hardware() -> dict:
-    info = {"cpus": os.cpu_count() or 0}
+    info: dict[str, object] = {"cpus": os.cpu_count() or 0}
     ram = _ram_gb()
     if ram is not None:
         info["ram_gb"] = ram
@@ -221,7 +222,7 @@ def _collect_issues(report: dict) -> list:
 
 
 def run_doctor() -> dict:
-    report = {
+    report: dict[str, Any] = {
         "python": check_python(),
         "modules": check_modules(),
         "server": check_server(),
