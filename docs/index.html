@@ -72,6 +72,9 @@
   #ai-send { background:var(--accent); color:#0b0f17; border:0; border-radius:10px; padding:.6rem 1.1rem; font:inherit; font-weight:700; cursor:pointer; }
   #ai-send:disabled { opacity:.5; cursor:wait; }
   .ai-hint { padding:0 .8rem .6rem; color:var(--muted); font-size:.75rem; background:#0d1117; }
+  .ai-model { font-size:.7rem; color:var(--muted); margin-top:.3rem; direction:ltr; text-align:left; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+  .ai-msg pre { direction:ltr; text-align:left; margin:.5rem 0; }
+  .ai-msg code { background:#1c2431; padding:.05rem .3rem; border-radius:5px; }
 </style>
 </head>
 <body>
@@ -218,6 +221,7 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
     <span id="ai-mode-label" class="ai-msg typing" style="padding:0;border:0;background:none"></span>
     <span class="sp"></span>
     <button id="ai-gear" type="button" class="ai-icon-btn" aria-expanded="false" aria-controls="ai-settings">تنظیمات</button>
+    <button id="ai-clear" type="button" class="ai-icon-btn">پاک‌کردن گفتگو</button>
     <button id="ai-close" type="button" class="ai-icon-btn" aria-label="بستن چت">✕</button>
   </div>
   <div id="ai-settings" hidden>
@@ -232,6 +236,11 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
       <label for="ai-node-url">آدرس نود محلی</label>
       <input id="ai-node-url" type="url" dir="ltr" placeholder="http://127.0.0.1:8080">
       <span>روی کامپیوتر خودتان اجرا کنید: <code dir="ltr">ai node --web-port 8080</code></span>
+    </div>
+    <div class="ai-row-f" data-for="pollinations auto">
+      <label for="ai-service-key">کلید اختصاصی Pollinations (اختیاری)</label>
+      <input id="ai-service-key" type="password" dir="ltr" autocomplete="off" placeholder="pk_…">
+      <span>با کلید اختصاصی، سقف رایگان عمومی روزانه محدودتان نمی‌کند. فقط در مرورگر شما ذخیره می‌شود. مالک صفحه می‌تواند لینک آماده بدهد: آدرس صفحه + ‎#k=YOUR_KEY‎ (فقط برای افراد مطمئن؛ هرکس لینک را داشته باشد کلید را دارد).</span>
     </div>
     <div class="ai-row-f" data-for="openai">
       <label>پیش‌تنظیم سریع</label>
@@ -257,12 +266,14 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
     <textarea id="ai-input" rows="1" placeholder="پیام خود را بنویسید… (Enter برای ارسال)" aria-label="متن پیام"></textarea>
     <button id="ai-send" type="submit">ارسال</button>
   </form>
-  <div class="ai-hint">پاسخ‌ها توسط یک مدل زنده تولید می‌شوند و ممکن است دقیق نباشند. کلید API (در صورت وارد کردن) فقط در مرورگر شما می‌ماند و مستقیم از مرورگرتان ارسال می‌شود.</div>
+  <div class="ai-hint">پاسخ‌ها توسط یک مدل زنده تولید می‌شوند و ممکن است دقیق نباشند. گفتگو در مرورگر شما ذخیره می‌شود؛ برای حذف کامل، «پاک‌کردن گفتگو» را بزنید. کلید API (در صورت وارد کردن) فقط در مرورگر شما می‌ماند و مستقیم از مرورگرتان ارسال می‌شود.</div>
 </section>
 <script>
 (function () {
   'use strict';
   var LS_KEY = 'ai-cli-chat-settings-v1';
+  var HIST_KEY = 'ai-cli-chat-history-v1';
+  var WELCOME_TEXT = 'سلام! من دستیار هوش مصنوعی صفحهٔ ai-cli هستم. دربارهٔ نصب، عامل کدنویسی ai code، ابر رایگان P2P یا هر سؤال دیگری بپرسید.\n\nپاسخ‌ها توسط یک مدل زنده و رایگان تولید می‌شوند؛ برای اتصال دائمی‌تر می‌توانید در «تنظیمات» نود محلی خودتان (ai node) یا کلید API خودتان را وارد کنید.';
   var SYS = 'You are the AI assistant embedded in the ai-cli project website. Answer in the same language the user writes in (Persian if they write Persian). Be concise, friendly and accurate. '
     + 'Context: ai-cli is a free Linux CLI AI assistant (local Hugging Face models or free cloud models, no API key needed) with a Claude-Code-style coding agent (ai code), scope-gated pentest/wifi scanners, bundled skills, and a free P2P AI cloud node (ai node). '
     + 'Install: curl -fsSL https://raw.githubusercontent.com/legolasoriginall/ai-cli/main/install.sh | bash — Docs: https://legolasoriginall.github.io/ai-cli/';
@@ -279,7 +290,7 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
   };
 
   var settings = {
-    mode: 'auto', nodeUrl: 'http://127.0.0.1:8080',
+    mode: 'auto', nodeUrl: 'http://127.0.0.1:8080', serviceKey: '',
     baseUrl: PRESETS.openrouter[0], apiKey: '', model: PRESETS.openrouter[1]
   };
   try {
@@ -289,6 +300,18 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
   function saveSettings() {
     try { localStorage.setItem(LS_KEY, JSON.stringify(settings)); } catch (e) {}
   }
+  // Dedicated-key link: <page-url>#k=KEY — adopt the key into settings,
+  // then strip the fragment so it does not linger in the address bar.
+  try {
+    if (location.hash && location.hash.length > 1) {
+      var fragKey = new URLSearchParams(location.hash.slice(1)).get('k');
+      if (fragKey) {
+        settings.serviceKey = fragKey;
+        saveSettings();
+        window.history.replaceState(null, '', location.pathname + location.search);
+      }
+    }
+  } catch (e) {}
 
   var $ = function (id) { return document.getElementById(id); };
   var fab = $('ai-fab'), panel = $('ai-panel'), msgs = $('ai-msgs'),
@@ -311,6 +334,7 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
   function syncForm() {
     modeSel.value = settings.mode;
     $('ai-node-url').value = settings.nodeUrl || '';
+    $('ai-service-key').value = settings.serviceKey || '';
     $('ai-base-url').value = settings.baseUrl || '';
     $('ai-api-key').value = settings.apiKey || '';
     $('ai-model').value = settings.model || '';
@@ -320,6 +344,7 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
   function readForm() {
     settings.mode = modeSel.value;
     settings.nodeUrl = $('ai-node-url').value.trim() || settings.nodeUrl;
+    settings.serviceKey = $('ai-service-key').value.trim();
     settings.baseUrl = $('ai-base-url').value.trim();
     settings.apiKey = $('ai-api-key').value.trim();
     settings.model = $('ai-model').value.trim();
@@ -358,17 +383,30 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
     gearBtn.setAttribute('aria-expanded', String(open));
   });
 
+  function showWelcome() {
+    addMsg('bot', WELCOME_TEXT);
+  }
   function setPanel(open) {
     panel.hidden = !open;
     fab.setAttribute('aria-expanded', String(open));
     if (open) {
       if (!welcomed) {
         welcomed = true;
-        addMsg('bot', 'سلام! من دستیار هوش مصنوعی صفحهٔ ai-cli هستم. دربارهٔ نصب، عامل کدنویسی ai code، ابر رایگان P2P یا هر سؤال دیگری بپرسید.\n\nپاسخ‌ها توسط یک مدل زنده و رایگان تولید می‌شوند؛ برای اتصال دائمی‌تر می‌توانید در «تنظیمات» نود محلی خودتان (ai node) یا کلید API خودتان را وارد کنید.');
+        showWelcome();
       }
       input.focus();
     }
   }
+  $('ai-clear').addEventListener('click', function () {
+    history = [];
+    welcomed = false;
+    msgs.innerHTML = '';
+    try { localStorage.removeItem(HIST_KEY); } catch (e) {}
+    showWelcome();
+    welcomed = true;
+    if (panel.hidden) setPanel(true);
+    input.focus();
+  });
   fab.addEventListener('click', function () { setPanel(panel.hidden); });
   $('ai-close').addEventListener('click', function () { setPanel(false); });
   document.querySelectorAll('[data-ai-open]').forEach(function (el) {
@@ -378,13 +416,62 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
     if (ev.key === 'Escape' && !panel.hidden) setPanel(false);
   });
 
-  function addMsg(role, text, extraClass) {
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  // Minimal XSS-safe Markdown: escape everything first, then re-introduce
+  // a small allow-list of tags (code fences/spans, bold, italic, https
+  // links). Model output is untrusted, so nothing raw ever becomes HTML.
+  function renderMarkdown(src) {
+    var blocks = [];
+    var work = String(src).replace(/```[^\n`]*\n?([\s\S]*?)(```|$)/g, function (m, code) {
+      blocks.push('<pre><code>' + escapeHtml(code.replace(/\n+$/, '')) + '</code></pre>');
+      return '\uE000' + (blocks.length - 1) + '\uE001';
+    });
+    var html = escapeHtml(work)
+      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,
+        '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+      .replace(/\n/g, '<br>');
+    return html.replace(/\uE000(\d+)\uE001/g, function (m, i) { return blocks[+i]; });
+  }
+  function appendModelCaption(bubble, model) {
+    if (!model) return;
+    var d = document.createElement('div');
+    d.className = 'ai-model';
+    d.textContent = model;
+    bubble.appendChild(d);
+  }
+  function addMsg(role, text, extraClass, model) {
     var div = document.createElement('div');
     div.className = 'ai-msg ' + (role === 'user' ? 'user' : role === 'err' ? 'err' : 'bot') + (extraClass ? ' ' + extraClass : '');
-    div.textContent = text;
+    if (role === 'bot') div.innerHTML = renderMarkdown(text);
+    else div.textContent = text;
+    if (model) appendModelCaption(div, model);
     msgs.appendChild(div);
     msgs.scrollTop = msgs.scrollHeight;
     return div;
+  }
+  function persistHistory() {
+    try { localStorage.setItem(HIST_KEY, JSON.stringify(history.slice(-40))); } catch (e) {}
+  }
+  function loadHistory() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(HIST_KEY) || '[]');
+      if (!Array.isArray(raw)) return;
+      raw.forEach(function (m) {
+        if (m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'assistant')) {
+          var item = { role: m.role, content: m.content.slice(0, 8000) };
+          if (typeof m.model === 'string' && m.model) item.model = m.model.slice(0, 80);
+          history.push(item);
+          addMsg(m.role === 'user' ? 'user' : 'bot', item.content, '', item.model);
+        }
+      });
+      if (history.length) welcomed = true;
+    } catch (e) { /* corrupt/blocked storage — start fresh */ }
   }
 
   function httpError(status, body) {
@@ -424,6 +511,7 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
       messages: [{ role: 'system', content: SYS }].concat(history.slice(-12)),
       stream: true
     };
+    var modelName = opts.model || '';
     return fetchWithTimeout(url, {
       method: 'POST', headers: headers, body: JSON.stringify(body)
     }).then(function (resp) {
@@ -439,7 +527,7 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
           return reader.read().then(function (res) {
             if (res.done) {
               if (!full.trim()) throw new Error('پاسخ مدل خالی بود. دوباره تلاش کنید.');
-              return full;
+              return { text: full, model: modelName };
             }
             buf += decoder.decode(res.value, { stream: true });
             var lines = buf.split('\n');
@@ -451,6 +539,7 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
               if (payload === '[DONE]') return;
               try {
                 var json = JSON.parse(payload);
+                if (json.model) modelName = json.model;
                 var delta = json.choices && json.choices[0] &&
                   (json.choices[0].delta.content || json.choices[0].text);
                 if (delta) { full += delta; started = true; onToken(delta); }
@@ -460,7 +549,7 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
           });
         }
         return pump().catch(function (err) {
-          if (full) return full;
+          if (full) return { text: full, model: modelName };
           throw err;
         });
       }
@@ -469,7 +558,7 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
           data.choices[0].message.content;
         if (!content) throw new Error('پاسخ مدل خالی بود. دوباره تلاش کنید.');
         onToken(content);
-        return content;
+        return { text: content, model: data.model || modelName };
       });
     }).catch(function (err) {
       if (isTypeError(err))
@@ -497,7 +586,7 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
         var content = data.text || data.response || data.output || '';
         if (!content) throw new Error('نود محلی پاسخ خالی برگرداند. وضعیت نود را با ai node بررسی کنید.');
         onToken(content);
-        return content;
+        return { text: content, model: 'نود محلی شما' };
       });
     }).catch(function (err) {
       if (isTypeError(err))
@@ -514,13 +603,13 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
     if (settings.mode === 'node') return chatNode(onToken);
     if (settings.mode === 'pollinations') {
       return chatCompletions(
-        { url: 'https://text.pollinations.ai/openai', key: '', model: 'openai-fast' }, onToken);
+        { url: 'https://text.pollinations.ai/openai', key: settings.serviceKey || '', model: 'openai-fast' }, onToken);
     }
     // auto: free service first; fall back to the local node only if the
     // service failed before producing any token.
     var started = false;
     return chatCompletions(
-      { url: 'https://text.pollinations.ai/openai', key: '', model: 'openai-fast' },
+      { url: 'https://text.pollinations.ai/openai', key: settings.serviceKey || '', model: 'openai-fast' },
       function (tok) { started = true; onToken(tok); }
     ).catch(function (err) {
       if (started) throw err;
@@ -535,6 +624,7 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
     input.value = '';
     input.style.height = 'auto';
     history.push({ role: 'user', content: text });
+    persistHistory();
     addMsg('user', text);
     busy = true;
     sendBtn.disabled = true;
@@ -545,9 +635,17 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
       if (firstToken) { bubble.classList.remove('typing'); bubble.textContent = ''; firstToken = false; }
       bubble.textContent += tok;
       msgs.scrollTop = msgs.scrollHeight;
-    }).then(function (reply) {
-      if (reply) history.push({ role: 'assistant', content: reply });
+    }).then(function (result) {
+      var reply = result && result.text ? result.text : '';
+      if (reply) {
+        var item = { role: 'assistant', content: reply };
+        if (result.model) item.model = result.model;
+        history.push(item);
+        bubble.innerHTML = renderMarkdown(reply);
+        appendModelCaption(bubble, item.model);
+      }
       if (history.length > 40) history = history.slice(-24);
+      persistHistory();
       busy = false;
       sendBtn.disabled = false;
       input.focus();
@@ -572,6 +670,7 @@ python3 scripts/review_gate.py   # گیت‌های بازبینی کد</code></p
   });
 
   syncForm();
+  loadHistory();
 })();
 </script>
 </body>

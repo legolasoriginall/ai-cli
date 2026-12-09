@@ -18,6 +18,13 @@ All notable changes to this project are documented here.
   preflight handling (and `OPTIONS` routes) so browser pages on other
   origins — the Pages chat included — can call a local node; covered
   by a new preflight test in `tests/test_distributed_webui.py`.
+- Chat polish: conversation history persists in `localStorage` across
+  reloads (with a «پاک‌کردن گفتگو» button to erase it), each reply shows
+  the model that produced it, bot answers render a minimal XSS-safe
+  Markdown subset (code blocks/spans, bold, italic, https links —
+  everything is escaped first), and an optional dedicated Pollinations
+  API key can be stored in settings (sent as a Bearer header) or
+  bootstrapped from a `#k=…` fragment link for trusted sharing.
 
 ## [6.1.0] - 2026-12-09
 
