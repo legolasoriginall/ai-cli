@@ -14,43 +14,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pytest
 
 
+def _read_write_mock():
+    calls = {"n": 0}
+
+    def mock_generate(payload: dict) -> str:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return "```read\ntest.py\n```"
+        if calls["n"] == 2:
+            return ("```edit\ntest.py\n---\ndef hello():\n    print('world')\n"
+                    "---\ndef hello():\n    print('universe')\n```")
+        return "Task complete. TASK_COMPLETE"
+
+    return mock_generate
+
+
 def test_code_agent_read_write_cycle(tmp_path):
     """Test read -> edit -> write cycle."""
-    from code_agent import State, run_code_agent
+    from code_agent import run_code_agent
 
-    # Create test file
     test_file = tmp_path / "test.py"
     test_file.write_text("def hello():\n    print('world')\n")
 
-    _calls = {"n": 0}
+    mock_generate = _read_write_mock()
 
-    def mock_generate(payload: dict) -> str:
-        prompt = payload.get("prompt", "")
-        _calls["n"] += 1
-        if _calls["n"] == 1:
-            return '''```read
-test.py
-```'''
-        if _calls["n"] == 2:
-            return '''```edit
-test.py
----
-def hello():
-    print('world')
----
-def hello():
-    print('universe')
-```'''
-        return "Task complete. TASK_COMPLETE"
-
-    state = State(
-        model="test",
-        provider="test",
-        cwd=tmp_path,
-        yes=True,
-    )
-
-    # Run with mocked generate
     exit_code = run_code_agent(
         mock_generate,
         task="Change 'world' to 'universe' in test.py and run it",
@@ -62,7 +49,6 @@ def hello():
         output=lambda x: None,
     )
 
-    # Verify file was changed
     content = test_file.read_text()
     assert "universe" in content
     assert "world" not in content
