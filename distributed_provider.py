@@ -87,7 +87,7 @@ def _parse_response(raw):
 def generate(prompt, model="", system="", history="", url=None, timeout=DEFAULT_TIMEOUT):
     """Generate text via a running distributed node."""
     base = _resolve_url(url)
-    endpoint = f"{base}/api/infer"
+    endpoint = f"{base}/api/inference"
     body = {
         "prompt": _build_prompt(system, history, prompt),
         "model": _normalise_model(model),
