@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [6.2.0] - 2026-12-09
+
 ### Chat with AI on the project page
 
 - The GitHub Pages site now has a built-in Persian chat widget

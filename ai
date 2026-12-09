@@ -2,7 +2,7 @@
 # ai - Free AI CLI for Linux, powered by local Hugging Face models or free cloud models.
 set -euo pipefail
 
-VERSION="6.1.0"
+VERSION="6.2.0"
 
 # ---------------------------------------------------------------------------
 # Locate the installed Python modules

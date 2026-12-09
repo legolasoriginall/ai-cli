@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-VERSION = "6.1.0"
+VERSION = "6.2.0"
 
 # Default model
 DEFAULT_MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
