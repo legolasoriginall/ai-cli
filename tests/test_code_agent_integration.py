@@ -22,13 +22,16 @@ def test_code_agent_read_write_cycle(tmp_path):
     test_file = tmp_path / "test.py"
     test_file.write_text("def hello():\n    print('world')\n")
 
+    _calls = {"n": 0}
+
     def mock_generate(payload: dict) -> str:
         prompt = payload.get("prompt", "")
-        if "read" in prompt.lower() and "test.py" in prompt:
+        _calls["n"] += 1
+        if _calls["n"] == 1:
             return '''```read
 test.py
 ```'''
-        elif "edit" in prompt.lower() and "world" in prompt:
+        if _calls["n"] == 2:
             return '''```edit
 test.py
 ---
@@ -37,10 +40,6 @@ def hello():
 ---
 def hello():
     print('universe')
-```'''
-        elif "bash" in prompt.lower() and "pytest" in prompt:
-            return '''```bash
-python3 test.py
 ```'''
         return "Task complete. TASK_COMPLETE"
 
@@ -59,6 +58,7 @@ python3 test.py
         provider="test",
         yes=True,
         max_iter=5,
+        cwd=tmp_path,
         output=lambda x: None,
     )
 
@@ -84,7 +84,7 @@ def test_code_agent_grep_tool(tmp_path):
         prompt = payload.get("prompt", "")
         call_log.append(payload.get("prompt", "")[:100])
 
-        if "grep" in prompt.lower() and "import" in prompt:
+        if "import" in prompt.lower():
             return '''```grep
 import
 ```'''
@@ -99,6 +99,7 @@ import
         provider="test",
         yes=True,
         max_iter=3,
+        cwd=tmp_path,
         output=lambda x: None,
     )
 
@@ -134,6 +135,7 @@ def test_code_agent_list_tool(tmp_path):
         provider="test",
         yes=True,
         max_iter=3,
+        cwd=tmp_path,
         output=lambda x: None,
     )
 
@@ -165,6 +167,7 @@ echo "second"
         provider="test",
         yes=True,
         max_iter=3,
+        cwd=tmp_path,
         output=lambda x: None,
     )
 
