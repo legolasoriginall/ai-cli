@@ -234,7 +234,7 @@ def bench_server_throughput(model_id: str, prompt: str, max_tokens: int, concurr
         server_proc.wait(timeout=5)
 
 
-def main():
+def _parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Benchmark model performance")
     parser.add_argument("--model", default="Qwen/Qwen2.5-1.5B-Instruct", help="Model to benchmark")
     parser.add_argument("--compare", nargs="+", help="Compare multiple models")
@@ -246,51 +246,52 @@ def main():
     parser.add_argument("--concurrent", type=int, default=4, help="Concurrent requests for server test")
     parser.add_argument("--duration", type=int, default=30, help="Duration for server test (seconds)")
     parser.add_argument("--output", help="Output JSON file")
-    args = parser.parse_args()
+    return parser.parse_args(argv)
 
-    results = {}
 
-    if args.compare:
-        models = args.compare
-    else:
-        models = [args.model]
+def _run_one_model(model, args):
+    print(f"\n{'='*60}")
+    print(f"Benchmarking: {model}")
+    print(f"{'='*60}")
 
-    for model in models:
-        print(f"\n{'='*60}")
-        print(f"Benchmarking: {model}")
-        print(f"{'='*60}")
+    model_results = {}
 
-        model_results = {}
+    print("  Loading model...")
+    load_result = bench_model_loading(model, args.load_runs)
+    model_results["load"] = load_result
+    print(f"    Load time: {load_result.get('load_time', {}).get('mean', 'N/A'):.2f}s")
 
-        # Load benchmark
-        print("  Loading model...")
-        load_result = bench_model_loading(model, args.load_runs)
-        model_results["load"] = load_result
-        print(f"    Load time: {load_result.get('load_time', {}).get('mean', 'N/A'):.2f}s")
+    print("  Generating tokens...")
+    gen_result = bench_generation(model, args.prompt, args.tokens, args.runs)
+    model_results["generation"] = gen_result
+    print(f"    TTFT: {gen_result.get('ttft_ms', {}).get('mean', 'N/A'):.1f}ms")
+    print(f"    Tokens/sec: {gen_result.get('tokens_per_sec', {}).get('mean', 'N/A'):.1f}")
 
-        # Generation benchmark
-        print("  Generating tokens...")
-        gen_result = bench_generation(model, args.prompt, args.tokens, args.runs)
-        model_results["generation"] = gen_result
-        print(f"    TTFT: {gen_result.get('ttft_ms', {}).get('mean', 'N/A'):.1f}ms")
-        print(f"    Tokens/sec: {gen_result.get('tokens_per_sec', {}).get('mean', 'N/A'):.1f}")
+    if args.server:
+        print("  Server throughput...")
+        server_result = bench_server_throughput(model, args.prompt, args.tokens, args.concurrent, args.duration)
+        model_results["server"] = server_result
+        print(f"    Req/sec: {server_result.get('requests_per_sec', 'N/A'):.1f}")
 
-        # Server throughput (optional)
-        if args.server:
-            print("  Server throughput...")
-            server_result = bench_server_throughput(model, args.prompt, args.tokens, args.concurrent, args.duration)
-            model_results["server"] = server_result
-            print(f"    Req/sec: {server_result.get('requests_per_sec', 'N/A'):.1f}")
+    return model_results
 
-        results[model] = model_results
 
-    # Output
-    if args.output:
-        with open(args.output, "w") as f:
+def _emit_results(results, output):
+    if output:
+        with open(output, "w") as f:
             json.dump(results, f, indent=2)
-        print(f"\nResults saved to {args.output}")
+        print(f"\nResults saved to {output}")
     else:
         print(f"\n{json.dumps(results, indent=2)}")
+
+
+def main():
+    args = _parse_args()
+    models = args.compare if args.compare else [args.model]
+    results = {}
+    for model in models:
+        results[model] = _run_one_model(model, args)
+    _emit_results(results, args.output)
 
 
 if __name__ == "__main__":

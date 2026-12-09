@@ -152,7 +152,7 @@ def parse_args(argv: list[str]) -> dict:
 
     # Global options
     parser.add_argument("-m", "--model", help="Hugging Face model id")
-    parser.add_argument("--provider", choices=["local", "opencode", "blockrun"])
+    parser.add_argument("--provider", choices=["local", "opencode", "blockrun", "distributed"])
     parser.add_argument("--max-tokens", type=int)
     parser.add_argument("--temperature", type=float)
     parser.add_argument("--top-p", type=float)

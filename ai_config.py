@@ -37,7 +37,7 @@ DEFAULTS = {
 
 # Validation rules for config values
 VALIDATORS = {
-    "provider": lambda v: v in ("local", "opencode", "blockrun"),
+    "provider": lambda v: v in ("local", "opencode", "blockrun", "distributed"),
     "model": lambda v: isinstance(v, str) and len(v) > 0,
     "temperature": lambda v: isinstance(v, (int, float)) and 0 <= v <= 2,
     "top_p": lambda v: isinstance(v, (int, float)) and 0 <= v <= 1,

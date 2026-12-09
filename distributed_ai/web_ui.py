@@ -17,15 +17,20 @@ class WebUI:
         self.port = port
         self.app = None
 
-    async def start(self):
-        """Start the web server"""
+    def _register_routes(self):
+        """Build the aiohttp application and register routes (testable)."""
         self.app = web.Application()
         self.app.router.add_get("/", self._index)
         self.app.router.add_get("/api/status", self._api_status)
         self.app.router.add_get("/api/nodes", self._api_nodes)
         self.app.router.add_get("/api/models", self._api_models)
         self.app.router.add_post("/api/inference", self._api_inference)
+        self.app.router.add_post("/api/infer", self._api_inference)
         self.app.router.add_get("/ws", self._websocket_handler)
+
+    async def start(self):
+        """Start the web server"""
+        self._register_routes()
 
         runner = web.AppRunner(self.app)
         await runner.setup()

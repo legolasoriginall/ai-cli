@@ -103,6 +103,16 @@ def _generate_cloud(model: str, payload: dict, stream_callback=None) -> str:
     """
     provider = payload.get("provider") or ""
 
+    if model.startswith("distributed/") or provider == "distributed":
+        from distributed_provider import generate as dist_generate
+        name = model.split("/", 1)[1] if model.startswith("distributed/") else model
+        return dist_generate(
+            payload.get("prompt", ""),
+            model=name,
+            system=payload.get("system", ""),
+            history=payload.get("history", ""),
+        )
+
     if model.startswith("blockrun/") or provider == "blockrun":
         from blockrun_provider import DEFAULT_MODEL as BR_DEFAULT
         from blockrun_provider import generate as br_generate
@@ -206,7 +216,8 @@ def _handle_generate(args: list) -> int:
     def stream_callback(token: str):
         print(token, end="", flush=True)
 
-    if model.startswith("blockrun/") or model.startswith("opencode/") or provider in ("blockrun", "opencode"):
+    if (model.startswith("blockrun/") or model.startswith("opencode/") or model.startswith("distributed/") or
+        provider in ("blockrun", "opencode", "distributed")):
         try:
             if stream:
                 # OpenCode doesn't support streaming in this integration yet
@@ -1692,6 +1703,9 @@ def _run_chat(history: str, opts: dict) -> int:
         if provider in ("opencode", "blockrun") or model.startswith(("opencode/", "blockrun/")):
             from opencode_provider import generate as oc_generate
             response = oc_generate(user_input, model=model, system=system, history=history)
+        elif provider == "distributed" or model.startswith("distributed/"):
+            from distributed_provider import generate as dist_generate
+            response = dist_generate(user_input, model=model, system=system, history=history)
         else:
             from ai_engine import batch_generate_with_timeout
             response = batch_generate_with_timeout(model, user_input, max_tokens, 0.7, 0.95, 120)
