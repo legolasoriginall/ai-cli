@@ -229,6 +229,7 @@ SETUP & DIAGNOSTICS
   ai init                           Interactive setup wizard
   ai config show|get|set|path       Persistent ~/.ai-cli.json
   ai doctor [--json]                Health report
+  ai node [--role R] [--bootstrap B]  Start a P2P AI node (free cloud, Tor-like)
   ai models                         List free cloud models
   ai tools [query]                  Search the Linux command catalogue (232 tools)
   ai tool <name>                    Expert guidance, gotchas and safe example
@@ -530,6 +531,7 @@ while [[ $# -gt 0 ]]; do
         test)              MODE="test"; shift ;;
         init)              MODE="init"; shift ;;
         doctor)            MODE="doctor"; shift ;;
+        node|distributed)  MODE="distributed"; shift; DIST_ARGS=("$@"); set -- ;;
         usage)             MODE="usage"; shift ;;
         explain)           MODE="explain"; shift; PROMPT="${1:-}"; [[ $# -gt 0 ]] && shift ;;
         config)            MODE="config"; shift; CONFIG_ACTION="${1:-show}"; [[ $# -gt 0 ]] && shift
@@ -971,6 +973,9 @@ PY
         ;;
     free)
         "$PYTHON" "$HELPER" free "${FREE_ARGS[@]+"${FREE_ARGS[@]}"}"
+        ;;
+    distributed|node)
+        "$PYTHON" -m distributed_ai "${DIST_ARGS[@]+"${DIST_ARGS[@]}"}"
         ;;
     tools|tool)
         "$PYTHON" "$HELPER" "$MODE" "${TOOLS_ARGS[@]+"${TOOLS_ARGS[@]}"}"
