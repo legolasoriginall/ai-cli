@@ -29,7 +29,7 @@ class NodeRole(Enum):
     BOOTSTRAP = "bootstrap"
 
 
-@dataclass
+@dataclass(slots=True)
 class NodeInfo:
     node_id: str
     peer_id: str
@@ -42,7 +42,7 @@ class NodeInfo:
     reputation: float = 1.0
 
 
-@dataclass
+@dataclass(slots=True)
 class ModelShard:
     model_id: str
     shard_index: int
@@ -51,6 +51,7 @@ class ModelShard:
     size_mb: float
     checkpoint_hash: str
     required_memory_mb: float
+    reputation: float = 1.0
 
 
 class P2PNetwork:

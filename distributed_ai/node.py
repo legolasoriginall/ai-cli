@@ -16,6 +16,10 @@ try:
     from .web_ui import WebUI
 except ImportError:  # pragma: no cover - optional dep
     WebUI = None  # type: ignore[assignment,misc]
+from dataclasses import asdict
+
+from dataclasses import asdict
+
 from .network import NodeInfo, ModelShard
 
 logger = logging.getLogger(__name__)
@@ -79,7 +83,7 @@ class DistributedAI:
             }
         )
 
-        await self.network.broadcast("node_info", node_info.__dict__)
+        await self.network.broadcast("node_info", asdict(node_info))
 
     def _scan_models(self) -> List[str]:
         """Scan model directory for available models"""
