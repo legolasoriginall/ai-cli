@@ -943,14 +943,25 @@ def build_context(state: State, goal: str) -> str:
 
 
 def trim_context(parts: list[str], budget: int) -> list[str]:
-    """Drop the oldest optional blocks first so the task always fits."""
+    """Keep as much optional context as fits, truncating the last block
+    instead of dropping it wholesale so the budget is used fully."""
     project, task = parts[0], parts[-1]
     total = len(project) + len(task)
+    if total > budget:
+        # Task must fit; trim project if needed.
+        project = project[: max(0, budget - len(task) - 20)] + "..."
+        total = len(project) + len(task)
     kept = []
     for part in reversed(parts[1:-1]):
         if total + len(part) <= budget:
             kept.append(part)
             total += len(part)
+            continue
+        remaining = budget - total
+        if remaining >= 200:
+            kept.append(part[: remaining - 20] + "\n...[truncated]")
+            total = budget
+        break
     return [project] + list(reversed(kept)) + [task]
 
 

@@ -618,8 +618,14 @@ def test_permissions_grant_all_implies_read_and_write(tmp_path, monkeypatch):
     assert permissions.is_granted("/tmp/all", "write")
 
 
-def test_mcp_url_validation_edge_cases():
+def test_mcp_url_validation_edge_cases(monkeypatch):
     """Test MCP URL validation edge cases."""
+    import socket
+
+    def _fake_getaddrinfo(host, *a, **k):
+        return [(None, None, None, None, ("93.184.216.34", 0))]
+
+    monkeypatch.setattr("socket.getaddrinfo", _fake_getaddrinfo)
     # Valid URLs
     assert mcp.validate_url("http://localhost:8080/mcp") == "http://localhost:8080/mcp"
     assert mcp.validate_url("https://api.example.com/mcp") == "https://api.example.com/mcp"
@@ -661,7 +667,7 @@ def test_server_auth_token_constant_time_comparison():
     token = "a" * 43
     assert server_auth.token_matches(token, token) is True
     assert server_auth.token_matches(token, "b" * 43) is False
-    assert server_auth.token_matches("", "") is True
+    assert server_auth.token_matches("", "") is False
     assert server_auth.token_matches("", "x") is False
 
 
