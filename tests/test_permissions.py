@@ -1,5 +1,6 @@
 
 import json
+import os
 
 import permissions as perms
 
@@ -48,7 +49,9 @@ def test_descendant_paths(tmp_path, monkeypatch):
 
 
 def test_os_access():
-    assert perms.os_access("/etc/hostname") is True
+    # /etc/hostname exists on Linux; macOS ships /etc/hosts instead.
+    target = "/etc/hostname" if os.path.exists("/etc/hostname") else "/etc/hosts"
+    assert perms.os_access(target) is True
 
 
 def _set_perms(tmp_path, monkeypatch, data: dict) -> None:

@@ -52,7 +52,11 @@ def _paths(data: dict[str, list[str] | bool], kind: str) -> list[str]:
     crashing on `in`/append against a bool.
     """
     raw = data.get(kind)
-    paths = [p for p in raw if isinstance(p, str)] if isinstance(raw, list) else []
+    # Resolve every entry so grants and checks compare canonical paths:
+    # on systems with symlinked prefixes (macOS /tmp -> /private/tmp,
+    # /etc -> /private/etc) an unresolved grant would never match a
+    # resolved query path.
+    paths = [str(Path(p).expanduser().resolve()) for p in raw if isinstance(p, str)] if isinstance(raw, list) else []
     data[kind] = paths
     return paths
 
@@ -260,7 +264,9 @@ def _expand_path(token: str) -> str:
     value = os.path.expandvars(os.path.expanduser(token.strip("\"'")))
     if not os.path.isabs(value):
         value = os.path.abspath(value)
-    return value
+    # Resolve symlinks so command paths compare equal to resolved grants
+    # (and a symlinked path cannot smuggle an ungranted target past).
+    return str(Path(value).resolve())
 
 
 def _path_candidate(token: str, *, allow_bare: bool) -> str | None:

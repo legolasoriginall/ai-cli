@@ -4,6 +4,22 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### macOS fixes from the one-off CI run
+
+- Permissions paths are now canonicalised with `Path.resolve()` on
+  both sides (`permissions._paths` for grants, `_expand_path` for
+  command tokens): on systems with symlinked prefixes (macOS
+  `/tmp` → `/private/tmp`, `/etc` → `/private/etc`) grants previously
+  never matched checks, and symlink smuggling past the gate is closed
+  as a side effect.
+- The coding agent's `resolve_path` compares against the resolved
+  `state.cwd`, so projects under symlinked directories (e.g. macOS
+  tmp dirs) are no longer misclassified as outside-project.
+- CI: the opt-in macOS leg moved from `macos-14` (retired; jobs were
+  cancelled) to `macos-latest`.
+- Tests made platform-aware where they assumed Linux (`/etc/hostname`,
+  resolved `/tmp` expectations, package-manager probe output).
+
 ## [6.2.0] - 2026-12-09
 
 ### Chat with AI on the project page

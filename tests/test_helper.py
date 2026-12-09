@@ -200,10 +200,11 @@ def test_memory_search(tmp_path, monkeypatch):
 def test_perms_grant_revoke_list(tmp_path, monkeypatch):
     perms_file = tmp_path / "perms.json"
     monkeypatch.setattr(perms, "PERMS_FILE", perms_file)
+    resolved = str(Path("/tmp/test").resolve())
 
     # Grant read
     result = perms.grant("/tmp/test", "read")
-    assert result["path"] == "/tmp/test"
+    assert result["path"] == resolved
     assert result["read"] is True
 
     # Grant write
@@ -212,19 +213,19 @@ def test_perms_grant_revoke_list(tmp_path, monkeypatch):
 
     # List
     listed = perms.list_permissions()
-    assert "/tmp/test" in listed
-    assert listed["/tmp/test"]["read"] is True
-    assert listed["/tmp/test"]["write"] is True
+    assert resolved in listed
+    assert listed[resolved]["read"] is True
+    assert listed[resolved]["write"] is True
 
     # Revoke
     result = perms.revoke("/tmp/test")
-    assert result["path"] == "/tmp/test"
+    assert result["path"] == resolved
     assert result["read"] is False
     assert result["write"] is False
 
     # List again
     listed = perms.list_permissions()
-    assert "/tmp/test" not in listed
+    assert resolved not in listed
 
 
 def test_perms_is_granted(tmp_path, monkeypatch):

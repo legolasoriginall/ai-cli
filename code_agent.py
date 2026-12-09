@@ -356,7 +356,7 @@ def resolve_path(state: State, raw: str, kind: str) -> Path:
         path = state.cwd / path
     path = path.resolve()
     try:
-        path.relative_to(state.cwd)
+        path.relative_to(state.cwd.resolve())
     except ValueError:
         if not permissions.is_granted(str(path), kind):
             raise ValueError(f"outside project; allow it with: ai grant {path} {kind}")
@@ -429,7 +429,7 @@ def tool_grep(state: State, body: str) -> str:
         for number, line in enumerate(lines, 1):
             if regex.search(line):
                 try:
-                    shown = file.relative_to(state.cwd)
+                    shown = file.relative_to(state.cwd.resolve())
                 except ValueError:
                     shown = file
                 matches.append(f"{shown}:{number}: {line.strip()}")

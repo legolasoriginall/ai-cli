@@ -51,7 +51,8 @@ def test_build_context_includes_kb():
     ctx = linux_expert.build_linux_context("check disk usage")
     assert "Task: check disk usage" in ctx
     assert "Linux command reference" in ctx
-    assert "Package manager:" in ctx
+    if sys.platform.startswith("linux"):
+        assert "Package manager:" in ctx
 
 
 def test_build_context_without_kb():
