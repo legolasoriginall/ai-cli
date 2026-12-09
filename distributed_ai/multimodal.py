@@ -142,22 +142,21 @@ class MediaProcessor:
             if source.startswith(("http://", "https://")):
                 # Download from URL
                 async with aiohttp.ClientSession() as session:
-                    async with aiohttp.ClientSession() as session:
-                        async with session.get(source) as resp:
-                            data = await resp.read()
-                            img = Image.open(io.BytesIO(data))
-                    file_path = None
-                else:
-                    file_path = str(source)
-                    img = Image.open(file_path)
-            elif isinstance(source, bytes):
-                img = Image.open(io.BytesIO(source))
-                file_path = None
-            elif isinstance(source, BinaryIO):
-                img = Image.open(source)
+                    async with session.get(source) as resp:
+                        data = await resp.read()
+                        img = Image.open(io.BytesIO(data))
                 file_path = None
             else:
-                raise ValueError(f"Unsupported image source type: {type(source)}")
+                file_path = str(source)
+                img = Image.open(file_path)
+        elif isinstance(source, bytes):
+            img = Image.open(io.BytesIO(source))
+            file_path = None
+        elif isinstance(source, BinaryIO):
+            img = Image.open(source)
+            file_path = None
+        else:
+            raise ValueError(f"Unsupported image source type: {type(source)}")
         
         # Get image info
         width, height = img.size

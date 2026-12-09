@@ -74,6 +74,7 @@ GRANDFATHERED_SHELL_SITES = {
     "linux_kb.py": 1,
     "permissions.py": 1,
     "ai_engine.py": 1,  # torch's model.eval(), not Python eval()
+    "distributed_ai/inference.py": 1,  # torch's model.eval(), not Python eval()
 }
 
 # --- 3. Safety-gate tests ---------------------------------------------------
