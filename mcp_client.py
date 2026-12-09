@@ -134,7 +134,7 @@ def add_server(name: str, command: str = "", args: list | None = None, url: str 
 
 
 class MCPClient:
-    def __init__(self, name: str, spec: dict, timeout: int = 60):
+    def __init__(self, name: str, spec: dict, timeout: int = 60) -> None:
         self.name = name
         self.spec = spec
         self.timeout = timeout
