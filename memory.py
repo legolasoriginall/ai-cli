@@ -9,6 +9,7 @@ Memory file: ~/.ai-cli/memory.json
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 MEMORY_FILE = Path(
     os.environ.get(
@@ -18,7 +19,7 @@ MEMORY_FILE = Path(
 )
 
 
-def _load() -> list[dict]:
+def _load() -> list[dict[str, Any]]:
     if not MEMORY_FILE.exists():
         return []
     try:
@@ -28,16 +29,16 @@ def _load() -> list[dict]:
         return []
 
 
-def _save(items: list[dict]) -> None:
+def _save(items: list[dict[str, Any]]) -> None:
     MEMORY_FILE.parent.mkdir(parents=True, exist_ok=True)
     MEMORY_FILE.write_text(
         json.dumps(items, indent=2, ensure_ascii=False), encoding="utf-8"
     )
 
 
-def add(text: str, kind: str = "note", tags: list[str] | None = None) -> dict:
+def add(text: str, kind: str = "note", tags: list[str] | None = None) -> dict[str, Any]:
     items = _load()
-    entry = {
+    entry: dict[str, Any] = {
         "id": len(items) + 1,
         "text": text.strip(),
         "kind": kind,
@@ -48,15 +49,15 @@ def add(text: str, kind: str = "note", tags: list[str] | None = None) -> dict:
     return entry
 
 
-def list_memories() -> list[dict]:
+def list_memories() -> list[dict[str, Any]]:
     return list(_load())
 
 
-def search(query: str, top_n: int = 5) -> list[dict]:
+def search(query: str, top_n: int = 5) -> list[dict[str, Any]]:
     """Simple keyword relevance over stored memories."""
     import re
     tokens = re.findall(r"[a-z0-9_]+", query.lower())
-    scored = []
+    scored: list[tuple[int, dict[str, Any]]] = []
     for item in _load():
         haystack = (item["text"] + " " + " ".join(item.get("tags", []))).lower()
         score = sum(1 for t in tokens if t and t in haystack)

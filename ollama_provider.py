@@ -14,6 +14,8 @@ import json
 import os
 import urllib.error
 import urllib.request
+from collections.abc import Callable
+from typing import cast
 
 DEFAULT_URL = os.environ.get("AI_OLLAMA_URL", "http://127.0.0.1:11434")
 TIMEOUT = int(os.environ.get("AI_OLLAMA_TIMEOUT", "600"))
@@ -29,7 +31,7 @@ def is_available(timeout: float = 2.0) -> bool:
     """Check if Ollama server is reachable."""
     try:
         with urllib.request.urlopen(_request("/api/tags"), timeout=timeout) as resp:
-            return resp.status == 200
+            return cast(bool, resp.status == 200)
     except Exception:
         return False
 
@@ -44,7 +46,7 @@ def list_models() -> list[str]:
         return []
 
 
-def _build_messages(system: str, history: str, prompt: str) -> list:
+def _build_messages(system: str, history: str, prompt: str) -> list[dict[str, str]]:
     messages = []
     if history:
         for line in history.strip().split("\n"):
@@ -79,7 +81,7 @@ def generate(
     req = _request("/api/chat", data=data, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-            return json.loads(resp.read().decode()).get("message", {}).get("content", "")
+            return cast(str, json.loads(resp.read().decode()).get("message", {}).get("content", ""))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "ignore")
         try:
@@ -99,7 +101,7 @@ def generate_stream(
     temperature: float = 0.7,
     top_p: float = 0.95,
     max_tokens: int = 300,
-    callback=None,
+    callback: Callable[[str], None] | None = None,
 ) -> str:
     """Generate with streaming callback (uses /api/generate)."""
     payload = {
@@ -136,7 +138,7 @@ def generate_stream(
     return "".join(chunks)
 
 
-def main():
+def main() -> None:
     import sys
     if len(sys.argv) < 2:
         print("Usage: ollama_provider.py <model> <prompt> [system]", file=sys.stderr)

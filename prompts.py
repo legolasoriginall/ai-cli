@@ -11,6 +11,7 @@ Example:
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 PROMPT_DIR = Path(
     os.environ.get(
@@ -41,10 +42,10 @@ def load_prompt(name: str) -> str | None:
     return path.read_text(encoding="utf-8")
 
 
-def list_prompts() -> list:
+def list_prompts() -> list[dict[str, str]]:
     if not PROMPT_DIR.exists():
         return []
-    out = []
+    out: list[dict[str, str]] = []
     for path in sorted(PROMPT_DIR.glob("*.txt")):
         try:
             out.append({"name": path.stem, "template": path.read_text(encoding="utf-8")})
@@ -61,9 +62,9 @@ def delete_prompt(name: str) -> bool:
     return False
 
 
-def render(template: str, variables: dict) -> str:
+def render(template: str, variables: dict[str, Any]) -> str:
     """Replace {{var}} placeholders with values, leaving unknown ones intact."""
-    def repl(match):
+    def repl(match: re.Match[str]) -> str:
         key = match.group(1)
         return str(variables.get(key, match.group(0)))
     return PLACEHOLDER.sub(repl, template)

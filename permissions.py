@@ -57,7 +57,7 @@ def _paths(data: dict[str, list[str] | bool], kind: str) -> list[str]:
     return paths
 
 
-def _summary(path: str) -> dict:
+def _summary(path: str) -> dict[str, str | bool]:
     resolved = str(Path(path).expanduser().resolve())
     return {
         "path": resolved,
@@ -66,7 +66,7 @@ def _summary(path: str) -> dict:
     }
 
 
-def grant(path: str, kind: str = "read") -> dict:
+def grant(path: str, kind: str = "read") -> dict[str, str | bool]:
     data = _load()
     resolved = str(Path(path).expanduser().resolve())
     if kind in ("read", "rw", "all"):
@@ -81,7 +81,7 @@ def grant(path: str, kind: str = "read") -> dict:
     return _summary(resolved)
 
 
-def revoke(path: str) -> dict:
+def revoke(path: str) -> dict[str, str | bool]:
     data = _load()
     resolved = str(Path(path).expanduser().resolve())
     data["read"] = [p for p in _paths(data, "read") if p != resolved]
@@ -128,7 +128,7 @@ def is_granted(path: str, kind: str = "read") -> bool:
     return False
 
 
-def list_permissions() -> dict:
+def list_permissions() -> dict[str, object]:
     data = _load()
     read_paths = _paths(data, "read")
     write_paths = _paths(data, "write")

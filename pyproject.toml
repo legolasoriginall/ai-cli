@@ -52,8 +52,8 @@ addopts = "-q"
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.mypy]
-# Baseline gate (what CI enforces), not --strict: the tree still carries
-# ~500 strict-mode findings, mostly unannotated legacy functions. All
-# default-mode errors are fixed and must stay at zero; tighten this config
-# per-module as functions gain annotations.
+# The whole tree is strict-clean (517 findings closed module by module);
+# CI enforces it via `mypy *.py` reading this config. Keep it at zero:
+# annotate new functions fully instead of adding ignores.
+strict = true
 ignore_missing_imports = true

@@ -64,7 +64,7 @@ CACHE_HITS = 0
 CACHE_MISSES = 0
 
 
-def cached_encode(tokenizer, text: str):
+def cached_encode(tokenizer: Any, text: str) -> Any:
     key = hash(text)
     with TOKEN_LOCK:
         if key in TOKEN_CACHE:
@@ -79,7 +79,7 @@ def cached_encode(tokenizer, text: str):
     return encoded
 
 
-def make_cache_key(data: dict) -> str:
+def make_cache_key(data: dict[str, Any]) -> str:
     """Stable key for a generation request."""
     relevant = {
         "model": MODEL_ID,
@@ -98,7 +98,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "ai-cli-server"
     timeout = 600  # don't drop long generations on slow CPUs
 
-    def log_message(self, fmt, *args):
+    def log_message(self, fmt: str, *args: Any) -> None:
         # Keep logs quiet on mobile; only errors matter.
         if "POST" in fmt and "404" in (args[1] if len(args) > 1 else ""):
             print("[server] " + (fmt % args), file=sys.stderr)
@@ -116,7 +116,7 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def _send(self, code, payload):
+    def _send(self, code: int, payload: Any) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         try:
             self.send_response(code)
@@ -128,7 +128,7 @@ class Handler(BaseHTTPRequestHandler):
             # Client closed the connection early (e.g. piping to `head`).
             pass
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         if not self._authorized():
             return
         if self.path == "/health":
@@ -152,7 +152,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(404, {"error": "not found"})
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         global CACHE_HITS, CACHE_MISSES
 
         if not self._authorized():
@@ -234,7 +234,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, {"model": MODEL_ID, "generated_text": answer, "cached": False})
 
 
-def warmup(model, max_new_tokens: int = 1) -> None:
+def warmup(model: Any, max_new_tokens: int = 1) -> None:
     """Run a tiny generation so the first real request is fast."""
     try:
         with GENERATION_LOCK:
@@ -250,7 +250,7 @@ def warmup(model, max_new_tokens: int = 1) -> None:
 
 def load_model_async(model_id: str) -> None:
     """Load the model in a background thread so /health responds immediately."""
-    def worker():
+    def worker() -> None:
         global MODEL, STARTUP_ERROR
         try:
             MODEL = load_model(model_id)
@@ -328,7 +328,7 @@ def main() -> int:
     print(f"AI server listening at http://{args.host}:{args.port}", file=sys.stderr)
     print("POST /generate | GET /health | GET /cache | POST /cache/clear", file=sys.stderr)
 
-    def handle_signal(signum, frame):
+    def handle_signal(signum: int, frame: Any) -> None:
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     for sig in (signal.SIGTERM, signal.SIGINT):

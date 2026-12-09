@@ -6,12 +6,13 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any, cast
 
 DEFAULT_URL = "http://127.0.0.1:8080"
 DEFAULT_TIMEOUT = 30
 
 
-def _resolve_url(url=None):
+def _resolve_url(url: str | None = None) -> str:
     if url:
         return str(url).rstrip("/")
     env_url = os.environ.get("AI_DISTRIBUTED_URL")
@@ -30,7 +31,7 @@ def _resolve_url(url=None):
     return DEFAULT_URL
 
 
-def _build_prompt(system, history, prompt):
+def _build_prompt(system: str, history: str, prompt: str) -> str:
     parts = []
     if system:
         parts.append(f"System: {system}")
@@ -40,7 +41,7 @@ def _build_prompt(system, history, prompt):
     return "\n".join(parts)
 
 
-def _normalise_model(model):
+def _normalise_model(model: str | None) -> str:
     name = model or ""
     if name.startswith("distributed/"):
         name = name.split("/", 1)[1]
@@ -49,14 +50,14 @@ def _normalise_model(model):
     return name
 
 
-def _post(endpoint, body, timeout):
+def _post(endpoint: str, body: dict[str, Any], timeout: int) -> str:
     data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
         endpoint, data=data, headers={"Content-Type": "application/json"}, method="POST"
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read().decode("utf-8")
+            return cast(str, resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "ignore")[:300]
         raise RuntimeError(f"Distributed node HTTP {exc.code}: {detail}") from exc
@@ -68,9 +69,9 @@ def _post(endpoint, body, timeout):
         raise RuntimeError(f"Distributed node request failed: {exc}") from exc
 
 
-def _parse_response(raw):
+def _parse_response(raw: str) -> str:
     try:
-        payload = json.loads(raw)
+        payload = cast(dict[str, Any], json.loads(raw))
     except (ValueError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"Distributed node returned invalid JSON: {exc}") from exc
     if payload.get("success") is False:
@@ -84,8 +85,8 @@ def _parse_response(raw):
     return str(text).strip() if isinstance(text, str) else str(text)
 
 
-def generate(prompt, model="", system="", history="", url=None, timeout=DEFAULT_TIMEOUT,
-             max_tokens=300, temperature=0.7, top_p=0.95):
+def generate(prompt: str, model: str = "", system: str = "", history: str = "", url: str | None = None, timeout: int = DEFAULT_TIMEOUT,
+             max_tokens: int = 300, temperature: float = 0.7, top_p: float = 0.95) -> str:
     """Generate text via a running distributed node (`ai node`)."""
     base = _resolve_url(url)
     endpoint = f"{base}/api/inference"

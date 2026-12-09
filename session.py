@@ -4,6 +4,7 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
+from typing import Any, cast
 
 from redaction import write_private
 
@@ -20,7 +21,7 @@ def session_path(name: str = "default") -> Path:
     return SESSION_DIR / f"{_slug(name)}.json"
 
 
-def save_session(name: str, history: str, metadata: dict | None = None) -> str:
+def save_session(name: str, history: str, metadata: dict[str, Any] | None = None) -> str:
     path = session_path(name)
     data = {
         "name": name,
@@ -33,20 +34,20 @@ def save_session(name: str, history: str, metadata: dict | None = None) -> str:
     return str(path)
 
 
-def load_session(name: str = "default") -> dict | None:
+def load_session(name: str = "default") -> dict[str, Any] | None:
     path = session_path(name)
     if not path.exists():
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
     except (OSError, ValueError):
         return None
 
 
-def list_sessions() -> list:
+def list_sessions() -> list[dict[str, Any]]:
     if not SESSION_DIR.exists():
         return []
-    out = []
+    out: list[dict[str, Any]] = []
     for path in sorted(SESSION_DIR.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))

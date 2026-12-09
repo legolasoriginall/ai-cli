@@ -18,6 +18,7 @@ import shlex
 import shutil
 import time
 from pathlib import Path
+from typing import Any, cast
 
 BACKUP_DIR = Path(
     os.environ.get(
@@ -92,7 +93,7 @@ def _copytree_safe(src: Path, dst: Path) -> None:
     dest_resolved = dst.expanduser().resolve()
     src_resolved = src.expanduser().resolve()
 
-    def ignore(directory, names):
+    def ignore(directory: str, names: list[str]) -> list[str]:
         ignored = []
         base = Path(directory).expanduser().resolve()
         for name in names:
@@ -109,7 +110,7 @@ def _copytree_safe(src: Path, dst: Path) -> None:
 
     shutil.copytree(src, dst, dirs_exist_ok=True, ignore=ignore)
 
-def protect(path: str, keep: int | None = None, kind: str = "normal") -> dict:
+def protect(path: str, keep: int | None = None, kind: str = "normal") -> dict[str, Any]:
     """Snapshot a file/directory before modifying it. Optional retention keeps N newest."""
     src = Path(path).expanduser()
     if not src.exists():
@@ -141,7 +142,7 @@ def protect(path: str, keep: int | None = None, kind: str = "normal") -> dict:
     return meta
 
 
-def list_backups(path: str) -> list:
+def list_backups(path: str) -> list[dict[str, Any]]:
     src = Path(path).expanduser()
     base = backup_dir_for(src)
     if not base.exists():
@@ -176,7 +177,7 @@ def _hash_any(path: Path) -> str | None:
         return None
 
 
-def _restorables(src: Path) -> list[dict]:
+def _restorables(src: Path) -> list[dict[str, Any]]:
     """Backups restorable by version, including rollback-only snapshots."""
     base = backup_dir_for(src)
     items = list_backups(str(src))
@@ -193,7 +194,7 @@ def _restorables(src: Path) -> list[dict]:
     return items
 
 
-def _snapshot_pre_recovery(src: Path) -> dict | None:
+def _snapshot_pre_recovery(src: Path) -> dict[str, Any] | None:
     """Save current source before overwriting, for rollback-ready audit."""
     try:
         if not src.exists():
@@ -227,11 +228,11 @@ RECOVERY_AUDIT_FILE = Path(
 )
 
 
-def _audit_canonical(event: dict) -> bytes:
+def _audit_canonical(event: dict[str, Any]) -> bytes:
     return json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
-def _append_recovery_audit(event: dict) -> None:
+def _append_recovery_audit(event: dict[str, Any]) -> None:
     """Append restoration history; never hide failures. Hash-chain every event."""
     try:
         RECOVERY_AUDIT_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -252,15 +253,14 @@ def _append_recovery_audit(event: dict) -> None:
         pass
 
 
-def recover(path: str, version: int | None = None) -> dict:
+def recover(path: str, version: int | None = None) -> dict[str, Any]:
     """Restore a file/directory from backup. Without a backup, cannot restore original."""
     src = Path(path).expanduser()
     backups = list_backups(str(src))
     if not backups and version is None:
         return {"ok": False, "error": "no backup found for this path — cannot restore original data"}
-
     if version is None:
-        chosen = backups[0]
+        chosen: dict[str, Any] | None = backups[0]
     else:
         chosen = None
         for b in _restorables(src):
@@ -273,6 +273,7 @@ def recover(path: str, version: int | None = None) -> dict:
         if chosen is None:
             return {"ok": False, "error": f"backup version not found: {version}"}
 
+    chosen = cast(dict[str, Any], chosen)
     backup_path = Path(chosen["backup"])
     if not backup_path.exists():
         return {"ok": False, "error": "backup artifact missing"}
@@ -348,7 +349,7 @@ def recover(path: str, version: int | None = None) -> dict:
     }
 
 
-def verify(path: str) -> dict:
+def verify(path: str) -> dict[str, Any]:
     """Integrity check: magic bytes + truncation + (if backed up) hash match."""
     src = Path(path).expanduser()
     if not src.exists():
@@ -380,7 +381,7 @@ def verify(path: str) -> dict:
     return result
 
 
-def salvage(src_path: str, dst_path: str) -> dict:
+def salvage(src_path: str, dst_path: str) -> dict[str, Any]:
     """Copy readable bytes from a damaged source. Cannot recreate missing data."""
     src = Path(src_path).expanduser()
     dst = Path(dst_path).expanduser()
@@ -397,7 +398,7 @@ def salvage(src_path: str, dst_path: str) -> dict:
     }
 
 
-def verify_all(root: str) -> dict:
+def verify_all(root: str) -> dict[str, Any]:
     """Verify every backed-up original + backup. No hiding."""
     results = []
     base = backup_dir_for(Path(root).expanduser())
@@ -425,10 +426,10 @@ def verify_all(root: str) -> dict:
     return {"ok": ok, "count": len(results), "results": results}
 
 
-def recover_all(root: str) -> dict:
+def recover_all(root: str) -> dict[str, Any]:
     """Restore every backed-up file/directory once, newest normal backup first."""
     base = backup_dir_for(Path(root).expanduser())
-    originals: dict[str, list[dict]] = {}
+    originals: dict[str, list[dict[str, Any]]] = {}
     for meta_file in base.rglob("meta.json"):
         if "_rollback" in meta_file.parts:
             continue
@@ -460,7 +461,7 @@ def recover_all(root: str) -> dict:
     return {"ok": not failed, "restored_count": len(restored), "restored": restored, "failed": failed}
 
 
-def protect_smart(root: str) -> dict:
+def protect_smart(root: str) -> dict[str, Any]:
     """Incremental backup: only re-protect files whose hash changed vs last backup."""
     base = Path(root).expanduser()
     if base.is_file():
@@ -489,7 +490,7 @@ def protect_smart(root: str) -> dict:
 
 # ---------- Recovery retention + version diff + rollback-ready audit ----------
 
-def backups_prune(path: str, keep: int = 10) -> dict:
+def backups_prune(path: str, keep: int = 10) -> dict[str, Any]:
     """Keep N newest normal versioned backups; never delete `_rollback` snapshots."""
     src = Path(path).expanduser()
     base = backup_dir_for(src)
@@ -509,7 +510,7 @@ def backups_prune(path: str, keep: int = 10) -> dict:
     return {"ok": True, "path": str(src), "keep": keep, "remaining": len(versions) - len(removed), "removed": removed}
 
 
-def backups_gc(root: str | None = None, keep: int = 10) -> dict:
+def backups_gc(root: str | None = None, keep: int = 10) -> dict[str, Any]:
     """Garbage-collect retained backups across one key or all keys."""
     keep = max(0, int(keep))
     if root:
@@ -537,7 +538,7 @@ def backups_gc(root: str | None = None, keep: int = 10) -> dict:
     return {"ok": True, "keep": keep, "removed_total": total_removed, "results": results}
 
 
-def _read_version_bytes(src: Path, backups: list[dict], version) -> tuple[bytes | None, Path | None, dict | None]:
+def _read_version_bytes(src: Path, backups: list[dict[str, Any]], version: int | str | None) -> tuple[bytes | None, Path | None, dict[str, Any] | None]:
     """Read current or versioned backup bytes for diffing."""
     if version in (None, "current"):
         target = src
@@ -567,7 +568,7 @@ def _read_version_bytes(src: Path, backups: list[dict], version) -> tuple[bytes 
         return None, target, meta
 
 
-def backups_diff(path: str, left=None, right="current") -> dict:
+def backups_diff(path: str, left: int | str | None = None, right: int | str | None = "current") -> dict[str, Any]:
     """Diff two backup versions, or latest-vs-current. No hiding of missing data."""
     src = Path(path).expanduser()
     backups = list_backups(str(src))
@@ -618,7 +619,7 @@ def backups_diff(path: str, left=None, right="current") -> dict:
     return result
 
 
-def recover_audit_verify(path: str | None = None) -> dict:
+def recover_audit_verify(path: str | None = None) -> dict[str, Any]:
     """Verify append-only restoration audit hash chain. No hiding of invalid entries."""
     events = []
     invalid_entries = []
@@ -662,7 +663,7 @@ def recover_audit_verify(path: str | None = None) -> dict:
     }
 
 
-def recover_report(path: str | None = None, limit: int | None = None) -> dict:
+def recover_report(path: str | None = None, limit: int | None = None) -> dict[str, Any]:
     """History of restores + hash before/after + rollback-ready audit. No hiding."""
     events = []
     if RECOVERY_AUDIT_FILE.exists():

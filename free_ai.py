@@ -25,8 +25,10 @@ import json
 import os
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, TypedDict
 
 CACHE_FILE = Path(
     os.environ.get(
@@ -59,7 +61,7 @@ class Provider:
     reason: str = ""
     rank: int = 0
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, object]:
         return {
             "name": self.name,
             "available": self.available,
@@ -69,7 +71,7 @@ class Provider:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Provider":
+    def from_dict(cls, data: dict[str, Any]) -> "Provider":
         try:
             latency = int(data["latency_ms"]) if data.get("latency_ms") is not None else None
         except (TypeError, ValueError):
@@ -81,6 +83,14 @@ class Provider:
             latency_ms=latency,
             reason=str(data.get("reason", "")),
         )
+
+
+class AutoGenerateResult(TypedDict):
+    answer: str
+    provider: str
+    model: str
+    tried: list[str]
+    errors: dict[str, str]
 
 
 def _probe_opencode() -> Provider:
@@ -202,7 +212,7 @@ def _offline_providers() -> list[Provider]:
 _DISCOVER_LOCK = threading.Lock()
 
 
-def _discover_unlocked(refresh: bool = False, probes: dict | None = None) -> list[Provider]:
+def _discover_unlocked(refresh: bool = False, probes: dict[str, Callable[[], Provider]] | None = None) -> list[Provider]:
     """Probe each free provider. Uses the cache unless ``refresh`` is set.
 
     ``probes`` is injectable so tests can simulate an offline or saturated
@@ -229,7 +239,7 @@ def _discover_unlocked(refresh: bool = False, probes: dict | None = None) -> lis
     return results
 
 
-def discover(refresh: bool = False, probes: dict | None = None) -> list[Provider]:
+def discover(refresh: bool = False, probes: dict[str, Callable[[], Provider]] | None = None) -> list[Provider]:
     """Thread-safe wrapper around :func:`_discover_unlocked`."""
     with _DISCOVER_LOCK:
         return _discover_unlocked(refresh=refresh, probes=probes)
@@ -295,7 +305,7 @@ def auto_generate(
     history: str = "",
     refresh: bool = False,
     order: tuple[str, ...] | None = None,
-) -> dict:
+) -> AutoGenerateResult:
     """Answer using the best free provider available, with automatic failover.
 
     Returns ``{'answer', 'provider', 'model', 'tried', 'errors'}``. An empty

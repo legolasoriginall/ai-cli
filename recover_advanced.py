@@ -9,7 +9,9 @@ import os
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from recover import (
     backups_prune,
@@ -29,9 +31,9 @@ def reconstruct(
     src_path: str,
     dst_path: str | None = None,
     ai_inpaint: bool = False,
-    inpainter=None,
+    inpainter: Callable[..., Any] | None = None,
     inpaint_model: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Best-effort reconstruction of a damaged file.
 
     Order:
@@ -99,7 +101,7 @@ def _is_damaged_image(path: Path) -> bool:
         return True
 
 
-def _ai_inpaint(image_path: Path, inpainter=None, model: str | None = None) -> bool:
+def _ai_inpaint(image_path: Path, inpainter: Callable[..., Any] | None = None, model: str | None = None) -> bool:
     """Best-effort optional AI inpainting; gracefully no-ops if unavailable.
 
     Requires Pillow + a Hugging Face inpainting model, unless `inpainter` is injected.
@@ -126,7 +128,7 @@ def _ai_inpaint(image_path: Path, inpainter=None, model: str | None = None) -> b
             else:
                 result_image = out
         else:
-            from transformers import pipeline  # type: ignore
+            from transformers import pipeline
 
             inpaint = pipeline(
                 "image-inpainting",
@@ -162,10 +164,10 @@ def watch(
     path: str,
     interval: float = 1.0,
     once: bool = False,
-    callback=None,
+    callback: Callable[[list[str]], Any] | None = None,
     keep: int = 10,
     encrypt_password: str | None = None,
-    encrypted_dir: str | os.PathLike | None = None,
+    encrypted_dir: str | os.PathLike[str] | None = None,
     password_env: str = "AI_WATCH_PASSWORD",
 ) -> None:
     """Watch a directory; auto versioned hardlinked backup any changed/new file.
@@ -177,13 +179,13 @@ def watch(
     known: dict[str, tuple[int, int]] = {}
     keep = max(1, int(keep))
 
-    def snapshot_once():
+    def snapshot_once() -> list[str]:
         nonlocal known
         if root.is_file():
             files = [root]
         else:
             files = [p for p in root.rglob("*") if p.is_file()]
-        current = {}
+        current: dict[str, tuple[int, int]] = {}
         for f in files:
             try:
                 stat = f.stat()
@@ -221,7 +223,7 @@ def watch(
 
 # ---------- 3. Space-efficient versioning (hard-linked, rsnapshot-style) ----------
 
-def protect_hardlinked(path: str, keep: int | None = None) -> dict:
+def protect_hardlinked(path: str, keep: int | None = None) -> dict[str, Any]:
     """Versioned backup that hard-links unchanged files to save disk space."""
     src = Path(path).expanduser()
     if not src.is_file():
@@ -274,7 +276,7 @@ def protect_hardlinked(path: str, keep: int | None = None) -> dict:
     return meta
 
 
-def list_backups(path: str) -> list:
+def list_backups(path: str) -> list[dict[str, Any]]:
     src = Path(path).expanduser()
     base = backup_dir_for(src)
     if not base.exists():
@@ -297,7 +299,7 @@ CHECKPOINT_FILE = Path(
 )
 
 
-def checkpoint(state: dict, name: str = "autopilot", checkpoint_file: str | os.PathLike | None = None) -> dict:
+def checkpoint(state: dict[str, Any], name: str = "autopilot", checkpoint_file: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     """Write a checkpoint atomically. Returns the serialized checkpoint."""
     path = Path(checkpoint_file).expanduser() if checkpoint_file else CHECKPOINT_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -314,7 +316,7 @@ def checkpoint(state: dict, name: str = "autopilot", checkpoint_file: str | os.P
     return data
 
 
-def load_checkpoint(name: str = "autopilot", checkpoint_file: str | os.PathLike | None = None) -> dict | None:
+def load_checkpoint(name: str = "autopilot", checkpoint_file: str | os.PathLike[str] | None = None) -> dict[str, Any] | None:
     path = Path(checkpoint_file).expanduser() if checkpoint_file else CHECKPOINT_FILE
     if not path.exists():
         return None
@@ -328,7 +330,7 @@ def load_checkpoint(name: str = "autopilot", checkpoint_file: str | os.PathLike 
         return None
 
 
-def clear_checkpoint(checkpoint_file: str | os.PathLike | None = None) -> None:
+def clear_checkpoint(checkpoint_file: str | os.PathLike[str] | None = None) -> None:
     path = Path(checkpoint_file).expanduser() if checkpoint_file else CHECKPOINT_FILE
     try:
         path.unlink()
@@ -336,7 +338,7 @@ def clear_checkpoint(checkpoint_file: str | os.PathLike | None = None) -> None:
         pass
 
 
-def archive_checkpoint(status: str = "done", checkpoint_file: str | os.PathLike | None = None) -> str | None:
+def archive_checkpoint(status: str = "done", checkpoint_file: str | os.PathLike[str] | None = None) -> str | None:
     """Archive active checkpoint instead of silently deleting history."""
     path = Path(checkpoint_file).expanduser() if checkpoint_file else CHECKPOINT_FILE
     if not path.exists():
@@ -353,7 +355,7 @@ def archive_checkpoint(status: str = "done", checkpoint_file: str | os.PathLike 
 
 # ---------- 5. Encrypted backups (openssl, honest key handling) ----------
 
-def _run_openssl(args: list, password: str, timeout: int = 60):
+def _run_openssl(args: list[str], password: str, timeout: int = 60) -> subprocess.CompletedProcess[bytes]:
     """Run openssl with the passphrase on an inherited pipe fd.
 
     The password never appears in argv (visible via `ps`) or in the child
@@ -376,7 +378,7 @@ def _run_openssl(args: list, password: str, timeout: int = 60):
         os.close(read_fd)
 
 
-def encrypt_backup(src_path: str, password: str, dst_path: str | None = None) -> dict:
+def encrypt_backup(src_path: str, password: str, dst_path: str | None = None) -> dict[str, Any]:
     """Encrypt a file backup with openssl AES-256-CBC. Password from arg/env, never stored."""
     src = Path(src_path).expanduser()
     dst = Path(dst_path).expanduser() if dst_path else src.with_suffix(src.suffix + ".enc")
@@ -394,7 +396,7 @@ def encrypt_backup(src_path: str, password: str, dst_path: str | None = None) ->
         return {"ok": False, "error": str(exc)}
 
 
-def decrypt_backup(src_path: str, password: str, dst_path: str) -> dict:
+def decrypt_backup(src_path: str, password: str, dst_path: str) -> dict[str, Any]:
     src = Path(src_path).expanduser()
     dst = Path(dst_path).expanduser()
     if not src.exists():
@@ -413,7 +415,7 @@ def decrypt_backup(src_path: str, password: str, dst_path: str) -> dict:
 
 # ---------- 6. End-to-end recovery self-test ----------
 
-def recover_self_test(tmp_dir: str) -> dict:
+def recover_self_test(tmp_dir: str) -> dict[str, Any]:
     """protect -> corrupt -> recover -> verify end-to-end."""
     import tempfile
     base = Path(tmp_dir or tempfile.mkdtemp())

@@ -8,6 +8,7 @@ import json
 import os
 import time
 from pathlib import Path
+from typing import Any, cast
 
 from ai_engine import DEFAULT_MODEL, DEFAULT_TEMPERATURE, generate_reply, load_model
 
@@ -26,16 +27,16 @@ def _now() -> str:
     return datetime.datetime.now().isoformat(timespec="seconds")
 
 
-def load_results() -> dict:
+def load_results() -> dict[str, Any]:
     if not BENCH_FILE.exists():
         return {"results": []}
     try:
-        return json.loads(BENCH_FILE.read_text(encoding="utf-8"))
+        return cast(dict[str, Any], json.loads(BENCH_FILE.read_text(encoding="utf-8")))
     except (OSError, ValueError):
         return {"results": []}
 
 
-def save_result(entry: dict) -> None:
+def save_result(entry: dict[str, Any]) -> None:
     data = load_results()
     data.setdefault("results", []).append(entry)
     BENCH_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -44,7 +45,7 @@ def save_result(entry: dict) -> None:
     )
 
 
-def run_benchmark(model_id: str = DEFAULT_MODEL, max_new_tokens: int = 64) -> dict:
+def run_benchmark(model_id: str = DEFAULT_MODEL, max_new_tokens: int = 64) -> dict[str, Any]:
     """Run one generation and return measured tokens/second.
 
     Uses the persistent server when available so model load time is excluded
@@ -95,12 +96,12 @@ def run_benchmark(model_id: str = DEFAULT_MODEL, max_new_tokens: int = 64) -> di
     return entry
 
 
-def format_result(entry: dict) -> str:
+def format_result(entry: dict[str, Any]) -> str:
     return (
         f"{entry['model']}: {entry['tokens_per_second']} tok/s "
         f"({entry['tokens']} tokens in {entry['seconds']}s)"
     )
 
 
-def recent(limit: int = 5) -> list:
-    return load_results().get("results", [])[-limit:]
+def recent(limit: int = 5) -> list[dict[str, Any]]:
+    return cast(list[dict[str, Any]], load_results().get("results", [])[-limit:])

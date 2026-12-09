@@ -38,6 +38,7 @@ Usage:
 import json
 import os
 import subprocess
+from typing import Any, cast
 from pathlib import Path
 
 PLUGIN_DIR = Path(
@@ -58,7 +59,7 @@ def _parse_version(v: str) -> tuple[int, ...]:
         return (0, 0, 0)
 
 
-def _check_version(manifest: dict) -> tuple[bool, str]:
+def _check_version(manifest: dict[str, Any]) -> tuple[bool, str]:
     """Check if plugin's min_ai_cli_version is satisfied."""
     min_ver = manifest.get("min_ai_cli_version", "0.0.0")
     if _parse_version(min_ver) > _parse_version(MIN_AI_CLI_VERSION):
@@ -66,17 +67,17 @@ def _check_version(manifest: dict) -> tuple[bool, str]:
     return True, ""
 
 
-def _load_manifest(plugin_dir: Path) -> dict | None:
+def _load_manifest(plugin_dir: Path) -> dict[str, Any] | None:
     manifest_path = plugin_dir / PLUGIN_MANIFEST
     if not manifest_path.exists():
         return None
     try:
-        return json.loads(manifest_path.read_text(encoding="utf-8"))
+        return cast(dict[str, Any], json.loads(manifest_path.read_text(encoding="utf-8")))
     except (json.JSONDecodeError, OSError):
         return None
 
 
-def _meta(script: Path) -> dict:
+def _meta(script: Path) -> dict[str, Any]:
     name = script.stem
     desc = ""
     args = ""
@@ -95,7 +96,7 @@ def _meta(script: Path) -> dict:
     return {"name": name, "desc": desc, "args": args, "version": version, "path": str(script)}
 
 
-def _meta_from_dir(plugin_dir: Path) -> dict | None:
+def _meta_from_dir(plugin_dir: Path) -> dict[str, Any] | None:
     """Read metadata from directory-based plugin with plugin.json."""
     manifest = _load_manifest(plugin_dir)
     if not manifest:
@@ -126,7 +127,7 @@ def _meta_from_dir(plugin_dir: Path) -> dict | None:
             "enabled": True}
 
 
-def list_plugins() -> list:
+def list_plugins() -> list[dict[str, Any]]:
     """Return list of plugin metadata dicts."""
     if not PLUGIN_DIR.exists():
         return []
@@ -150,13 +151,13 @@ def find_plugin(name: str) -> Path | None:
         elif path.is_dir() and path.name == name:
             manifest = _load_manifest(path)
             if manifest:
-                entrypoint = path / manifest.get("entrypoint", "")
+                entrypoint = path / cast(str, manifest.get("entrypoint", ""))
                 if entrypoint.exists() and os.access(entrypoint, os.X_OK):
                     return entrypoint
     return None
 
 
-def run_plugin(name: str, args: list | None = None, timeout: int = 60) -> tuple[str, int]:
+def run_plugin(name: str, args: list[str] | None = None, timeout: int = 60) -> tuple[str, int]:
     """Run a plugin. Returns (output, exit_code)."""
     path = find_plugin(name)
     if not path:
@@ -178,7 +179,7 @@ def install_plugin(source: Path, force: bool = False) -> Path:
     manifest = _load_manifest(source)
     if not manifest:
         raise ValueError(f"no {PLUGIN_MANIFEST} found in {source}")
-    name = manifest.get("name", source.name)
+    name = cast(str, manifest.get("name", source.name))
     dest = PLUGIN_DIR / name
     if dest.exists():
         if not force:
@@ -189,7 +190,7 @@ def install_plugin(source: Path, force: bool = False) -> Path:
     import shutil
     shutil.copytree(source, dest)
     # Ensure entrypoint is executable
-    entrypoint = dest / manifest.get("entrypoint", "")
+    entrypoint = dest / cast(str, manifest.get("entrypoint", ""))
     if entrypoint.exists():
         entrypoint.chmod(0o755)
     return dest

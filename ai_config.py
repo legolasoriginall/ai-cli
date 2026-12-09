@@ -16,7 +16,9 @@ Example ~/.ai-cli.json:
 
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 DEFAULT_PATH = Path(
     os.environ.get("AI_CONFIG_FILE", os.path.expanduser("~/.ai-cli.json"))
@@ -37,7 +39,7 @@ DEFAULTS = {
 }
 
 # Validation rules for config values
-VALIDATORS = {
+VALIDATORS: dict[str, Callable[[Any], bool]] = {
     "provider": lambda v: v in ("local", "opencode", "blockrun", "distributed"),
     "model": lambda v: isinstance(v, str) and len(v) > 0,
     "temperature": lambda v: isinstance(v, (int, float)) and 0 <= v <= 2,
@@ -68,7 +70,7 @@ _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
 
 
-def _coerce(value, default):
+def _coerce(value: Any, default: Any) -> Any:
     """Cast a raw config/env value to the type of its default."""
     if isinstance(default, bool):
         if isinstance(value, bool):
@@ -92,17 +94,17 @@ def _coerce(value, default):
     return "" if value is None else str(value)
 
 
-def validate_config(config: dict) -> tuple[bool, list[str]]:
+def validate_config(config: dict[str, Any]) -> tuple[bool, list[str]]:
     """Validate config values. Returns (is_valid, list_of_errors)."""
-    errors = []
+    errors: list[str] = []
     for key, validator in VALIDATORS.items():
         if key in config and not validator(config[key]):
             errors.append(f"config '{key}': invalid value {config[key]!r}")
     return len(errors) == 0, errors
 
 
-def load_config(path: Path | None = None) -> dict:
-    config = dict(DEFAULTS)
+def load_config(path: Path | None = None) -> dict[str, Any]:
+    config: dict[str, Any] = dict(DEFAULTS)
     target = Path(path) if path else DEFAULT_PATH
     if target.exists():
         try:
@@ -130,7 +132,7 @@ def load_config(path: Path | None = None) -> dict:
     return config
 
 
-def save_config(config: dict, path: Path | None = None) -> str:
+def save_config(config: dict[str, Any], path: Path | None = None) -> str:
     target = Path(path) if path else DEFAULT_PATH
     target.parent.mkdir(parents=True, exist_ok=True)
     data = {k: config[k] for k in DEFAULTS if k in config}

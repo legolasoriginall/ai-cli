@@ -22,7 +22,7 @@ import time
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import audit
 import permissions
@@ -32,8 +32,9 @@ from ai_utils import extract_bash_command
 telemetry: Any = None
 _log: Any = None
 try:
-    import telemetry
+    import telemetry as _telemetry_module
 
+    telemetry = _telemetry_module
     _log = telemetry.get_logger("autopilot")
 except Exception:  # noqa: BLE001
     telemetry = None
@@ -84,7 +85,7 @@ def _first_prose_line(text: str) -> str:
     return ""
 
 
-def verify_completion(goal: str, steps: list["Step"], generate, timeout: int = 60) -> tuple[bool, str, str]:
+def verify_completion(goal: str, steps: list["Step"], generate: Callable[..., str], timeout: int = 60) -> tuple[bool, str, str]:
     """Confirm a TASK_COMPLETE claim by running a read-only check.
 
     Returns `(verified, check_command, detail)`. The check never modifies the
@@ -169,7 +170,7 @@ def _deobfuscate(command: str) -> str:
     """
     text = command
     # $'\x72\x6d' ANSI-C quoting.
-    def ansi(match):
+    def ansi(match: re.Match[str]) -> str:
         body = match.group(1)
         try:
             return body.encode().decode("unicode_escape")
@@ -190,7 +191,7 @@ def _deobfuscate(command: str) -> str:
     return text
 
 
-def _unwrap_code(command: str) -> list:
+def _unwrap_code(command: str) -> list[str]:
     """Return inner code strings from `sh -c '...'`, `eval ...`, `python -c`.
 
     This is deliberately shallow: it recovers the literal payload so the
@@ -248,7 +249,7 @@ def _unwrap_code(command: str) -> list:
     return [item for item in found if item.strip()]
 
 
-def _normalized_forms(command: str) -> list:
+def _normalized_forms(command: str) -> list[str]:
     """The command plus every inner form hidden behind a wrapper or $()."""
     deobfuscated = _deobfuscate(command)
     forms = [command]
@@ -465,7 +466,7 @@ _CRITICAL_UNITS = {
 _UNIT_ACTIONS = {"stop", "disable", "mask", "kill"}
 
 
-def _find_danger(args: list, positional: list) -> str | None:
+def _find_danger(args: list[str], positional: list[str]) -> str | None:
     """Return why a `find` invocation is destructive, or None.
 
     `-delete` and `-exec <destroyer>` are treated identically, and both are
@@ -500,7 +501,7 @@ def _find_danger(args: list, positional: list) -> str | None:
     return None
 
 
-def _kill_danger(base: str, args: list) -> str | None:
+def _kill_danger(base: str, args: list[str]) -> str | None:
     """Return why a kill-style command is destructive, or None.
 
     `kill -9 -1` was already caught; `killall -9`, `killall5` and `pkill -9` are
@@ -520,7 +521,7 @@ def _kill_danger(base: str, args: list) -> str | None:
     return None
 
 
-def _systemctl_danger(args: list) -> str | None:
+def _systemctl_danger(args: list[str]) -> str | None:
     """Return why a `systemctl` call is dangerous, or None.
 
     Power actions were already caught. `systemctl stop sshd` was not, although
@@ -545,7 +546,7 @@ def _is_block_device(token: str) -> bool:
     return bool(_BLOCK_DEVICE_RE.match(token.strip("\"'")))
 
 
-def confirm_dangerous(command: str, reason: str, assume_yes: bool = False, confirmer=None) -> bool:
+def confirm_dangerous(command: str, reason: str, assume_yes: bool = False, confirmer: Callable[[str, str], bool] | None = None) -> bool:
     """Ask before executing a destructive command. No TTY means deny."""
     if assume_yes:
         return True
@@ -581,7 +582,7 @@ class Decision:
     notable: str | None = None
 
 
-def evaluate(command: str, assume_yes: bool = False, confirmer=None) -> Decision:
+def evaluate(command: str, assume_yes: bool = False, confirmer: Callable[[str, str], bool] | None = None) -> Decision:
     """Run the full safety gate: permissions, then dangerous-command confirmation.
 
     Every path that executes a model-proposed command must call this first.
@@ -630,7 +631,7 @@ class Step:
 @dataclass(slots=True)
 class AutoResult:
     goal: str
-    steps: list = field(default_factory=list)
+    steps: list[Step] = field(default_factory=list)
     done: bool = False
     summary: str = ""
     dry_run: bool = False
@@ -715,19 +716,23 @@ def build_context(goal: str) -> str:
     return "\n".join(parts)
 
 
-def run_command(command: str, timeout: int = 120, env: dict | None = None) -> tuple[str, int]:
+def run_command(command: str, timeout: int = 120, env: dict[str, str] | None = None,
+                cwd: str | os.PathLike[str] | None = None) -> tuple[str, int]:
     """Run a shell command and return (output, exit_code).
 
     ``env`` is optional; when given it replaces the environment (used by
     lifecycle hooks to inherit the terminal environment plus hook metadata).
+    ``cwd`` is optional; when given the command runs in that directory
+    (the coding agent passes its project directory) instead of inheriting
+    this process's working directory.
     """
     if telemetry and _log:
-        _log.debug("shell.exec", command=command[:200], timeout=timeout)
+        _log.debug("shell.exec", command=command[:200], timeout=timeout, cwd=str(cwd) if cwd else "")
     try:
         with telemetry.timed("autopilot.shell.duration_ms", {"cmd": command.split()[0] if command.split() else "unknown"}) if telemetry else nullcontext():
             result = subprocess.run(
                 command, shell=True, capture_output=True, text=True,
-                timeout=timeout, env=env,
+                timeout=timeout, env=env, cwd=cwd,
             )
         output = (result.stdout + result.stderr).strip()
         if telemetry:
@@ -743,19 +748,19 @@ def run_command(command: str, timeout: int = 120, env: dict | None = None) -> tu
         return str(exc), 1
 
 
-def _checkpoint_path(checkpoint_file: str | os.PathLike | None) -> Path:
+def _checkpoint_path(checkpoint_file: str | os.PathLike[str] | None) -> Path:
     if checkpoint_file:
         return Path(checkpoint_file).expanduser()
     return Path(os.environ.get("AI_CHECKPOINT_FILE", os.path.expanduser("~/.ai-cli/checkpoint.json"))).expanduser()
 
 
-def _step_dict(step: Step) -> dict:
+def _step_dict(step: Step) -> dict[str, Any]:
     return asdict(step)
 
 
 def _save_checkpoint(
     *,
-    checkpoint_file: str | os.PathLike | None,
+    checkpoint_file: str | os.PathLike[str] | None,
     goal: str,
     context: str,
     steps: list[Step],
@@ -793,7 +798,7 @@ def _save_checkpoint(
     ra.checkpoint(state, name="autopilot", checkpoint_file=path)
 
 
-def _archive_checkpoint(checkpoint_file: str | os.PathLike | None, status: str) -> str | None:
+def _archive_checkpoint(checkpoint_file: str | os.PathLike[str] | None, status: str) -> str | None:
     try:
         import recover_advanced as ra
 
@@ -802,7 +807,7 @@ def _archive_checkpoint(checkpoint_file: str | os.PathLike | None, status: str) 
         return None
 
 
-def _restore_steps(raw: list) -> list[Step]:
+def _restore_steps(raw: list[Any]) -> list[Step]:
     steps: list[Step] = []
     for item in raw or []:
         if not isinstance(item, dict):
@@ -845,7 +850,7 @@ class _RunState:
 
 
 def _restore_resume_state(
-    saved: dict, goal: str, max_steps: int, timeout: int, extra_steps: int | None, provider: str, model: str
+    saved: dict[str, Any], goal: str, max_steps: int, timeout: int, extra_steps: int | None, provider: str, model: str
 ) -> tuple[str, str, AutoResult, int, int, int, str, str]:
     """Rebuild run state from a checkpoint.
 
@@ -874,7 +879,7 @@ def _prepare_run(
     goal: str,
     max_steps: int,
     timeout: int,
-    checkpoint_file: str | os.PathLike | None,
+    checkpoint_file: str | os.PathLike[str] | None,
     resume: bool,
     extra_steps: int | None,
     provider: str,
@@ -922,9 +927,9 @@ def _verify_claim(
     result: AutoResult,
     context: str,
     session: str,
-    generate,
-    on_step,
-    save,
+    generate: Callable[..., str],
+    on_step: Callable[[Step], Any] | None,
+    save: Callable[..., None],
 ) -> tuple[str, bool]:
     """Run the read-only check behind a TASK_COMPLETE claim.
 
@@ -963,7 +968,7 @@ def _verify_claim(
     return context, True
 
 
-def _reject_premature_claim(i: int, result: AutoResult, context: str, session: str, save) -> str:
+def _reject_premature_claim(i: int, result: AutoResult, context: str, session: str, save: Callable[..., None]) -> str:
     """Record and explain a TASK_COMPLETE that arrived before anything ran."""
     audit.record(
         "plan",
@@ -994,11 +999,11 @@ def _handle_task_complete(
     result: AutoResult,
     context: str,
     session: str,
-    generate,
+    generate: Callable[..., str],
     verify: bool,
     dry_run: bool,
-    on_step,
-    save,
+    on_step: Callable[[Step], Any] | None,
+    save: Callable[..., None],
 ) -> tuple[str, str]:
     """Handle a TASK_COMPLETE claim. Returns `(new_context, action)`.
 
@@ -1030,18 +1035,18 @@ def _handle_task_complete(
 
 def run_autopilot(
     goal: str,
-    generate,
+    generate: Callable[..., str],
     max_steps: int = 12,
     timeout: int = 120,
-    on_step=None,
-    checkpoint_file: str | os.PathLike | None = None,
+    on_step: Callable[[Step], Any] | None = None,
+    checkpoint_file: str | os.PathLike[str] | None = None,
     resume: bool = False,
     extra_steps: int | None = None,
     provider: str = "local",
     model: str = "",
     dry_run: bool = False,
     assume_yes: bool = False,
-    confirmer=None,
+    confirmer: Callable[[str, str], bool] | None = None,
     verify: bool = True,
     max_time: int = 0,
 ) -> AutoResult:

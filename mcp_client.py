@@ -30,6 +30,7 @@ import subprocess
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import Any, cast
 
 MCP_CONFIG = Path(
     os.environ.get(
@@ -51,7 +52,7 @@ class UnsafeURLError(ValueError):
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Refuse redirects so validation cannot be bypassed by a 30x."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl) -> None:
+    def redirect_request(self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
         raise UnsafeURLError(f"MCP server redirected to {newurl}; redirects are not followed")
 
 
@@ -105,23 +106,23 @@ def validate_url(url: str, allow_private: bool | None = None) -> str:
     return url
 
 
-def load_config() -> dict:
+def load_config() -> dict[str, Any]:
     if not MCP_CONFIG.exists():
         return {"servers": {}}
     try:
         data = json.loads(MCP_CONFIG.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {"servers": {}}
+        return cast(dict[str, Any], data) if isinstance(data, dict) else {"servers": {}}
     except (OSError, ValueError):
         return {"servers": {}}
 
 
-def save_config(config: dict) -> str:
+def save_config(config: dict[str, Any]) -> str:
     MCP_CONFIG.parent.mkdir(parents=True, exist_ok=True)
     MCP_CONFIG.write_text(json.dumps(config, indent=2), encoding="utf-8")
     return str(MCP_CONFIG)
 
 
-def add_server(name: str, command: str = "", args: list | None = None, url: str = "") -> str:
+def add_server(name: str, command: str = "", args: list[str] | None = None, url: str = "") -> str:
     config = load_config()
     if url:
         # Validate before persisting so a bad entry cannot sit in the config
@@ -134,7 +135,7 @@ def add_server(name: str, command: str = "", args: list | None = None, url: str 
 
 
 class MCPClient:
-    def __init__(self, name: str, spec: dict, timeout: int = 60) -> None:
+    def __init__(self, name: str, spec: dict[str, Any], timeout: int = 60) -> None:
         self.name = name
         self.spec = spec
         self.timeout = timeout
@@ -144,7 +145,7 @@ class MCPClient:
         self.id += 1
         return self.id
 
-    def _transport(self, payload: dict) -> dict:
+    def _transport(self, payload: dict[str, Any]) -> dict[str, Any]:
         if "url" in self.spec:
             # Re-checked on every call: the config file can be edited by hand.
             url = validate_url(self.spec["url"])
@@ -158,7 +159,7 @@ class MCPClient:
             # No redirects: a 302 to 169.254.169.254 would defeat validate_url.
             opener = urllib.request.build_opener(_NoRedirect)
             with opener.open(req, timeout=self.timeout) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+                return cast(dict[str, Any], json.loads(resp.read().decode("utf-8")))
 
         command = self.spec.get("command", "")
         args = self.spec.get("args", [])
@@ -181,10 +182,10 @@ class MCPClient:
             except ValueError:
                 continue
             if "result" in msg or "error" in msg:
-                return msg
+                return cast(dict[str, Any], msg)
         raise RuntimeError(f"MCP server '{self.name}' returned no valid response")
 
-    def request(self, method: str, params: dict | None = None) -> dict:
+    def request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         payload = {
             "jsonrpc": "2.0",
             "id": self._next_id(),
@@ -195,20 +196,20 @@ class MCPClient:
         result = self._transport(payload)
         if "error" in result:
             raise RuntimeError(f"MCP error: {result['error']}")
-        return result.get("result", {})
+        return cast(dict[str, Any], result.get("result", {}))
 
-    def initialize(self) -> dict:
+    def initialize(self) -> dict[str, Any]:
         return self.request("initialize", {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
             "clientInfo": {"name": "ai-cli", "version": "3.7.0"},
         })
 
-    def list_tools(self) -> list:
+    def list_tools(self) -> list[Any]:
         result = self.request("tools/list")
-        return result.get("tools", [])
+        return cast(list[Any], result.get("tools", []))
 
-    def call_tool(self, name: str, arguments: dict | None = None) -> dict:
+    def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
         return self.request("tools/call", {"name": name, "arguments": arguments or {}})
 
 
@@ -219,5 +220,5 @@ def get_client(name: str) -> MCPClient:
     return MCPClient(name, servers[name])
 
 
-def list_servers() -> list:
-    return list(load_config().get("servers", {}).keys())
+def list_servers() -> list[str]:
+    return cast(list[str], list(load_config().get("servers", {}).keys()))

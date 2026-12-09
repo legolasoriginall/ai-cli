@@ -19,7 +19,9 @@ import tempfile
 import time
 import zlib
 import binascii
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, NoReturn
 
 import recover as rec
 
@@ -76,7 +78,7 @@ def _remove_tree(path: Path) -> bool:
     return not path.exists()
 
 
-def _check(checks: list[dict], name: str, fn) -> None:
+def _check(checks: list[dict[str, Any]], name: str, fn: Callable[[], Any]) -> None:
     """Run one check; append exact result; never swallow failure."""
     started = time.time()
     try:
@@ -86,14 +88,14 @@ def _check(checks: list[dict], name: str, fn) -> None:
         checks.append({"name": name, "ok": False, "error": f"{type(exc).__name__}: {exc}", "duration_seconds": time.time() - started})
 
 
-def recover_full_test(tmp_dir: str | None = None) -> dict:
+def recover_full_test(tmp_dir: str | None = None) -> dict[str, Any]:
     """Run complete isolated recovery self-test. Returns honest JSON-able report."""
     if ra is None or mcp is None:
         return {"ok": False, "error": "recover_advanced/recover_mcp_server unavailable", "checks": []}
 
     base = Path(tmp_dir or tempfile.gettempdir()).expanduser()
     base.mkdir(parents=True, exist_ok=True)
-    checks: list[dict] = []
+    checks: list[dict[str, Any]] = []
 
     # Preserve globals; restore no matter what.
     old_backup_dir = rec.BACKUP_DIR
@@ -118,11 +120,11 @@ def recover_full_test(tmp_dir: str | None = None) -> dict:
         data.mkdir(parents=True, exist_ok=True)
 
         # ---------- Cancellation + resume ----------
-        def cancellation_resume_check():
+        def cancellation_resume_check() -> dict[str, Any]:
             ckpt = sandbox / "resume-checkpoint.json"
             cancelled_ckpt = sandbox / "cancelled-checkpoint.json"
 
-            def cancelled(_prompt, system=""):
+            def cancelled(_prompt: str, system: str = "") -> NoReturn:
                 raise KeyboardInterrupt
 
             try:
@@ -136,7 +138,7 @@ def recover_full_test(tmp_dir: str | None = None) -> dict:
 
             first_calls = {"n": 0}
 
-            def first_gen(_prompt, system=""):
+            def first_gen(_prompt: str, system: str = "") -> str:
                 first_calls["n"] += 1
                 return "```bash\nprintf STEP_ONE\n```"
 
@@ -150,7 +152,7 @@ def recover_full_test(tmp_dir: str | None = None) -> dict:
 
             second_calls = {"n": 0}
 
-            def second_gen(_prompt, system=""):
+            def second_gen(_prompt: str, system: str = "") -> str:
                 second_calls["n"] += 1
                 return "TASK_COMPLETE"
 
@@ -164,7 +166,7 @@ def recover_full_test(tmp_dir: str | None = None) -> dict:
         _check(checks, "cancellation + resume", cancellation_resume_check)
 
         # ---------- Rollback ----------
-        def rollback_check():
+        def rollback_check() -> dict[str, Any]:
             target = data / "rollback.txt"
             target.write_text("original", encoding="utf-8")
             rec.protect(str(target))
@@ -197,7 +199,7 @@ def recover_full_test(tmp_dir: str | None = None) -> dict:
         _check(checks, "rollback + hash audit", rollback_check)
 
         # ---------- Retention ----------
-        def retention_check():
+        def retention_check() -> dict[str, Any]:
             target = data / "retention.txt"
             rec.BACKUP_DIR = sandbox / "retention-backups"
             for index in range(4):
@@ -220,7 +222,7 @@ def recover_full_test(tmp_dir: str | None = None) -> dict:
         _check(checks, "retention + diff + gc", retention_check)
 
         # ---------- Encrypted backup ----------
-        def encrypted_check():
+        def encrypted_check() -> dict[str, Any]:
             if not shutil.which("openssl"):
                 raise RuntimeError("openssl not available; encrypted backup cannot be verified")
             source = data / "secret.txt"
@@ -240,7 +242,7 @@ def recover_full_test(tmp_dir: str | None = None) -> dict:
         _check(checks, "encrypted backup", encrypted_check)
 
         # ---------- Hard-linked versioning ----------
-        def hardlink_check():
+        def hardlink_check() -> dict[str, Any]:
             target = data / "hardlink.txt"
             target.write_text("same content", encoding="utf-8")
             first = ra.protect_hardlinked(str(target), keep=5)
@@ -257,7 +259,7 @@ def recover_full_test(tmp_dir: str | None = None) -> dict:
         _check(checks, "hard-linked versioning", hardlink_check)
 
         # ---------- Directory restore ----------
-        def directory_check():
+        def directory_check() -> dict[str, Any]:
             directory = data / "directory"
             directory.mkdir(parents=True, exist_ok=True)
             (directory / "a.txt").write_text("A", encoding="utf-8")
@@ -277,7 +279,7 @@ def recover_full_test(tmp_dir: str | None = None) -> dict:
         _check(checks, "directory restore", directory_check)
 
         # ---------- Corrupted image ----------
-        def corrupted_image_check():
+        def corrupted_image_check() -> dict[str, Any]:
             target = data / "corrupted.png"
             original = _png_bytes()
             target.write_bytes(original)
@@ -296,14 +298,14 @@ def recover_full_test(tmp_dir: str | None = None) -> dict:
         _check(checks, "corrupted image restore", corrupted_image_check)
 
         # ---------- Optional inpainting honesty ----------
-        def inpainting_check():
+        def inpainting_check() -> dict[str, Any]:
             # Isolated image has no retained backup, forcing damaged salvage + inpainting route.
             target = sandbox / "inpaint.png"
             original = _png_bytes()
             target.write_bytes(original[: len(original) // 2])
             inpainted_output = sandbox / "inpainted.png"
 
-            def injected_inpainter(image, mask):
+            def injected_inpainter(image: Any, mask: Any) -> Any:
                 # Real callable proves honest plumbing; not claimed as HF AI output.
                 return image
 
@@ -330,23 +332,23 @@ def recover_full_test(tmp_dir: str | None = None) -> dict:
         _check(checks, "optional inpainting honesty", inpainting_check)
 
         # ---------- MCP recovery ----------
-        def mcp_check():
+        def mcp_check() -> dict[str, Any]:
             init = mcp.handle_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}})
-            assert init["result"]["protocolVersion"] == "2024-11-05", init
+            assert init is not None and init["result"]["protocolVersion"] == "2024-11-05", init
             notification = mcp.handle_request({"jsonrpc": "2.0", "method": "notifications/initialized"})
             assert notification is None, "notification got response"
             ping = mcp.handle_request({"jsonrpc": "2.0", "id": 2, "method": "ping"})
-            assert ping["result"] == {}, ping
+            assert ping is not None and ping["result"] == {}, ping
             tools = mcp.handle_request({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
-            names = {t["name"] for t in tools["result"]["tools"]}
+            assert tools is not None and (names := {t["name"] for t in tools["result"]["tools"]}) is not None, tools
             assert {"protect", "recover", "verify", "recover_report", "recover_test"}.issubset(names), names
             target = data / "mcp.txt"
             target.write_text("mcp", encoding="utf-8")
             verify_req = {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "verify", "arguments": {"path": str(target)}}}
             verified = mcp.handle_request(verify_req)
-            assert "content" in verified["result"], verified
+            assert verified is not None and "content" in verified["result"], verified
             unknown = mcp.handle_request({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "nope", "arguments": {}}})
-            assert unknown["error"]["code"] == -32602, unknown
+            assert unknown is not None and unknown["error"]["code"] == -32602, unknown
             return {"initialize": True, "notifications": True, "ping": True, "tools": True, "invalid_tool": True}
 
         _check(checks, "MCP recovery server", mcp_check)

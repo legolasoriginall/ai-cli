@@ -6,6 +6,7 @@ file tools run against a temporary project directory.
 
 import io
 import json
+from pathlib import Path
 
 import pytest
 
@@ -93,6 +94,14 @@ def test_bash_blocked_command_is_not_executed(tmp_path, monkeypatch):
     monkeypatch.setattr(code_agent, "run_command", lambda cmd: pytest.fail("should not run"))
     out = code_agent.tool_bash(make_state(tmp_path), "rm -rf /")
     assert out.startswith("blocked:")
+
+
+def test_bash_tool_runs_in_state_cwd(tmp_path):
+    # The agent's bash tool must run inside the project directory
+    # (state.cwd), not wherever the host process happens to be.
+    out = code_agent.tool_bash(make_state(tmp_path, yes=True), "pwd")
+    first_line = out.splitlines()[0].strip()
+    assert Path(first_line).resolve() == tmp_path.resolve()
 
 
 def test_run_turn_feeds_tool_result_back_to_model(tmp_path):

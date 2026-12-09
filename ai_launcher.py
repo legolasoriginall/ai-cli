@@ -8,6 +8,7 @@ The bash wrapper becomes a thin shim that calls `ai_launcher.main()`.
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 VERSION = "6.1.0"
 
@@ -79,17 +80,18 @@ def resolve_paths() -> tuple[str, str, str]:
     return str(ai_self_dir), lib_dir, engine
 
 
-def load_config(lib_dir: str) -> dict:
+def load_config(lib_dir: str) -> dict[str, Any]:
     """Load configuration from file + env vars."""
     sys.path.insert(0, lib_dir)
     try:
         from ai_config import load_config as _load_config
-        return _load_config()
+        result: dict[str, Any] = _load_config()
+        return result
     except Exception:
         return {}
 
 
-def get_config_value(config: dict, key: str, default: str = "") -> str:
+def get_config_value(config: dict[str, Any], key: str, default: str = "") -> str:
     """Get config value with proper type handling."""
     if key not in config:
         return default
@@ -99,7 +101,7 @@ def get_config_value(config: dict, key: str, default: str = "") -> str:
     return str(val)
 
 
-def build_defaults(config: dict) -> dict:
+def build_defaults(config: dict[str, Any]) -> dict[str, Any]:
     """Build the default values dict from config + env."""
     defaults = {
         "model": config.get("model", DEFAULT_MODEL),
@@ -139,7 +141,7 @@ def build_defaults(config: dict) -> dict:
     return defaults
 
 
-def parse_args(argv: list[str]) -> dict:
+def parse_args(argv: list[str]) -> dict[str, Any]:
     """
     Parse command line arguments.
     Returns dict with: mode, prompt, options, subcommands.

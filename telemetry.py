@@ -17,7 +17,8 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from collections.abc import Iterator
+from typing import Any, cast
 
 # Configuration via environment
 LOG_LEVEL = os.environ.get("AI_LOG_LEVEL", "INFO").upper()
@@ -46,7 +47,7 @@ class Logger:
     def __init__(self, name: str):
         self.name = name
 
-    def _log(self, level: str, message: str, **fields):
+    def _log(self, level: str, message: str, **fields: Any) -> None:
         if _LEVELS.get(level, 20) < _MIN_LEVEL:
             return
         record = LogRecord(
@@ -58,7 +59,7 @@ class Logger:
         )
         self._emit(record)
 
-    def _emit(self, record: LogRecord):
+    def _emit(self, record: LogRecord) -> None:
         out = sys.stderr
         if LOG_FILE:
             try:
@@ -81,16 +82,16 @@ class Logger:
             if out is not sys.stderr:
                 out.close()
 
-    def debug(self, message: str, **fields):
+    def debug(self, message: str, **fields: Any) -> None:
         self._log("DEBUG", message, **fields)
 
-    def info(self, message: str, **fields):
+    def info(self, message: str, **fields: Any) -> None:
         self._log("INFO", message, **fields)
 
-    def warning(self, message: str, **fields):
+    def warning(self, message: str, **fields: Any) -> None:
         self._log("WARNING", message, **fields)
 
-    def error(self, message: str, **fields):
+    def error(self, message: str, **fields: Any) -> None:
         self._log("ERROR", message, **fields)
 
 
@@ -104,7 +105,7 @@ def get_logger(name: str) -> Logger:
 
 
 # Metrics (counters + histograms)
-def record_metric(name: str, value: float = 1, attributes: dict[str, str] | None = None):
+def record_metric(name: str, value: float = 1, attributes: dict[str, str] | None = None) -> None:
     """Record a metric. Counters auto-increment, histograms collect values."""
     key = name
     if attributes:
@@ -116,7 +117,7 @@ def record_metric(name: str, value: float = 1, attributes: dict[str, str] | None
             _histograms.setdefault(key, []).append(value)
 
 
-def get_metrics() -> dict:
+def get_metrics() -> dict[str, Any]:
     """Return current metrics snapshot."""
     with _lock:
         return {
@@ -126,14 +127,14 @@ def get_metrics() -> dict:
         }
 
 
-def reset_metrics():
+def reset_metrics() -> None:
     with _lock:
         _counters.clear()
         _histograms.clear()
 
 
 @contextmanager
-def timed(name: str, attributes: dict[str, str] | None = None):
+def timed(name: str, attributes: dict[str, str] | None = None) -> Iterator[None]:
     """Context manager to record duration histogram."""
     start = time.perf_counter()
     try:
@@ -144,11 +145,11 @@ def timed(name: str, attributes: dict[str, str] | None = None):
 
 
 # Convenience: instrumented subprocess
-def run_logged(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
+def run_logged(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
     """Run subprocess with structured logging."""
     log = get_logger("subprocess")
     log.debug("running command", cmd=cmd)
     with timed("subprocess.duration_ms", {"cmd": cmd[0]}):
-        return subprocess.run(cmd, **kwargs)
+        return cast(subprocess.CompletedProcess[str], subprocess.run(cmd, **kwargs))
 
 

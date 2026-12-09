@@ -34,7 +34,8 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Any, Callable, cast
 
 import audit
 import permissions
@@ -257,7 +258,7 @@ COLOR = {
     "enabled": bool(os.environ.get("AI_COLOR"))
     and not os.environ.get("NO_COLOR"),
 }
-JOBS: dict[str, dict] = {}
+JOBS: dict[str, dict[str, Any]] = {}
 JOB_DIR = Path(tempfile.gettempdir()) / "ai-cli-jobs"
 _BLOCK = re.compile(r"```([A-Za-z_][A-Za-z0-9_]*)[ \t]*\r?\n(.*?)```", re.DOTALL)
 MAX_OUTPUT = 4000
@@ -299,7 +300,7 @@ class State:
     short: bool = False
     todo: str = ""
     last_goal: str = ""
-    hooks: dict | None = None
+    hooks: dict[str, Any] | None = None
     auto_poke: bool = False
     pokes: int = 0
     ledger: evidence.Ledger | None = None
@@ -309,13 +310,13 @@ class State:
 class Emitter:
     """Collect (and optionally stream) machine-readable agent events."""
 
-    def __init__(self, fmt: str, output):
+    def __init__(self, fmt: str, output: Callable[[str], None]) -> None:
         self.fmt = fmt
         self.output = output
-        self.events: list[dict] = []
+        self.events: list[dict[str, Any]] = []
         self.had_error = False
 
-    def emit(self, kind: str, **data) -> None:
+    def emit(self, kind: str, **data: Any) -> None:
         event = {"type": kind, **data}
         self.events.append(event)
         if kind == "error":
@@ -390,7 +391,7 @@ def tool_list(state: State, body: str) -> str:
     return "\n".join(f"{'d' if e.is_dir() else 'f'}  {e.name}" for e in entries[:MAX_LINES])
 
 
-def iter_files(path: Path):
+def iter_files(path: Path) -> Iterator[Path]:
     """Walk a file or directory, skipping caches, venvs and huge files."""
     if path.is_file():
         yield path
@@ -467,7 +468,8 @@ def safe_url(raw: str) -> bool:
 class GuardedRedirect(urllib.request.HTTPRedirectHandler):
     """Re-apply the SSRF check after every redirect."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(self, req: urllib.request.Request, fp: Any, code: int, msg: str,
+                         headers: Any, newurl: str) -> urllib.request.Request | None:
         if not safe_url(newurl):
             raise ValueError("redirect to a blocked address")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -483,7 +485,7 @@ def fetch_text(url: str, timeout: int = 10) -> str:
             url, headers={"User-Agent": "ai-cli code agent/1.0"}
         )
         with opener.open(request, timeout=timeout) as response:
-            data = response.read(MAX_FETCH)
+            data: bytes = response.read(MAX_FETCH)
             charset = response.headers.get_content_charset() or "utf-8"
     except (urllib.error.URLError, OSError, ValueError) as exc:
         raise ValueError(f"fetch failed: {exc}") from exc
@@ -721,7 +723,7 @@ def tool_bash(state: State, command: str) -> str:
     if not decision.allowed:
         audit.record("blocked", command, ok=False, meta={"reason": decision.reason, "source": "code"})
         return f"blocked: {decision.reason}"
-    output, code = run_command(command)
+    output, code = run_command(command, cwd=str(state.cwd))
     audit.record("shell", command, ok=(code == 0), meta={"exit": code, "source": "code"})
     return f"{output}\n[exit {code}]" if output else f"[exit {code}]"
 
@@ -837,7 +839,7 @@ def execute(state: State, call: ToolCall) -> str:
     return "error: unknown tool"
 
 
-def show_call(output, call: ToolCall) -> None:
+def show_call(output: Callable[[str], None], call: ToolCall) -> None:
     label = {
         "read": "Read", "list": "List", "grep": "Grep",
         "webfetch": "Fetch", "websearch": "WebSearch",
@@ -853,7 +855,7 @@ def show_call(output, call: ToolCall) -> None:
     output(f"  {paint('●', ansi)} {name}({detail[:100]})")
 
 
-def show_result(output, text: str) -> None:
+def show_result(output: Callable[[str], None], text: str) -> None:
     lines = text.splitlines()
     for line in lines[:40]:
         output("    " + line)
@@ -861,7 +863,7 @@ def show_result(output, text: str) -> None:
         output(f"    ... {len(lines) - 40} more lines")
 
 
-def ask(state: State, generate, prompt: str, system: str = "") -> str:
+def ask(state: State, generate: Callable[[dict[str, Any]], str], prompt: str, system: str = "") -> str:
     payload = {
         "prompt": prompt,
         "system": system or (CODE_SYSTEM_SHORT if state.short else CODE_SYSTEM),
@@ -878,7 +880,7 @@ def ask(state: State, generate, prompt: str, system: str = "") -> str:
     return generate(payload)
 
 
-def show_diff(state: State, output) -> None:
+def show_diff(state: State, output: Callable[[str], None]) -> None:
     """Read-only diff review; never modifies the project or asks for approval."""
     import shlex
 
@@ -892,7 +894,7 @@ def show_diff(state: State, output) -> None:
             show_result(output, text)
 
 
-def cli_tool(state: State, output, command: str, inject: bool = True) -> None:
+def cli_tool(state: State, output: Callable[[str], None], command: str, inject: bool = True) -> None:
     """Run an existing ai command through the same safety gate as model tools."""
     result = tool_bash(state, command)
     show_result(output, result)
@@ -966,7 +968,7 @@ def trim_context(parts: list[str], budget: int) -> list[str]:
     return [project] + list(reversed(kept)) + [task]
 
 
-def persist(state: State, output=None) -> "Path":
+def persist(state: State, output: Callable[[str], None] | None = None) -> "Path":
     """Save the session continuously, not only when the REPL exits."""
     saved = save_session(
         state.session, state.history,
@@ -996,7 +998,7 @@ def _unfinished(prose: str) -> bool:
     return False
 
 
-def fire_hook(state: State, name: str, emit, context: str = "") -> bool:
+def fire_hook(state: State, name: str, emit: Callable[..., None] | None, context: str = "") -> bool:
     """Run a lifecycle hook; return True when a pre_tool gate blocks the call."""
     if not state.hooks:
         return False
@@ -1011,10 +1013,12 @@ def fire_hook(state: State, name: str, emit, context: str = "") -> bool:
     if emit:
         emit("hook", hook=name, ok=result["ok"], blocked=result["blocked"],
              output=result["output"])
-    return result["blocked"]
+    return cast(bool, result["blocked"])
 
 
-def run_turn(state: State, generate, goal: str, output, max_iter: int, emit=None) -> None:
+def run_turn(state: State, generate: Callable[[dict[str, Any]], str], goal: str,
+             output: Callable[[str], None], max_iter: int,
+             emit: Callable[..., None] | None = None) -> None:
     """One agentic turn: alternate model replies and tool results."""
     state.last_goal = goal
     state.pokes = 0
@@ -1060,7 +1064,8 @@ def run_turn(state: State, generate, goal: str, output, max_iter: int, emit=None
                 return
 
 
-def run_one_call(state: State, call: ToolCall, output, emit) -> str:
+def run_one_call(state: State, call: ToolCall, output: Callable[[str], None],
+                 emit: Callable[..., None] | None) -> str:
     """Execute one tool call around its pre/post hooks; return its result."""
     show_call(output, call)
     if fire_hook(state, "pre_tool", emit, call_target(call)):
@@ -1093,7 +1098,7 @@ def track_outcome(state: State, call: ToolCall, result: str) -> None:
         state.guard.observe(f"{call.kind}:{call_target(call)}", ok)
 
 
-def show_skills(arg: str, state: State, output) -> None:
+def show_skills(arg: str, state: State, output: Callable[[str], None]) -> None:
     try:
         import skills
     except ImportError:
@@ -1113,7 +1118,7 @@ def show_skills(arg: str, state: State, output) -> None:
     output(f"  Loaded skill '{skill.name}' into context ({len(body)} chars).")
 
 
-def show_memory(arg: str, state: State, output) -> None:
+def show_memory(arg: str, state: State, output: Callable[[str], None]) -> None:
     try:
         import memory
     except ImportError:
@@ -1134,7 +1139,7 @@ def show_memory(arg: str, state: State, output) -> None:
         state.context += "\n" + context
 
 
-def slash_session_search(rest: str, state: State, output) -> None:
+def slash_session_search(rest: str, state: State, output: Callable[[str], None]) -> None:
     if not rest.strip():
         output("  Usage: /session-search <query>")
         return
@@ -1143,7 +1148,7 @@ def slash_session_search(rest: str, state: State, output) -> None:
     state.context += f"\n[session search: {rest.strip()}]\n{result[:MAX_OUTPUT]}\n"
 
 
-def slash_websearch(rest: str, state: State, output) -> None:
+def slash_websearch(rest: str, state: State, output: Callable[[str], None]) -> None:
     if not rest.strip():
         output("  Usage: /websearch <query>")
         return
@@ -1156,7 +1161,7 @@ def slash_websearch(rest: str, state: State, output) -> None:
     state.context += f"\n[web search: {rest.strip()}]\n{result[:MAX_OUTPUT]}\n"
 
 
-def slash_extras(cmd: str, rest: str, state: State, output) -> bool:
+def slash_extras(cmd: str, rest: str, state: State, output: Callable[[str], None]) -> bool:
     if cmd == "/theme":
         choice = rest.strip().lower()
         if choice in ("color", "on"):
@@ -1218,7 +1223,7 @@ def slash_extras(cmd: str, rest: str, state: State, output) -> bool:
     return False
 
 
-def slash_view(cmd: str, rest: str, state: State, output) -> bool:
+def slash_view(cmd: str, rest: str, state: State, output: Callable[[str], None]) -> bool:
     """Handle read-only / informational slash commands."""
     arg = rest.split()[0] if rest.split() else ""
     if slash_extras(cmd, rest, state, output):
@@ -1267,7 +1272,8 @@ def slash_view(cmd: str, rest: str, state: State, output) -> bool:
     return True
 
 
-def make_plan(state: State, generate, goal: str, output) -> None:
+def make_plan(state: State, generate: Callable[[dict[str, Any]], str], goal: str,
+              output: Callable[[str], None]) -> None:
     """AlphaCode step 3: produce a short checkable plan and keep it in context."""
     system = "Reply with a short numbered plan of at most 6 steps. No tool blocks."
     try:
@@ -1279,7 +1285,8 @@ def make_plan(state: State, generate, goal: str, output) -> None:
     output("  Plan loaded into context:\n" + plan[:1000])
 
 
-def self_review(state: State, generate, output) -> None:
+def self_review(state: State, generate: Callable[[dict[str, Any]], str] | None,
+                output: Callable[[str], None]) -> None:
     """AlphaCode self-review: run git diff, ask the model to critique it."""
     if not generate:
         output("  /review needs a model in this context.")
@@ -1303,7 +1310,8 @@ def self_review(state: State, generate, output) -> None:
     output("  Self-review loaded into context:\n" + verdict[:1000])
 
 
-def slash_model(cmd: str, rest: str, state: State, output, generate) -> bool:
+def slash_model(cmd: str, rest: str, state: State, output: Callable[[str], None],
+                generate: Callable[[dict[str, Any]], str] | None) -> bool:
     """Slash commands that need a live model call."""
     if cmd == "/review":
         self_review(state, generate, output)
@@ -1342,7 +1350,8 @@ def slash_model(cmd: str, rest: str, state: State, output, generate) -> bool:
     return False
 
 
-def apply_slash(line: str, state: State, output, generate=None) -> str:
+def apply_slash(line: str, state: State, output: Callable[[str], None],
+                generate: Callable[[dict[str, Any]], str] | None = None) -> str:
     """Handle a slash command. Returns 'exit' to quit, 'ok' when handled."""
     parts = line.split()
     cmd = parts[0].lower() if parts else ""
@@ -1402,9 +1411,9 @@ def banner(state: State) -> None:
     print(output_banner)
 
 
-def build_generator(helper: str, python: str):
+def build_generator(helper: str, python: str) -> Callable[[dict[str, Any]], str]:
     """Return a generate(payload) callable backed by ai_helper.py generate."""
-    def generate(payload: dict) -> str:
+    def generate(payload: dict[str, Any]) -> str:
         result = subprocess.run(
             [python, helper, "generate", json.dumps(payload, ensure_ascii=False)],
             capture_output=True,
@@ -1416,7 +1425,7 @@ def build_generator(helper: str, python: str):
     return generate
 
 
-def load_resume(state: State, resume: str, output) -> None:
+def load_resume(state: State, resume: str, output: Callable[[str], None]) -> None:
     """Load a saved session into the state, or say it was not found."""
     if not resume:
         return
@@ -1440,7 +1449,8 @@ def load_resume(state: State, resume: str, output) -> None:
     state.short = bool(meta.get("short", state.short))
 
 
-def repl(state: State, generate, output, max_iter: int, read, emit) -> None:
+def repl(state: State, generate: Callable[[dict[str, Any]], str], output: Callable[[str], None],
+         max_iter: int, read: Callable[[str], str], emit: Callable[..., None] | None) -> None:
     """Interactive loop; shared by plain and machine-readable modes."""
     while True:
         try:
@@ -1458,13 +1468,13 @@ def repl(state: State, generate, output, max_iter: int, read, emit) -> None:
         persist(state, output)
 
 
-def load_agent_config() -> tuple[dict, bool]:
+def load_agent_config() -> tuple[dict[str, Any], bool]:
     """Load lifecycle hooks and the auto_poke feature flag from config.
 
     Both default to off/empty, so an unconfigured install behaves exactly as
     before. Any config read error is non-fatal.
     """
-    hooks: dict = {}
+    hooks: dict[str, Any] = {}
     auto_poke = False
     try:
         import hooks as hooks_mod
@@ -1483,15 +1493,15 @@ def load_agent_config() -> tuple[dict, bool]:
 
 
 def run_code_agent(
-    generate,
+    generate: Callable[[dict[str, Any]], str],
     *,
     task: str = "",
     model: str = "",
     provider: str = "",
     yes: bool = False,
     max_iter: int = 12,
-    input_fn=None,
-    output=print,
+    input_fn: Callable[[str], str] | None = None,
+    output: Callable[[str], None] = print,
     interactive: bool | None = None,
     cwd: Path | None = None,
     resume: str = "",

@@ -4,6 +4,7 @@ import json
 import os
 import urllib.error
 import urllib.request
+from typing import Any, cast
 
 import server_auth
 
@@ -11,7 +12,7 @@ DEFAULT_URL = "http://127.0.0.1:8787"
 TIMEOUT = 600
 
 
-def _auth_headers() -> dict:
+def _auth_headers() -> dict[str, str]:
     """Bearer token for the server, when one has been issued."""
     token = server_auth.read_existing()
     return {"Authorization": f"Bearer {token}"} if token else {}
@@ -36,11 +37,11 @@ def server_url() -> str:
     return f"http://127.0.0.1:{port}"
 
 
-def health(timeout: float = 2.0) -> dict | None:
+def health(timeout: float = 2.0) -> dict[str, Any] | None:
     """Return the /health payload, or None when the server is unreachable."""
     try:
         with urllib.request.urlopen(_request("/health"), timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            return cast(dict[str, Any], json.loads(resp.read().decode("utf-8")))
     except (urllib.error.URLError, OSError, ValueError):
         return None
 
@@ -56,7 +57,7 @@ def is_ready(timeout: float = 2.0) -> bool:
     return data is not None and data.get("status") == "ok"
 
 
-def generate(payload: dict) -> str:
+def generate(payload: dict[str, Any]) -> str:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     request = _request("/generate", data=body, method="POST")
     try:
@@ -71,7 +72,7 @@ def generate(payload: dict) -> str:
         raise RuntimeError(f"server error {exc.code}: {message[:300]}") from None
     if "error" in data:
         raise RuntimeError(data["error"])
-    return data.get("generated_text", "")
+    return cast(str, data.get("generated_text", ""))
 
 
 def shutdown() -> bool:
