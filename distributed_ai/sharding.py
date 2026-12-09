@@ -86,6 +86,8 @@ class ModelRegistry:
             for shard in self.node_shards[node_id]:
                 if shard.model_id in self.models:
                     self.models[shard.model_id]["nodes"].pop(node_id, None)
+                    if not self.models[shard.model_id]["nodes"]:
+                        del self.models[shard.model_id]
             del self.node_shards[node_id]
 
     def get_shard_locations(self, model_id: str) -> Dict[int, List[str]]:

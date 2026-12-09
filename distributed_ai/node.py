@@ -12,7 +12,10 @@ from typing import List
 from .network import P2PNetwork, NodeRole
 from .sharding import ModelRegistry
 from .coordinator import InferenceCoordinator
-from .web_ui import WebUI
+try:
+    from .web_ui import WebUI
+except ImportError:  # pragma: no cover - optional dep
+    WebUI = None  # type: ignore[assignment,misc]
 from .network import NodeInfo, ModelShard
 
 logger = logging.getLogger(__name__)

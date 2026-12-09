@@ -7,22 +7,60 @@ import asyncio
 import logging
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Any, AsyncGenerator
 from contextlib import asynccontextmanager
 
-import torch
-from transformers import (
-    AutoModelForCausalLM,
-    AutoTokenizer,
-    PreTrainedModel,
-    PreTrainedTokenizer,
-    TextIteratorStreamer,
-)
+try:
+    import torch
+    import torch.nn as nn
+    from transformers import (
+        AutoModelForCausalLM,
+        AutoTokenizer,
+        PreTrainedModel,
+        PreTrainedTokenizer,
+        TextIteratorStreamer,
+    )
+    HAS_TORCH = True
+except ImportError:  # pragma: no cover - optional runtime dep
+    torch = None  # type: ignore[assignment]
+    nn = None  # type: ignore[assignment]
+    AutoModelForCausalLM = None  # type: ignore[assignment,misc]
+    AutoTokenizer = None  # type: ignore[assignment,misc]
+    PreTrainedModel = None  # type: ignore[assignment,misc]
+    PreTrainedTokenizer = None  # type: ignore[assignment,misc]
+    TextIteratorStreamer = None  # type: ignore[assignment,misc]
+    HAS_TORCH = False
 from threading import Thread
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class InferenceRequest:
+    request_id: str
+    model_id: str
+    prompt: str
+    params: dict = field(default_factory=dict)
+    requester_id: str = ""
+    timestamp: float = 0.0
+    max_tokens: int = 256
+    temperature: float = 0.7
+    top_p: float = 0.9
+    stream: bool = False
+
+
+@dataclass
+class InferenceResponse:
+    request_id: str
+    model_id: str = ""
+    text: str = ""
+    tokens_generated: int = 0
+    latency_ms: float = 0.0
+    nodes_involved: List[str] = field(default_factory=list)
+    success: bool = False
+    error: Optional[str] = None
 
 
 @dataclass
@@ -379,7 +417,7 @@ class PipelineParallelModel:
         self.num_stages = num_stages
         self.stages = self._split_model()
 
-    def _split_model(self) -> List[nn.Module]:
+    def _split_model(self) -> List[Any]:
         """Split model into pipeline stages"""
         # Get all transformer layers
         if hasattr(self.model, 'transformer'):
@@ -410,5 +448,4 @@ class PipelineParallelModel:
         return hidden_states
 
 
-import torch.nn as nn
 from typing import Optional

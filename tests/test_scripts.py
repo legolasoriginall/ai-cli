@@ -94,7 +94,7 @@ def test_linux_agent_uses_full_token_budget() -> None:
 
     block = _function_block(text, "run_linux_agent")
     assert '"$LINUX_MAX_TOKENS"' in block
-    assert not re.search(r'run_agent_loop[^\\n]*\\b\\d{3,}\\b', block), (
+    assert not re.search(r'run_agent_loop[^\n]*\b\d{3,}\b', block), (
         "ai linux must not use a hard-coded token budget"
     )
 

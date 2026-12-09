@@ -79,12 +79,13 @@ def test_code_agent_grep_tool(tmp_path):
     (tmp_path / "c.txt").write_text("no imports here\n")
 
     call_log = []
+    _calls = {"n": 0}
 
     def mock_generate(payload: dict) -> str:
         prompt = payload.get("prompt", "")
         call_log.append(payload.get("prompt", "")[:100])
-
-        if "import" in prompt.lower():
+        _calls["n"] += 1
+        if _calls["n"] == 1:
             return '''```grep
 import
 ```'''

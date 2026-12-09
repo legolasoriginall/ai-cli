@@ -1,5 +1,4 @@
-"""
-Distributed AI Network - Tor-like P2P AI Inference Network
+"""Distributed AI Network - Tor-like P2P AI Inference Network
 
 A decentralized AI inference network that:
 - Runs without central servers
@@ -9,285 +8,51 @@ A decentralized AI inference network that:
 - Works on consumer hardware
 """
 
-from .network import P2PNetwork, NodeRole, NodeInfo, ModelShard
-from .sharding import ModelSharder, ModelRegistry
-from .coordinator import InferenceCoordinator, InferenceRequest, InferenceResponse
-from .inference import (
-    ShardInferenceEngine,
-    ModelManager,
-    ShardConfig,
-    InferenceResult,
-    PipelineParallelModel,
-)
-from .encryption import (
-    KeyManager,
-    ModelEncryptor,
-    SecureInferenceChannel,
-    EncryptedModelStore,
-    EncryptionKey,
-    EncryptedData,
-    generate_secure_token,
-    hash_password,
-    verify_password,
-)
-from .incentives import (
-    TokenEconomy,
-    IncentiveManager,
-    Transaction,
-    TransactionType,
-    Block,
-    Account,
-    generate_keypair,
-    sign_transaction,
-    verify_transaction,
-)
-from .federated import (
-    FederatedServer,
-    FederatedClient,
-    FederatedLearningManager,
-    FederatedConfig,
-    FederatedAlgorithm,
-    AggregationStrategy,
-    ClientUpdate,
-    FederatedRound,
-    FedAvg,
-    FedProx,
-    SCAFFOLD,
-    compute_model_similarity,
-    compute_gradient_diversity,
-    save_federated_checkpoint,
-    load_federated_checkpoint,
-)
-from .marketplace import (
-    ModelCategory,
-    ModelFormat,
-    LicenseType,
-    ModelMetadata,
-    ModelReview,
-    PurchaseRecord,
-    ModelSubscription,
-    ModelMarketplace,
-    MarketplaceSmartContract,
-    MarketplaceAPI,
-)
-from .encryption import (
-    KeyManager,
-    ModelEncryptor,
-    SecureInferenceChannel,
-    EncryptedModelStore,
-    EncryptionKey,
-    EncryptedData,
-    generate_secure_token,
-    hash_password,
-    verify_password,
-)
-from .incentives import (
-    TokenEconomy,
-    IncentiveManager,
-    Transaction,
-    TransactionType,
-    Block,
-    Account,
-    generate_keypair,
-    sign_transaction,
-    verify_transaction,
-)
-from .marketplace import (
-    ModelCategory,
-    ModelFormat,
-    LicenseType,
-    ModelMetadata,
-    ModelReview,
-    PurchaseRecord,
-    ModelSubscription,
-    ModelMarketplace,
-    MarketplaceSmartContract,
-    MarketplaceAPI,
-)
-from .webrtc import WebRTCSignalingServer, WebRTCSignal, WebRTCPeer, SignalingMessageType
-from .pwa import PWAConfig, PWAManager, PWAServer, generate_pwa_html
-from .observability import (
-    LogLevel,
-    MetricType,
-    Metric,
-    TraceSpan,
-    HealthCheck,
-    MetricsCollector,
-    StructuredLogger,
-    Tracer,
-    HealthChecker,
-    ObservabilityManager,
-    instrument_async,
-    instrument_sync,
-    get_observability,
-    init_observability,
-    get_logger,
-    get_tracer,
-    get_metrics,
-    record_metric,
-    trace,
-)
-from .webrtc import WebRTCSignalingServer, WebRTCSignal, WebRTCPeer, SignalingMessageType
-from .pwa import PWAConfig, PWAManager, PWAServer, generate_pwa_html
-from .web_ui import WebUI
-from .node import DistributedAI
-from .sdk import (
-    DistributedAIConfig,
-    InferenceOptions,
-    InferenceResult,
-    ModelInfo,
-    DistributedAIClient,
-    DistributedAISyncClient,
-    quick_infer,
-    infer_sync,
-    stream_infer,
-    create_client,
-    create_sync_client,
-)
-from .multimodal import (
-    ModalityType,
-    ImageFormat,
-    AudioFormat,
-    VideoFormat,
-    MediaFile,
-    MultiModalInput,
-    MultiModalResult,
-    MediaProcessor,
-    MultiModalInferenceEngine,
-    MultiModalClient,
-    quick_multimodal_infer,
-    infer_multimodal_sync,
-    download_image,
-    encode_image_base64,
-    decode_image_base64,
-    transcribe_audio,
-    generate_speech,
-    generate_image,
-)
-from .contracts import (
-    ModelMarketplace,
-    MockERC20,
-    MarketplaceSmartContract,
-)
-
 __version__ = "0.1.0"
-__all__ = [
-    "P2PNetwork",
-    "NodeRole",
-    "NodeInfo",
-    "ModelShard",
-    "ModelSharder",
-    "ModelRegistry",
-    "InferenceCoordinator",
-    "InferenceRequest",
-    "InferenceResponse",
-    "ShardInferenceEngine",
-    "ModelManager",
-    "ShardConfig",
-    "InferenceResult",
-    "PipelineParallelModel",
-    "KeyManager",
-    "ModelEncryptor",
-    "SecureInferenceChannel",
-    "EncryptedModelStore",
-    "EncryptionKey",
-    "EncryptedData",
-    "generate_secure_token",
-    "hash_password",
-    "verify_password",
-    "TokenEconomy",
-    "IncentiveManager",
-    "Transaction",
-    "TransactionType",
-    "Block",
-    "Account",
-    "generate_keypair",
-    "sign_transaction",
-    "verify_transaction",
-    "ModelCategory",
-    "ModelFormat",
-    "LicenseType",
-    "ModelMetadata",
-    "ModelReview",
-    "PurchaseRecord",
-    "ModelSubscription",
-    "ModelMarketplace",
-    "MarketplaceSmartContract",
-    "MarketplaceAPI",
-    "WebRTCSignalingServer",
-    "WebRTCSignal",
-    "WebRTCPeer",
-    "SignalingMessageType",
-    "PWAConfig",
-    "PWAManager",
-    "PWAServer",
-    "generate_pwa_html",
-    "FederatedServer",
-    "FederatedClient",
-    "FederatedLearningManager",
-    "FederatedConfig",
-    "FederatedAlgorithm",
-    "AggregationStrategy",
-    "ClientUpdate",
-    "FederatedRound",
-    "FedAvg",
-    "FedProx",
-    "SCAFFOLD",
-    "compute_model_similarity",
-    "compute_gradient_diversity",
-    "save_federated_checkpoint",
-    "load_federated_checkpoint",
-    "LogLevel",
-    "MetricType",
-    "Metric",
-    "TraceSpan",
-    "HealthCheck",
-    "MetricsCollector",
-    "StructuredLogger",
-    "Tracer",
-    "HealthChecker",
-    "ObservabilityManager",
-    "instrument_async",
-    "instrument_sync",
-    "get_observability",
-    "init_observability",
-    "get_logger",
-    "get_tracer",
-    "get_metrics",
-    "record_metric",
-    "trace",
-    "DistributedAIConfig",
-    "InferenceOptions",
-    "InferenceResult",
-    "ModelInfo",
-    "DistributedAIClient",
-    "DistributedAISyncClient",
-    "quick_infer",
-    "infer_sync",
-    "stream_infer",
-    "create_client",
-    "create_sync_client",
-    "ModalityType",
-    "ImageFormat",
-    "AudioFormat",
-    "VideoFormat",
-    "MediaFile",
-    "MultiModalInput",
-    "MultiModalResult",
-    "MediaProcessor",
-    "MultiModalInferenceEngine",
-    "MultiModalClient",
-    "quick_multimodal_infer",
-    "infer_multimodal_sync",
-    "download_image",
-    "encode_image_base64",
-    "decode_image_base64",
-    "transcribe_audio",
-    "generate_speech",
-    "generate_image",
-    "ModelMarketplace",
-    "MockERC20",
-    "MarketplaceSmartContract",
-    "WebUI",
-    "DistributedAI",
-]
+
+# Lazy import map: name -> (module, attribute). Modules are imported on first
+# access so optional heavy dependencies (torch, cryptography, aiohttp, ...)
+# do not break ``import distributed_ai`` on minimal installs.
+_LAZY = {
+    "P2PNetwork": (".network", "P2PNetwork"),
+    "NodeRole": (".network", "NodeRole"),
+    "NodeInfo": (".network", "NodeInfo"),
+    "ModelShard": (".network", "ModelShard"),
+    "ModelSharder": (".sharding", "ModelSharder"),
+    "ModelRegistry": (".sharding", "ModelRegistry"),
+    "InferenceCoordinator": (".coordinator", "InferenceCoordinator"),
+    "InferenceRequest": (".inference", "InferenceRequest"),
+    "InferenceResponse": (".inference", "InferenceResponse"),
+    "ShardInferenceEngine": (".inference", "ShardInferenceEngine"),
+    "ModelManager": (".inference", "ModelManager"),
+    "ShardConfig": (".inference", "ShardConfig"),
+    "InferenceResult": (".sdk", "InferenceResult"),
+    "PipelineParallelModel": (".inference", "PipelineParallelModel"),
+    "WebUI": (".web_ui", "WebUI"),
+    "DistributedAI": (".node", "DistributedAI"),
+}
+
+_cache = {}
+
+
+def __getattr__(name):
+    if name in _cache:
+        return _cache[name]
+    if name in _LAZY:
+        import importlib
+        module_name, attr = _LAZY[name]
+        module = importlib.import_module(module_name, __name__)
+        value = getattr(module, attr)
+        _cache[name] = value
+        return value
+    # Allow submodule access (e.g. distributed_ai.node) for patching/tests.
+    try:
+        import importlib
+        module = importlib.import_module(f".{name}", __name__)
+        _cache[name] = module
+        return module
+    except ImportError:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+__all__ = list(_LAZY.keys())

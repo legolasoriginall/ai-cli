@@ -35,13 +35,6 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-# Optional readline for history/autocomplete
-try:
-    import readline  # noqa: F401
-    HAVE_READLINE = True
-except ImportError:
-    HAVE_READLINE = False
-
 import audit
 import permissions
 import recover
@@ -662,11 +655,15 @@ def tool_bg(state: State, body: str) -> str:
     JOB_DIR.mkdir(parents=True, exist_ok=True)
     job_id = f"job{len(JOBS) + 1}"
     log = JOB_DIR / f"{job_id}.log"
-    with log.open("wb") as handle:
+    handle = log.open("wb")
+    try:
         process = subprocess.Popen(
             shlex.split(command), stdout=handle,
             stderr=subprocess.STDOUT, cwd=state.cwd,
         )
+    except OSError as exc:
+        handle.close()
+        raise ValueError(f"bg failed: {exc}") from exc
     JOBS[job_id] = {"command": command, "process": process, "log": log}
     audit.record("shell", command, ok=True, meta={"source": "code-bg", "job": job_id})
     return f"Started {job_id}: {command} (inspect with /jobs or jobs tool)"
@@ -948,7 +945,6 @@ def trim_context(parts: list[str], budget: int) -> list[str]:
     project, task = parts[0], parts[-1]
     total = len(project) + len(task)
     if total > budget:
-        # Task must fit; trim project if needed.
         project = project[: max(0, budget - len(task) - 20)] + "..."
         total = len(project) + len(task)
     kept = []
@@ -1395,7 +1391,6 @@ def build_generator(helper: str, python: str):
             [python, helper, "generate", json.dumps(payload, ensure_ascii=False)],
             capture_output=True,
             text=True,
-            timeout=120,
         )
         if result.returncode != 0 or not result.stdout.strip():
             raise RuntimeError(result.stderr.strip() or "model returned no answer")
@@ -1427,54 +1422,8 @@ def load_resume(state: State, resume: str, output) -> None:
     state.short = bool(meta.get("short", state.short))
 
 
-def _setup_readline(state: State) -> None:
-    """Configure readline for history, autocomplete, and search."""
-    if not HAVE_READLINE:
-        return
-    try:
-        hist_file = Path(state.cwd) / ".ai_code_history"
-        if hist_file.exists():
-            readline.read_history_file(str(hist_file))
-        readline.set_history_length(1000)
-
-        # Autocomplete for slash commands and tools
-        def completer(text, state_idx):
-            if not text.startswith("/"):
-                return None
-            options = [c for c in SLASH_COMMANDS if c.startswith(text)]
-            if state_idx < len(options):
-                return options[state_idx]
-            return None
-
-        readline.set_completer(completer)
-        readline.parse_and_bind("tab: complete")
-        readline.parse_and_bind('"\\C-r": reverse-search-history')
-        readline.parse_and_bind('"\\C-s": forward-search-history')
-
-        def save_history():
-            try:
-                readline.write_history_file(str(Path(state.cwd) / ".ai_code_history"))
-            except OSError:
-                pass
-
-        import atexit
-        atexit.register(save_history)
-    except Exception:
-        pass
-
-
-SLASH_COMMANDS = [
-    "/help", "/exit", "/quit", "/diff", "/compact", "/clear", "/short",
-    "/skills", "/memory", "/todo", "/swarm", "/doctor", "/models",
-    "/sessions", "/session-search", "/mcp", "/websearch", "/plugins",
-    "/review", "/plan", "/initiative", "/poke", "/autopoke", "/theme",
-    "/hooks", "/model", "/provider", "/cwd", "/yes", "/grant", "/resume",
-]
-
-
 def repl(state: State, generate, output, max_iter: int, read, emit) -> None:
     """Interactive loop; shared by plain and machine-readable modes."""
-    _setup_readline(state)
     while True:
         try:
             line = read("❯ ").strip()
