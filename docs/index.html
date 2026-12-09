@@ -40,7 +40,7 @@
     <div class="card"><h2>local</h2><p>بدون کلید API، بدون ثبت‌نام، بدون ارسال داده به بیرون. مدل‌های Hugging Face محلی.</p></div>
     <div class="card"><h2>ابری رایگان</h2><p>opencode و blockrun: مدل‌های رایگان با failover خودکار.</p></div>
     <div class="card"><h2>امن</h2><p>gate مجوزها، audit log، backup خودکار، redaction secretها.</p></div>
-    <div class="card"><h2>P2P</h2><p>ابر هوش مصنوعی رایگان به سبک Tor: <code>ai node</code>.</p></div>
+    <div class="card"><h2>P2P / Free AI Cloud</h2><p>ابر هوش مصنوعی رایگان به سبک Tor: هر نود یک endpoint رایگان است و می‌تواند به شبکهٔ P2P بپیوندد.</p></div>
   </div>
   <div class="card" id="install">
     <h2>نصب</h2>
@@ -55,7 +55,22 @@ pip install -e .</code></pre>
     <pre><code>ai "چطور فایل‌های بزرگ‌تر از ۱ گیگ را پیدا کنم؟"
 ai code          # REPL تعاملی
 ai run "task"    # اجرای یک کار و خروج
-ai node          # گره P2P</code></pre>
+ai node          # اجرای گره ابری رایگان (P2P)</code></pre>
+  </div>
+  <div class="card" id="free-cloud">
+    <h2>ابر هوش مصنوعی رایگان (Free AI Cloud)</h2>
+    <p>یک نود سبک اجرا کن؛ اگر shard توزیع‌شده موجود نباشد، نود به‌صورت خودکار از backend رایگان محلی (ollama / lmstudio / opencode) پاسخ می‌دهد. بدون کلید API.</p>
+    <pre><code># 1) اجرای نود
+ai node --web-port 8080
+
+# 2) استفاده از CLI به‌صورت ابری/رایگان
+AI_DISTRIBUTED_URL=http://127.0.0.1:8080 ai --provider distributed "سلام"
+
+# 3) فراخوانی مستقیم API
+curl -s http://127.0.0.1:8080/api/inference \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"hello","model":"free-auto"}'</code></pre>
+    <p style="color:var(--muted);margin-bottom:0">Endpoint: <code>POST /api/inference</code> — خروجی: <code>{text, success, nodes_involved, latency_ms}</code>. وضعیت: <code>GET /api/status</code>.</p>
   </div>
   <div class="card">
     <h2>ویژگی‌ها</h2>
