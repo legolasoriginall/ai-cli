@@ -116,7 +116,12 @@ def test_fingerprint_is_stable_and_short():
 
 # --- agent integration -----------------------------------------------------
 
-def test_bash_check_is_recorded_in_ledger(tmp_path):
+def test_bash_check_is_recorded_in_ledger(tmp_path, monkeypatch):
+    # Stub the shell runner: really executing `pytest -q` here re-runs the
+    # whole suite inside the test (the bash tool runs in the process cwd),
+    # which recurses in editable installs and blows the per-test timeout.
+    monkeypatch.setattr(
+        code_agent, "run_command", lambda command, **kw: ("1 passed", 0))
     state = make_state(tmp_path)
     code_agent.run_turn(state, lambda p: "```bash\npytest -q\n```", "t",
                         lambda s: None, 1)
