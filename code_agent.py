@@ -289,7 +289,7 @@ class ToolCall:
     body: str
 
 
-@dataclass
+@dataclass(slots=True)
 class State:
     model: str
     provider: str
