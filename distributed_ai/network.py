@@ -6,11 +6,9 @@ import asyncio
 import json
 import logging
 import time
-import uuid
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field
 from enum import Enum
-from pathlib import Path
-from typing import Dict, List, Optional, Set, Any, Callable, Dict
+from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -35,9 +33,9 @@ class NodeInfo:
     peer_id: str
     role: NodeRole
     address: str
-    models: List[str] = field(default_factory=list)
-    shards: List = field(default_factory=list)
-    capabilities: Dict[str, Any] = field(default_factory=dict)
+    models: list[str] = field(default_factory=list)
+    shards: list[Any] = field(default_factory=list)
+    capabilities: dict[str, Any] = field(default_factory=dict)
     last_seen: float = field(default_factory=time.time)
     reputation: float = 1.0
 
@@ -47,7 +45,7 @@ class ModelShard:
     model_id: str
     shard_index: int
     total_shards: int
-    layer_range: tuple
+    layer_range: tuple[int, int]
     size_mb: float
     checkpoint_hash: str
     required_memory_mb: float
@@ -61,16 +59,16 @@ class P2PNetwork:
     """
 
     def __init__(self, node_id: str, listen_addr: str = "/ip4/0.0.0.0/tcp/0",
-                 bootstrap_nodes: List[str] = None):
+                 bootstrap_nodes: list[str] | None = None):
         self.node_id = node_id
         self.listen_addr = listen_addr
         self.bootstrap_nodes = bootstrap_nodes or []
-        self.peers: Dict[str, NodeInfo] = {}
-        self.message_handlers: Dict[str, Callable] = {}
+        self.peers: dict[str, NodeInfo] = {}
+        self.message_handlers: dict[str, Callable[..., Any]] = {}
         self.running = False
-        self._node = None
-        self._host = None
-        self._ws_server = None
+        self._node: Any = None
+        self._host: Any = None
+        self._ws_server: Any = None
 
         # Message types
         self.MSG_PING = "ping"
@@ -83,7 +81,7 @@ class P2PNetwork:
         self.MSG_MODEL_ANNOUNCE = "model_announce"
         self.MSG_HEARTBEAT = "heartbeat"
 
-    async def start(self):
+    async def start(self) -> None:
         """Start the P2P network"""
         self.running = True
         logger.info(f"Starting P2P network for node {self.node_id}")
@@ -100,7 +98,7 @@ class P2PNetwork:
         # Start heartbeat
         asyncio.create_task(self._heartbeat_loop())
 
-    async def _start_libp2p(self):
+    async def _start_libp2p(self) -> None:
         """Start using libp2p"""
         try:
             self._node = await new_node()
@@ -120,7 +118,7 @@ class P2PNetwork:
             logger.error(f"Failed to start libp2p: {e}, falling back")
             await self._start_fallback()
 
-    async def _start_fallback(self):
+    async def _start_fallback(self) -> None:
         """Start fallback WebSocket-based mesh network"""
         try:
             import websockets
@@ -141,7 +139,7 @@ class P2PNetwork:
         for addr in self.bootstrap_nodes:
             asyncio.create_task(self._connect_ws(addr))
 
-    async def _ws_handler(self, websocket, path):
+    async def _ws_handler(self, websocket: Any, path: Any) -> None:
         """Handle incoming WebSocket connections"""
         try:
             async for message in websocket:
@@ -150,7 +148,7 @@ class P2PNetwork:
         except Exception as e:
             logger.debug(f"WS connection error: {e}")
 
-    async def _connect_ws(self, addr: str):
+    async def _connect_ws(self, addr: str) -> None:
         """Connect to a bootstrap node via WebSocket"""
         import websockets
         try:
@@ -164,43 +162,37 @@ class P2PNetwork:
         except Exception as e:
             logger.debug(f"Failed to connect to {addr}: {e}")
 
-    async def _handle_stream(self, stream):
+    async def _handle_stream(self, stream: Any) -> None:
         """Handle libp2p stream"""
         pass
 
-    async def _handle_message(self, data: dict, sender):
+    async def _handle_message(self, data: dict[str, Any], sender: Any) -> None:
         """Handle incoming message"""
-        msg_type = data.get("type")
+        msg_type = data.get("type", "")
         handler = self.message_handlers.get(msg_type)
         if handler:
             await handler(data, sender)
         else:
             logger.debug(f"No handler for message type: {msg_type}")
 
-    def on(self, msg_type: str, handler: Callable):
+    def on(self, msg_type: str, handler: Callable[..., Any]) -> None:
         """Register message handler"""
         self.message_handlers[msg_type] = handler
 
-    async def connect(self, addr: str):
+    async def connect(self, addr: str) -> None:
         """Connect to a peer"""
         logger.info(f"Connecting to {addr}")
 
-    async def send(self, peer_id: str, msg_type: str, payload: dict):
+    async def send(self, peer_id: str, msg_type: str, payload: dict[str, Any]) -> None:
         """Send message to peer"""
-        message = {
-            "type": msg_type,
-            "from": self.node_id,
-            "timestamp": time.time(),
-            "payload": payload
-        }
-        # Implementation depends on transport
+        # Implementation depends on transport (stub: builds nothing yet)
 
-    async def broadcast(self, msg_type: str, payload: dict):
+    async def broadcast(self, msg_type: str, payload: dict[str, Any]) -> None:
         """Broadcast to all connected peers"""
         for peer_id in self.peers:
             await self.send(peer_id, msg_type, payload)
 
-    async def _heartbeat_loop(self):
+    async def _heartbeat_loop(self) -> None:
         """Send periodic heartbeats"""
         while self.running:
             await asyncio.sleep(30)
@@ -209,7 +201,7 @@ class P2PNetwork:
                 "timestamp": time.time()
             })
 
-    async def stop(self):
+    async def stop(self) -> None:
         """Stop the network"""
         self.running = False
         if self._ws_server:
@@ -217,10 +209,3 @@ class P2PNetwork:
             await self._ws_server.wait_closed()
 
 
-# ============================================================================
-# Supporting classes (included here to avoid circular imports)
-# ============================================================================
-
-from dataclasses import dataclass, field
-from enum import Enum
-from typing import Dict, List, Optional, Set, Any, Callable
