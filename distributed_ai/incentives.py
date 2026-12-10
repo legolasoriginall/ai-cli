@@ -6,6 +6,7 @@ model hosting, and network participation.
 """
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
@@ -13,13 +14,13 @@ import secrets
 import time
 from dataclasses import dataclass, field
 from enum import Enum
-from pathlib import Path
-from typing import Dict, List, Optional, Any, Callable, Set
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .network import P2PNetwork
 from collections import defaultdict
-from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from cryptography.hazmat.primitives import hashes
 
 logger = logging.getLogger(__name__)
 
@@ -48,9 +49,9 @@ class Transaction:
     fee: int
     nonce: int
     timestamp: float
-    payload: Dict = field(default_factory=dict)
-    signature: Optional[bytes] = None
-    public_key: Optional[bytes] = None
+    payload: dict[str, Any] = field(default_factory=dict)
+    signature: bytes | None = None
+    public_key: bytes | None = None
 
     def to_bytes(self) -> bytes:
         """Serialize transaction for signing"""
@@ -86,9 +87,9 @@ class Block:
     height: int
     previous_hash: str
     timestamp: float
-    transactions: List[Transaction]
+    transactions: list[Transaction]
     validator: str
-    signature: Optional[bytes] = None
+    signature: bytes | None = None
     merkle_root: str = ""
 
     def compute_hash(self) -> str:
@@ -161,10 +162,10 @@ class TokenEconomy:
         self.slash_percentage = slash_percentage
 
         # State
-        self.accounts: Dict[str, Account] = {}
-        self.pending_transactions: List[Transaction] = []
-        self.blocks: List[Block] = []
-        self.validators: Set[str] = set()
+        self.accounts: dict[str, Account] = {}
+        self.pending_transactions: list[Transaction] = []
+        self.blocks: list[Block] = []
+        self.validators: set[str] = set()
         self.current_height = 0
 
         # Genesis
@@ -173,14 +174,14 @@ class TokenEconomy:
 
         # Consensus
         self.current_validator_index = 0
-        self.validator_list: List[str] = []
+        self.validator_list: list[str] = []
 
         # Rewards tracking
-        self.compute_rewards: Dict[str, int] = defaultdict(int)
-        self.storage_rewards: Dict[str, int] = defaultdict(int)
-        self.bandwidth_rewards: Dict[str, int] = defaultdict(int)
+        self.compute_rewards: dict[str, int] = defaultdict(int)
+        self.storage_rewards: dict[str, int] = defaultdict(int)
+        self.bandwidth_rewards: dict[str, int] = defaultdict(int)
 
-    def _create_genesis(self):
+    def _create_genesis(self) -> None:
         """Create genesis block and account"""
         # Genesis account gets initial supply
         genesis_account = Account(
@@ -389,7 +390,7 @@ class TokenEconomy:
 
         return tx
 
-    def slash(self, address: str, reason: str, percentage: float = None) -> Transaction:
+    def slash(self, address: str, reason: str, percentage: float | None = None) -> Transaction:
         """Slash stake for misbehavior"""
         account = self.accounts.get(address)
         if not account:
@@ -420,7 +421,7 @@ class TokenEconomy:
 
         return tx
 
-    def _update_validator_list(self):
+    def _update_validator_list(self) -> None:
         """Update sorted validator list"""
         self.validator_list = sorted(
             self.validators,
@@ -428,7 +429,7 @@ class TokenEconomy:
             reverse=True
         )
 
-    def select_validator(self) -> Optional[str]:
+    def select_validator(self) -> str | None:
         """Select next validator using round-robin with stake weighting"""
         if not self.validator_list:
             return None
@@ -448,7 +449,7 @@ class TokenEconomy:
 
         return self.validator_list[0] if self.validator_list else None
 
-    def create_block(self, transactions: List[Transaction]) -> Block:
+    def create_block(self, transactions: list[Transaction]) -> Block:
         """Create new block"""
         validator = self.select_validator()
         if not validator:
@@ -487,11 +488,11 @@ class IncentiveManager:
     def __init__(self, token_economy: TokenEconomy, network: "P2PNetwork"):
         self.token_economy = token_economy
         self.network = network
-        self.node_address: Optional[str] = None
-        self.node_private_key: Optional[bytes] = None
-        self.reward_timers: Dict[str, asyncio.Task] = {}
+        self.node_address: str | None = None
+        self.node_private_key: ed25519.Ed25519PrivateKey | None = None
+        self.reward_timers: dict[str, asyncio.Task[Any]] = {}
 
-    def initialize_node(self, private_key: bytes = None):
+    def initialize_node(self, private_key: ed25519.Ed25519PrivateKey | None = None) -> None:
         """Initialize node identity"""
         if private_key:
             self.node_private_key = private_key
@@ -516,13 +517,13 @@ class IncentiveManager:
 
         logger.info(f"Node initialized: {self.node_address}")
 
-    async def start_reward_tracking(self):
+    async def start_reward_tracking(self) -> None:
         """Start periodic reward distribution"""
         self.reward_timers["compute"] = asyncio.create_task(self._periodic_compute_rewards())
         self.reward_timers["storage"] = asyncio.create_task(self._periodic_storage_rewards())
         self.reward_timers["bandwidth"] = asyncio.create_task(self._periodic_bandwidth_rewards())
 
-    async def stop_reward_tracking(self):
+    async def stop_reward_tracking(self) -> None:
         """Stop reward tracking"""
         for task in self.reward_timers.values():
             task.cancel()
@@ -531,51 +532,53 @@ class IncentiveManager:
             except asyncio.CancelledError:
                 pass
 
-    async def _periodic_compute_rewards(self):
+    async def _periodic_compute_rewards(self) -> None:
         """Periodically reward compute contributions"""
         while True:
             await asyncio.sleep(300)  # Every 5 minutes
             # This would be called by coordinator after successful inference
             pass
 
-    async def _periodic_storage_rewards(self):
+    async def _periodic_storage_rewards(self) -> None:
         """Periodically reward storage"""
         while True:
             await asyncio.sleep(3600)  # Every hour
             # Reward nodes for storing shards
             pass
 
-    async def _periodic_bandwidth_rewards(self):
+    async def _periodic_bandwidth_rewards(self) -> None:
         """Periodically reward bandwidth relay"""
         while True:
             await asyncio.sleep(300)  # Every 5 minutes
             # Reward for relaying traffic
             pass
 
-    def record_compute(self, model_id: str, compute_units: int):
+    def record_compute(self, model_id: str, compute_units: int) -> None:
         """Record compute contribution for reward"""
         if self.node_address:
             self.token_economy.reward_compute(self.node_address, compute_units, model_id)
 
-    def record_storage(self, shard_size_mb: int, duration_hours: float):
+    def record_storage(self, shard_size_mb: int, duration_hours: float) -> None:
         """Record storage contribution for reward"""
         if self.node_address:
             self.token_economy.reward_storage(self.node_address, shard_size_mb, duration_hours)
 
-    def record_bandwidth(self, bytes_transferred: int):
+    def record_bandwidth(self, bytes_transferred: int) -> None:
         """Record bandwidth relay for reward"""
         if self.node_address:
             self.token_economy.reward_bandwidth(self.node_address, bytes_transferred)
 
-    def stake_to_validate(self, amount: int):
+    def stake_to_validate(self, amount: int) -> Transaction | None:
         """Stake tokens to become validator"""
         if self.node_address:
             return self.token_economy.stake(self.node_address, amount)
+        return None
 
-    def unstake(self, amount: int):
+    def unstake(self, amount: int) -> Transaction | None:
         """Unstake tokens"""
         if self.node_address:
             return self.token_economy.unstake(self.node_address, amount)
+        return None
 
     def get_balance(self) -> int:
         """Get node balance"""
@@ -595,7 +598,7 @@ class IncentiveManager:
 
 
 # Utility functions
-def generate_keypair() -> Tuple[ed25519.Ed25519PrivateKey, bytes]:
+def generate_keypair() -> tuple[ed25519.Ed25519PrivateKey, bytes]:
     """Generate Ed25519 keypair"""
     private_key = ed25519.Ed25519PrivateKey.generate()
     public_key = private_key.public_key().public_bytes(
@@ -607,7 +610,7 @@ def generate_keypair() -> Tuple[ed25519.Ed25519PrivateKey, bytes]:
 
 def sign_transaction(tx: Transaction, private_key: ed25519.Ed25519PrivateKey) -> bytes:
     """Sign transaction with private key"""
-    return private_key.sign(tx.to_bytes())
+    return bytes(private_key.sign(tx.to_bytes()))
 
 
 def verify_transaction(tx: Transaction) -> bool:
@@ -615,12 +618,3 @@ def verify_transaction(tx: Transaction) -> bool:
     return tx.verify_signature()
 
 
-import base64
-import json
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Any, Callable, Set, Tuple
-from collections import defaultdict
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ed25519
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from cryptography.hazmat.primitives import hashes
