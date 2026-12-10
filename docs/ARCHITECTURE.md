@@ -80,7 +80,7 @@
 
 ### 5. HTTP Server (`ai_server.py`)
 - **ThreadingHTTPServer** on 127.0.0.1:8787
-- Endpoints: `/health`, `/generate`, `/cache`, `/shutdown`
+- Endpoints: `/health`, `/generate`, `/generate/batch`, `/generate/stream` (NDJSON token stream), `/embeddings` (L2-normalized vectors), `/cache`, `/shutdown`
 - **Bearer token auth** (43-char, 0600 file)
 - **Host validation** (DNS rebinding protection)
 - LRU response cache
