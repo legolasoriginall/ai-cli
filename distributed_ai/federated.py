@@ -11,8 +11,10 @@ import secrets
 import time
 from dataclasses import asdict, dataclass, field
 from enum import Enum
-from pathlib import Path
-from typing import Dict, List, Optional, Any, Callable, Tuple, Set
+from typing import TYPE_CHECKING, Any, Callable
+
+if TYPE_CHECKING:
+    from .network import P2PNetwork
 from collections import defaultdict
 import hashlib
 import json
@@ -69,24 +71,24 @@ class ClientUpdate:
     """Model update from a client"""
     client_id: str
     round_num: int
-    model_delta: Dict[str, torch.Tensor]  # Parameter deltas
+    model_delta: dict[str, torch.Tensor]  # Parameter deltas
     num_samples: int
     loss: float
     accuracy: float
     training_time: float
     timestamp: float
-    metadata: Dict = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
 class FederatedRound:
     """Results from a federated learning round"""
     round_num: int
-    participating_clients: List[str]
-    aggregated_weights: Dict[str, torch.Tensor]
+    participating_clients: list[str]
+    aggregated_weights: dict[str, torch.Tensor]
     global_loss: float
     global_accuracy: float
-    client_updates: List[ClientUpdate]
+    client_updates: list[ClientUpdate]
     round_time: float
     timestamp: float
 
@@ -98,7 +100,7 @@ class FederatedServer:
 
     def __init__(self, 
                  model: nn.Module,
-                 config: FederatedConfig = None,
+                 config: FederatedConfig | None = None,
                  device: str = "auto"):
         
         self.config = config or FederatedConfig()
@@ -107,16 +109,16 @@ class FederatedServer:
         
         # State
         self.current_round = 0
-        self.client_updates: Dict[int, List[ClientUpdate]] = defaultdict(list)
-        self.round_history: List[FederatedRound] = []
-        self.client_registry: Dict[str, Dict] = {}  # client_id -> info
+        self.client_updates: dict[int, list[ClientUpdate]] = defaultdict(list)
+        self.round_history: list[FederatedRound] = []
+        self.client_registry: dict[str, dict[str, Any]] = {}  # client_id -> info
         
         # Secure aggregation
-        self.secure_agg_keys: Dict[str, bytes] = {}
+        self.secure_agg_keys: dict[str, bytes] = {}
         
         # Callbacks
-        self.on_round_complete: Optional[Callable] = None
-        self.on_client_update: Optional[Callable] = None
+        self.on_round_complete: Callable[..., Any] | None = None
+        self.on_client_update: Callable[..., Any] | None = None
 
     def _get_device(self, device: str) -> torch.device:
         """Get torch device"""
@@ -124,7 +126,7 @@ class FederatedServer:
             return torch.device("cuda" if torch.cuda.is_available() else "cpu")
         return torch.device(device)
 
-    def register_client(self, client_id: str, info: Dict = None):
+    def register_client(self, client_id: str, info: dict[str, Any] | None = None) -> None:
         """Register a client for federated learning"""
         self.client_registry[client_id] = {
             "info": info or {},
@@ -135,12 +137,12 @@ class FederatedServer:
         }
         logger.info(f"Registered client: {client_id}")
 
-    def unregister_client(self, client_id: str):
+    def unregister_client(self, client_id: str) -> None:
         """Unregister a client"""
         self.client_registry.pop(client_id, None)
         logger.info(f"Unregistered client: {client_id}")
 
-    def select_clients(self, num_clients: int = None) -> List[str]:
+    def select_clients(self, num_clients: int | None = None) -> list[str]:
         """Select clients for training round"""
         available = list(self.client_registry.keys())
         if not available:
@@ -153,7 +155,7 @@ class FederatedServer:
         selected = secrets.SystemRandom().sample(available, num)
         return selected
 
-    async def start_round(self, selected_clients: List[str] = None) -> FederatedRound:
+    async def start_round(self, selected_clients: list[str] | None = None) -> FederatedRound:
         """Start a new federated learning round"""
         self.current_round += 1
         round_num = self.current_round
@@ -182,11 +184,11 @@ class FederatedServer:
         client_updates = await asyncio.gather(*client_tasks, return_exceptions=True)
         
         # Process results
-        valid_updates = []
+        valid_updates: list[ClientUpdate] = []
         for i, result in enumerate(client_updates):
             if isinstance(result, Exception):
                 logger.error(f"Client {selected_clients[i]} failed: {result}")
-            elif result:
+            elif isinstance(result, ClientUpdate):
                 valid_updates.append(result)
 
         # Aggregate updates
@@ -220,7 +222,7 @@ class FederatedServer:
 
         return round_record
 
-    async def _send_training_task(self, client_id: str, round_num: int, global_weights: Dict) -> Optional[ClientUpdate]:
+    async def _send_training_task(self, client_id: str, round_num: int, global_weights: dict[str, torch.Tensor]) -> ClientUpdate | None:
         """Send training task to client (simulated)"""
         # In real implementation, send via network to client
         # For now, simulate local training
@@ -249,7 +251,7 @@ class FederatedServer:
             timestamp=time.time()
         )
 
-    async def _aggregate_updates(self, updates: List[ClientUpdate], round_num: int) -> Dict[str, torch.Tensor]:
+    async def _aggregate_updates(self, updates: list[ClientUpdate], round_num: int) -> dict[str, torch.Tensor]:
         """Aggregate client updates using configured strategy"""
         if not updates:
             return self._get_model_weights()
@@ -267,7 +269,7 @@ class FederatedServer:
         else:
             return await self._weighted_average_aggregation(updates)
 
-    async def _weighted_average_aggregation(self, updates: List[ClientUpdate]) -> Dict[str, torch.Tensor]:
+    async def _weighted_average_aggregation(self, updates: list[ClientUpdate]) -> dict[str, torch.Tensor]:
         """FedAvg: weighted average by number of samples"""
         total_samples = sum(u.num_samples for u in updates)
         if total_samples == 0:
@@ -294,7 +296,7 @@ class FederatedServer:
 
         return global_weights
 
-    async def _uniform_average_aggregation(self, updates: List[ClientUpdate]) -> Dict[str, torch.Tensor]:
+    async def _uniform_average_aggregation(self, updates: list[ClientUpdate]) -> dict[str, torch.Tensor]:
         """Simple uniform average"""
         n = len(updates)
         aggregated = {}
@@ -310,7 +312,7 @@ class FederatedServer:
 
         return global_weights
 
-    async def _secure_aggregation(self, updates: List[ClientUpdate]) -> Dict[str, torch.Tensor]:
+    async def _secure_aggregation(self, updates: list[ClientUpdate]) -> dict[str, torch.Tensor]:
         """Secure aggregation using additive secret sharing (simplified)"""
         # In real implementation, use proper secure aggregation protocol
         # For now, fall back to weighted average with noise
@@ -325,7 +327,7 @@ class FederatedServer:
         
         return result
 
-    async def _median_aggregation(self, updates: List[ClientUpdate]) -> Dict[str, torch.Tensor]:
+    async def _median_aggregation(self, updates: list[ClientUpdate]) -> dict[str, torch.Tensor]:
         """Coordinate-wise median aggregation (robust to outliers)"""
         aggregated = {}
         
@@ -340,7 +342,7 @@ class FederatedServer:
 
         return global_weights
 
-    async def _trimmed_mean_aggregation(self, updates: List[ClientUpdate], trim_ratio: float = 0.1) -> Dict[str, torch.Tensor]:
+    async def _trimmed_mean_aggregation(self, updates: list[ClientUpdate], trim_ratio: float = 0.1) -> dict[str, torch.Tensor]:
         """Trimmed mean aggregation (robust to outliers)"""
         n = len(updates)
         k = int(n * trim_ratio)
@@ -360,18 +362,18 @@ class FederatedServer:
 
         return global_weights
 
-    def _get_model_weights(self) -> Dict[str, torch.Tensor]:
+    def _get_model_weights(self) -> dict[str, torch.Tensor]:
         """Get current global model weights"""
         return {name: param.data.clone() for name, param in self.global_model.named_parameters()}
 
-    def _set_model_weights(self, weights: Dict[str, torch.Tensor]):
+    def _set_model_weights(self, weights: dict[str, torch.Tensor]) -> None:
         """Set global model weights"""
         with torch.no_grad():
             for name, param in self.global_model.named_parameters():
                 if name in weights:
                     param.data.copy_(weights[name].to(self.device))
 
-    async def _evaluate_global_model(self) -> Tuple[float, float]:
+    async def _evaluate_global_model(self) -> tuple[float, float]:
         """Evaluate global model (placeholder)"""
         # In real implementation, evaluate on validation set
         return 0.5, 0.8  # Placeholder
@@ -386,7 +388,7 @@ class FederatedClient:
                  client_id: str,
                  model: nn.Module,
                  train_loader: DataLoader,
-                 config: FederatedConfig = None,
+                 config: FederatedConfig | None = None,
                  device: str = "auto"):
         
         self.client_id = client_id
@@ -402,7 +404,7 @@ class FederatedClient:
         )
         self.criterion = nn.CrossEntropyLoss()
 
-    async def train_local(self, global_weights: Dict[str, torch.Tensor], 
+    async def train_local(self, global_weights: dict[str, torch.Tensor], 
                           round_num: int) -> ClientUpdate:
         """Perform local training"""
         start_time = time.time()
@@ -472,7 +474,7 @@ class FederatedClient:
 
         return ClientUpdate(
             client_id=self.client_id,
-            round_num=self.current_round,
+            round_num=round_num,
             model_delta=model_delta,
             num_samples=total_samples,
             loss=loss,
@@ -481,7 +483,7 @@ class FederatedClient:
             timestamp=time.time()
         )
 
-    def _load_weights(self, weights: Dict[str, torch.Tensor]):
+    def _load_weights(self, weights: dict[str, torch.Tensor]) -> None:
         """Load weights into local model"""
         self.global_weights = {name: param.clone() for name, param in self.local_model.named_parameters()}
         with torch.no_grad():
@@ -498,26 +500,26 @@ class FederatedLearningManager:
     def __init__(self, 
                  network: "P2PNetwork",
                  model: nn.Module,
-                 config: FederatedConfig = None):
+                 config: FederatedConfig | None = None):
         
         self.network = network
         self.config = config or FederatedConfig()
         self.server = FederatedServer(model, config)
-        self.client: Optional[FederatedClient] = None
+        self.client: FederatedClient | None = None
         self.is_coordinator = False
         self.running = False
 
-    def set_as_coordinator(self, model: nn.Module, device: str = "auto"):
+    def set_as_coordinator(self, model: nn.Module, device: str = "auto") -> None:
         """Set this node as the federated learning coordinator"""
         self.is_coordinator = True
-        self.server = FederatedServer(model, self.config, self.device)
+        self.server = FederatedServer(model, self.config, device)
 
-    def set_as_client(self, model: nn.Module, train_loader: DataLoader, device: str = "auto"):
+    def set_as_client(self, model: nn.Module, train_loader: DataLoader, device: str = "auto") -> None:
         """Set this node as a federated learning client"""
         self.is_coordinator = False
         self.client = FederatedClient(self.network.node_id, model, train_loader, self.config, device)
 
-    async def start(self):
+    async def start(self) -> None:
         """Start federated learning"""
         self.running = True
         
@@ -531,7 +533,7 @@ class FederatedLearningManager:
             # Register as client
             await self._register_as_client()
 
-    async def _run_training_loop(self):
+    async def _run_training_loop(self) -> None:
         """Main training loop for coordinator"""
         while self.running and self.server.current_round < self.config.num_rounds:
             try:
@@ -550,7 +552,7 @@ class FederatedLearningManager:
                 logger.error(f"Training round failed: {e}")
                 await asyncio.sleep(30)
 
-    async def _register_as_client(self):
+    async def _register_as_client(self) -> None:
         """Register this node as a federated learning client"""
         # Send registration to coordinator
         await self.network.broadcast("fl_register", {
@@ -561,7 +563,7 @@ class FederatedLearningManager:
             }
         })
 
-    async def _broadcast_model_update(self):
+    async def _broadcast_model_update(self) -> None:
         """Broadcast updated global model to all nodes"""
         global_weights = self.server._get_model_weights()
         await self.network.broadcast("fl_model_update", {
@@ -569,7 +571,7 @@ class FederatedLearningManager:
             "weights": {k: v.cpu().numpy().tolist() for k, v in global_weights.items()}
         })
 
-    async def _on_round_complete(self, round_result: FederatedRound):
+    async def _on_round_complete(self, round_result: FederatedRound) -> None:
         """Callback when round completes"""
         logger.info(f"Federated round {round_result.round_num} completed")
         # Could save checkpoint, update metrics, etc.
@@ -580,7 +582,7 @@ class FedAvg:
     """Federated Averaging algorithm"""
     
     @staticmethod
-    def aggregate(updates: List[ClientUpdate], global_weights: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
+    def aggregate(updates: list[ClientUpdate], global_weights: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
         """Standard FedAvg aggregation"""
         total_samples = sum(u.num_samples for u in updates)
         if total_samples == 0:
@@ -610,14 +612,14 @@ class FedProx:
     """Federated Proximal algorithm"""
     
     @staticmethod
-    def aggregate(updates: List[ClientUpdate], global_weights: Dict[str, torch.Tensor], mu: float = 0.01) -> Dict[str, torch.Tensor]:
+    def aggregate(updates: list[ClientUpdate], global_weights: dict[str, torch.Tensor], mu: float = 0.01) -> dict[str, torch.Tensor]:
         """FedProx aggregation with proximal term"""
         # Similar to FedAvg but with proximal regularization during local training
         # The aggregation is the same as FedAvg
         return FedAvg.aggregate(updates, global_weights)
 
     @staticmethod
-    def proximal_term(local_weights: Dict, global_weights: Dict, mu: float) -> float:
+    def proximal_term(local_weights: dict[str, torch.Tensor], global_weights: dict[str, torch.Tensor], mu: float) -> float:
         """Compute proximal regularization term"""
         proximal = 0
         for name in global_weights:
@@ -630,11 +632,11 @@ class FedProx:
 class SCAFFOLD:
     """SCAFFOLD algorithm for client drift correction"""
     
-    def __init__(self):
-        self.server_control_variates: Dict[str, torch.Tensor] = {}
-        self.client_control_variates: Dict[str, Dict[str, torch.Tensor]] = {}
+    def __init__(self) -> None:
+        self.server_control_variates: dict[str, torch.Tensor] = {}
+        self.client_control_variates: dict[str, dict[str, torch.Tensor]] = {}
 
-    def update_server_control(self, client_updates: List[ClientUpdate], lr: float):
+    def update_server_control(self, client_updates: list[ClientUpdate], lr: float) -> None:
         """Update server control variates"""
         for update in client_updates:
             for name, delta in update.model_delta.items():
@@ -644,11 +646,11 @@ class SCAFFOLD:
                 # c = c + (1/n) * delta
                 self.server_control_variates[name] += delta / len(client_updates)
 
-    def get_client_control(self, client_id: str) -> Dict[str, torch.Tensor]:
+    def get_client_control(self, client_id: str) -> dict[str, torch.Tensor]:
         """Get control variates for client"""
         return self.client_control_variates.get(client_id, {})
 
-    def update_client_control(self, client_id: str, local_update: Dict[str, torch.Tensor]):
+    def update_client_control(self, client_id: str, local_update: dict[str, torch.Tensor]) -> None:
         """Update client control variates"""
         if client_id not in self.client_control_variates:
             self.client_control_variates[client_id] = {}
@@ -661,7 +663,7 @@ class SCAFFOLD:
 
 
 # Utility functions
-def compute_model_similarity(weights1: Dict, weights2: Dict) -> float:
+def compute_model_similarity(weights1: dict[str, torch.Tensor], weights2: dict[str, torch.Tensor]) -> float:
     """Compute cosine similarity between two model weight sets"""
     similarities = []
     for name in weights1:
@@ -673,7 +675,7 @@ def compute_model_similarity(weights1: Dict, weights2: Dict) -> float:
     return sum(similarities) / len(similarities) if similarities else 0.0
 
 
-def compute_gradient_diversity(updates: List[ClientUpdate]) -> float:
+def compute_gradient_diversity(updates: list[ClientUpdate]) -> float:
     """Compute gradient diversity metric"""
     if len(updates) < 2:
         return 1.0
@@ -694,12 +696,12 @@ def compute_gradient_diversity(updates: List[ClientUpdate]) -> float:
     return sum(diversities) / len(diversities) if diversities else 0.0
 
 
-def save_federated_checkpoint(server: FederatedServer, path: str):
+def save_federated_checkpoint(server: FederatedServer, path: str) -> None:
     """Save federated learning checkpoint"""
     checkpoint = {
         "round": server.current_round,
         "global_weights": {k: v.cpu() for k, v in server._get_model_weights().items()},
-        "config": serverasdict(server.config),
+        "config": asdict(server.config),
         "round_history": [
             {
                 "round_num": r.round_num,
@@ -731,5 +733,3 @@ def load_federated_checkpoint(path: str, model: nn.Module, device: str = "auto")
     return server
 
 
-import torch.nn.functional as F
-import base64
