@@ -2,7 +2,6 @@
 Tests for Distributed AI Network
 """
 
-import asyncio
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -10,9 +9,9 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from distributed_ai.network import P2PNetwork, NodeRole, NodeInfo, ModelShard
+from distributed_ai.network import P2PNetwork
 from distributed_ai.sharding import ModelSharder, ModelRegistry
-from distributed_ai.coordinator import InferenceCoordinator, InferenceRequest, InferenceResponse
+from distributed_ai.coordinator import InferenceCoordinator, InferenceRequest
 
 
 class TestModelSharder:
@@ -124,7 +123,7 @@ class TestInferenceCoordinator:
 
         response = await self.coordinator.coordinate_inference(request)
         assert not response.success
-        assert "not available" in response.error
+        assert "No free backend available" in response.error
 
     @pytest.mark.asyncio
     async def test_coordinate_inference_success(self):
@@ -139,7 +138,6 @@ class TestInferenceCoordinator:
         self.registry.register_node_shards("worker2", shards[1:])
 
         # Mock network send to capture request
-        request_data = {}
         async def mock_send(peer_id, msg_type, payload):
             if msg_type == "inference_request":
                 # Simulate worker response
