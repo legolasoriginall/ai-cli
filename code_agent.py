@@ -1233,7 +1233,7 @@ def slash_extras(cmd: str, rest: str, state: State, output: Callable[[str], None
     return False
 
 
-def show_evidence(state: State, output) -> None:
+def show_evidence(state: State, output: Callable[[str], None]) -> None:
     """Print the verification ledger: fresh, stale and failed checks."""
     import evidence
     ledger = state.ledger if state.ledger is not None else evidence.Ledger()

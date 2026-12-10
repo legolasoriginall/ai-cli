@@ -67,16 +67,17 @@ def test_compose_prompt_command_only():
 
 
 def test_lru_cache_eviction():
-    old_max = ai_server.CACHE_MAX
-    ai_server.CACHE_MAX = 2
-    try:
-        with ai_server.CACHE_LOCK:
-            ai_server.CACHE["a"] = "1"
-            ai_server.CACHE["b"] = "2"
-            ai_server.CACHE.move_to_end("a")
-            ai_server.CACHE["c"] = "3"
-            while len(ai_server.CACHE) > ai_server.CACHE_MAX:
-                ai_server.CACHE.popitem(last=False)
-            assert list(ai_server.CACHE.keys()) == ["a", "c"]
-    finally:
-        ai_server.CACHE_MAX = old_max
+    # Test LRUCache eviction with a small cache
+    from cache_utils import LRUCache
+    cache = LRUCache(max_size=2)
+    cache.set("a", "1")
+    cache.set("b", "2")
+    cache.get("a")  # touch "a" to make it recently used
+    cache.set("c", "3")  # should evict "b" (least recently used)
+    assert cache.get("a") == "1"
+    assert cache.get("c") == "3"
+    assert cache.get("b") is None  # evicted
+    stats = cache.stats()
+    assert stats["size"] == 2
+    assert stats["hits"] >= 2  # at least "a" hit + final get("a") + get("c")
+    assert stats["misses"] >= 1  # "b" was missed

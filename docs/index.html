@@ -3,582 +3,194 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>گفتگو با هوش مصنوعی — ai-cli</title>
-<meta name="description" content="دستیار خط فرمان لینوکس با هوش مصنوعی: مدل محلی یا ابری رایگان، بدون کلید API. عامل کدنویسی، تست نفوذ محدودبه‌scope و ابر رایگان P2P.">
-<meta name="theme-color" content="#0b0f17">
-<meta property="og:type" content="website">
-<meta property="og:title" content="ai-cli — دستیار خط فرمان لینوکس با هوش مصنوعی">
-<meta property="og:description" content="مدل محلی یا ابری رایگان، بدون کلید API. عامل کدنویسی، تست نفوذ scope-gated و ابر هوش مصنوعی رایگان P2P.">
-<meta property="og:url" content="https://legolasoriginall.github.io/ai-cli/">
-<meta property="og:image" content="https://legolasoriginall.github.io/ai-cli/og.png">
-<meta property="og:image:type" content="image/png">
-<meta property="og:image:width" content="1280">
-<meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="ai-cli — دستیار خط فرمان لینوکس با هوش مصنوعی">
-<meta name="twitter:description" content="مدل محلی یا ابری رایگان، بدون کلید API. عامل کدنویسی، تست نفوذ scope-gated و ابر هوش مصنوعی رایگان P2P.">
-<meta name="twitter:image" content="https://legolasoriginall.github.io/ai-cli/og.png">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0f17'/%3E%3Ctext x='8' y='42' font-family='monospace' font-size='28' fill='%2358a6ff'%3E%3E_%3C/text%3E%3C/svg%3E">
+<meta name="description" content="ai-cli — دستیار خط فرمان هوش مصنوعی برای لینوکس. رایگان، محلی، امن.">
+<title>ai-cli — دستیار خط فرمان با هوش مصنوعی</title>
 <style>
-  :root { --bg:#0b0f17; --fg:#e6edf3; --muted:#9aa4b2; --accent:#58a6ff; --card:#161b22; --border:#30363d; }
+  :root {
+    --bg:#0b0f17; --bg2:#0f1520; --fg:#e6edf3; --muted:#9aa4b2;
+    --accent:#58a6ff; --accent2:#bc8cff; --green:#3fb950;
+    --card:#161b22; --border:#30363d; --code:#0d1117;
+  }
   * { box-sizing:border-box; }
-  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--fg); line-height:1.7; }
-  html, body { height:100%; }
-  body { overflow:hidden; }
-  a { color:var(--accent); }
-  code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.9rem; }
-  /* Chat widget */
-  #ai-panel { position:fixed; inset:0; z-index:9999; display:flex; flex-direction:column; background:var(--card); overflow:hidden; }
-  .ai-head { display:flex; align-items:center; gap:.5rem; padding:.7rem 1rem; border-bottom:1px solid var(--border); background:#0d1117; }
-  .ai-head .ttl { font-weight:700; }
-  .ai-head .sp { flex:1; }
-  .ai-icon-btn { background:transparent; color:var(--muted); border:1px solid var(--border); border-radius:8px; padding:.25rem .6rem; cursor:pointer; font:inherit; font-size:.85rem; }
-  .ai-icon-btn:hover { color:var(--accent); border-color:var(--accent); }
-  #ai-settings { padding:.8rem 1rem; border-bottom:1px solid var(--border); display:grid; gap:.5rem; font-size:.88rem; }
-  #ai-settings[hidden] { display:none; }
-  #ai-settings label { color:var(--muted); }
-  #ai-settings input, #ai-settings select { width:100%; background:#0d1117; color:var(--fg); border:1px solid var(--border); border-radius:8px; padding:.45rem .6rem; font:inherit; }
-  .ai-row-f { display:grid; gap:.5rem; }
-  .ai-row-f[hidden] { display:none; }
-  .ai-presets { display:flex; flex-wrap:wrap; gap:.3rem; }
-  .ai-presets button { background:#0d1117; color:var(--accent); border:1px solid var(--border); border-radius:999px; padding:.15rem .7rem; cursor:pointer; font:inherit; font-size:.8rem; }
-  #ai-msgs { flex:1; overflow-y:auto; padding:1rem; display:flex; flex-direction:column; gap:.6rem; min-height:170px; }
-  .ai-msg { max-width:88%; padding:.6rem .9rem; border-radius:14px; white-space:pre-wrap; word-break:break-word; line-height:1.65; }
-  .ai-msg.user { align-self:flex-end; background:var(--accent); color:#0b0f17; }
-  .ai-msg.bot { align-self:flex-start; background:#0d1117; border:1px solid var(--border); }
-  .ai-msg.err { align-self:flex-start; background:#2a1215; border:1px solid #a33; color:#ffb4b4; }
-  .ai-msg.typing { align-self:flex-start; color:var(--muted); }
-  .ai-dots span { display:inline-block; animation:ai-blink 1.2s infinite; }
-  .ai-dots span:nth-child(2) { animation-delay:.2s; }
-  .ai-dots span:nth-child(3) { animation-delay:.4s; }
-  @keyframes ai-blink { 0%,80%,100% { opacity:.2; } 40% { opacity:1; } }
-  #ai-form { display:flex; gap:.5rem; padding:.8rem; border-top:1px solid var(--border); background:#0d1117; }
-  #ai-input { flex:1; resize:none; max-height:120px; background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:10px; padding:.6rem .8rem; font:inherit; }
-  #ai-send { background:var(--accent); color:#0b0f17; border:0; border-radius:10px; padding:.6rem 1.1rem; font:inherit; font-weight:700; cursor:pointer; }
-  #ai-send:disabled { opacity:.5; cursor:wait; }
-  .ai-hint { padding:0 .8rem .6rem; color:var(--muted); font-size:.75rem; background:#0d1117; }
-  .ai-model { font-size:.7rem; color:var(--muted); margin-top:.3rem; direction:ltr; text-align:left; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
-  .ai-msg pre { direction:ltr; text-align:left; margin:.5rem 0; }
-  .ai-msg code { background:#1c2431; padding:.05rem .3rem; border-radius:5px; }
-  .ai-msg ul, .ai-msg ol { margin:.2rem 0; padding-inline-start:1.4rem; }
-  .ai-msg table { border-collapse:collapse; margin:.4rem 0; font-size:.92em; }
-  .ai-msg th, .ai-msg td { border:1px solid var(--border); padding:.25rem .55rem; text-align:start; }
+  body { margin:0; font-family:Vazirmatn,system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--fg); line-height:1.75; }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  .wrap { max-width:1040px; margin:0 auto; padding:0 1.25rem; }
+  header { padding:4.5rem 1.25rem 2.5rem; text-align:center; background:radial-gradient(ellipse 70% 60% at 50% 0%, #172033 0%, var(--bg) 70%); }
+  .badge { display:inline-block; padding:.25rem .75rem; border:1px solid var(--border); border-radius:999px; color:var(--muted); font-size:.85rem; margin-bottom:1rem; }
+  h1 { font-size:3.2rem; margin:.2rem 0; letter-spacing:-.02em; background:linear-gradient(90deg,var(--accent),var(--accent2)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .tag { color:var(--muted); font-size:1.2rem; margin:.6rem auto 0; max-width:700px; }
+  .cta { margin-top:1.6rem; display:flex; gap:.75rem; justify-content:center; flex-wrap:wrap; }
+  .btn { display:inline-block; padding:.7rem 1.35rem; border-radius:8px; font-weight:600; font-size:.95rem; border:1px solid transparent; }
+  .btn-primary { background:var(--accent); color:#0b0f17; }
+  .btn-primary:hover { filter:brightness(1.1); text-decoration:none; }
+  .btn-ghost { border-color:var(--border); color:var(--fg); background:transparent; }
+  .btn-ghost:hover { border-color:var(--accent); text-decoration:none; }
+  main { padding:1rem 0 4rem; }
+  section { margin:2rem 0; }
+  h2 { font-size:1.5rem; margin:0 0 .75rem; color:var(--fg); }
+  h2 .dim { color:var(--muted); font-weight:400; font-size:.95em; }
+  .lead { color:var(--muted); margin-top:0; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:1rem; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:1.25rem 1.35rem; }
+  .card h3 { margin:0 0 .4rem; font-size:1.05rem; color:var(--accent); }
+  .card p { margin:0; color:var(--muted); font-size:.95rem; }
+  pre { background:var(--code); border:1px solid var(--border); border-radius:10px; padding:1rem 1.1rem; overflow:auto; direction:ltr; text-align:left; margin:.75rem 0; }
+  code { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.88rem; }
+  .inline { background:#1c2432; padding:.1rem .4rem; border-radius:5px; font-size:.85em; direction:ltr; display:inline-block; }
+  .k { color:#79c0ff; }
+  .s { color:#a5d6ff; }
+  .c { color:#8b949e; }
+  .g { color:var(--green); }
+  .split { display:grid; grid-template-columns:1.1fr .9fr; gap:1.25rem; align-items:start; }
+  @media (max-width:800px) { .split { grid-template-columns:1fr; } h1{font-size:2.4rem;} }
+  ul.clean { margin:.5rem 0 0; padding-right:1.2rem; color:var(--muted); }
+  ul.clean li { margin:.35rem 0; }
+  .pill { display:inline-block; font-size:.75rem; padding:.15rem .55rem; border-radius:999px; background:#1f2a3a; color:var(--accent); border:1px solid #263248; margin-left:.35rem; vertical-align:middle; }
+  footer { border-top:1px solid var(--border); color:var(--muted); padding:2rem 1.25rem 3rem; text-align:center; font-size:.88rem; }
+  .note { color:var(--muted); font-size:.9rem; border-right:3px solid var(--border); padding-right:.9rem; margin-top:.8rem; }
 </style>
 </head>
 <body>
-<section id="ai-panel" aria-label="گفتگو با هوش مصنوعی">
-  <div class="ai-head">
-    <span class="ttl">دستیار هوش مصنوعی</span>
-    <span id="ai-mode-label" class="ai-msg typing" style="padding:0;border:0;background:none"></span>
-    <span class="sp"></span>
-    <button id="ai-gear" type="button" class="ai-icon-btn" aria-expanded="false" aria-controls="ai-settings">تنظیمات</button>
-    <button id="ai-clear" type="button" class="ai-icon-btn">پاک‌کردن گفتگو</button>
+<header>
+  <div class="wrap">
+    <div class="badge">متن‌باز • MIT • v6.2.0</div>
+    <h1>ai-cli</h1>
+    <p class="tag">دستیار خط فرمان هوش مصنوعی برای لینوکس — رایگان، محلی و امن. مثل Claude Code، ولی بدون کلید API و بدون خروج داده از سیستم شما.</p>
+    <div class="cta">
+      <a class="btn btn-primary" href="https://github.com/legolasoriginall/ai-cli">مشاهده در GitHub</a>
+      <a class="btn btn-ghost" href="#install">نصب سریع</a>
+      <a class="btn btn-ghost" href="https://github.com/legolasoriginall/ai-cli#readme">مستندات</a>
+      <a class="btn btn-ghost" href="en/">English</a>
+    </div>
   </div>
-  <div id="ai-settings" hidden>
-    <label for="ai-mode">حالت اتصال</label>
-    <select id="ai-mode">
-      <option value="auto">خودکار: سرویس رایگان ← نود محلی شما</option>
-      <option value="pollinations">Pollinations (رایگان، بدون کلید)</option>
-      <option value="node">نود ai-cli روی همین کامپیوتر</option>
-      <option value="openai">سازگار با OpenAI (کلید خودتان)</option>
-    </select>
-    <div class="ai-row-f" data-for="node auto">
-      <label for="ai-node-url">آدرس نود محلی</label>
-      <input id="ai-node-url" type="url" dir="ltr" placeholder="http://127.0.0.1:8080">
-      <span>روی کامپیوتر خودتان اجرا کنید: <code dir="ltr">ai node --web-port 8080</code></span>
+</header>
+
+<main class="wrap">
+
+  <section class="split">
+    <div class="card">
+      <h2>یک دستور، جواب واقعی</h2>
+      <p class="lead">به زبان ساده بپرس؛ دستور آمادهٔ اجرا یا پاسخ دقیق لینوکسی بگیر.</p>
+<pre><code><span class="c"># پرسش ساده</span>
+ai <span class="s">"چطور فایل‌های بزرگ‌تر از ۱ گیگ را پیدا کنم؟"</span>
+
+<span class="c"># فقط دستور، بدون توضیح</span>
+ai --command-only <span class="s">"لیست پورت‌های باز TCP"</span>
+
+<span class="c"># اجرای امن با پیش‌نمایش</span>
+ai --execute --dry-run <span class="s">"نمایش مصرف دیسک /var"</span></code></pre>
     </div>
-    <div class="ai-row-f" data-for="pollinations auto">
-      <label for="ai-service-key">کلید اختصاصی Pollinations (اختیاری)</label>
-      <input id="ai-service-key" type="password" dir="ltr" autocomplete="off" placeholder="pk_…">
-      <span>با کلید اختصاصی، سقف رایگان عمومی روزانه محدودتان نمی‌کند. فقط در مرورگر شما ذخیره می‌شود. مالک صفحه می‌تواند لینک آماده بدهد: آدرس صفحه + ‎#k=YOUR_KEY‎ (فقط برای افراد مطمئن؛ هرکس لینک را داشته باشد کلید را دارد).</span>
+    <div class="card">
+      <h2>حالت کدنویسی <span class="dim"><code class="inline">ai code</code></span></h2>
+      <p class="lead">یک عامل تعاملی داخل ترمینال: فایل می‌خواند، ویرایش می‌کند، تست اجرا می‌کند و نتیجه واقعی را می‌بیند.</p>
+<pre><code><span class="g">❯</span> تست‌های مربوط به wifi را پیدا کن و خلاصه بده
+
+  <span class="k">Read</span>(tests/test_wifi_pentest.py)
+  <span class="k">Bash</span>(python3 -m pytest -q tests/test_wifi_pentest.py)
+
+  <span class="c">...خلاصهٔ مدل بر اساس خروجی واقعی</span></code></pre>
+      <p class="note">هر ویرایش قبل از نوشتن بکاپ می‌گیرد. دستور خطرناک تأیید می‌خواهد.</p>
     </div>
-    <div class="ai-row-f" data-for="openai">
-      <label>پیش‌تنظیم سریع</label>
-      <div class="ai-presets">
-        <button type="button" data-preset="openrouter">OpenRouter</button>
-        <button type="button" data-preset="groq">Groq</button>
-        <button type="button" data-preset="github">GitHub Models</button>
-        <button type="button" data-preset="ollama">Ollama محلی</button>
-        <button type="button" data-preset="pollinations">Pollinations</button>
+  </section>
+
+  <section>
+    <h2>چرا ai-cli؟</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>محلی و خصوصی</h3>
+        <p>در حالت <code class="inline">local</code> هیچ داده‌ای از سیستم شما بیرون نمی‌رود. مدل Hugging Face روی همان ماشین اجرا می‌شود.</p>
       </div>
-      <label for="ai-base-url">آدرس endpoint</label>
-      <input id="ai-base-url" type="url" dir="ltr" placeholder="https://openrouter.ai/api/v1">
-      <label for="ai-api-key">کلید API (فقط در مرورگر شما ذخیره می‌شود)</label>
-      <input id="ai-api-key" type="password" dir="ltr" autocomplete="off" placeholder="sk-…">
-      <label for="ai-model">مدل</label>
-      <input id="ai-model" type="text" dir="ltr" placeholder="gpt-4o-mini">
+      <div class="card">
+        <h3>رایگان، بدون کلید</h3>
+        <p>بدون API key و بدون ثبت‌نام. مدل‌های ابری رایگان (OpenCode / BlockRun) با failover خودکار وقتی مدل محلی در دسترس نیست.</p>
+      </div>
+      <div class="card">
+        <h3>امن به‌صورت پیش‌فرض</h3>
+        <p>gate مجوز مسیر، تأیید دستور خطرناک، audit log، بکاپ قبل از تغییر فایل و حذف خودکار secretها از خروجی.</p>
+      </div>
+      <div class="card">
+        <h3>حلقهٔ واقعی، نه حدس</h3>
+        <p>عامل بعد از تغییر کد، تست مربوط را اجرا می‌کند و خروجی واقعی را می‌خواند: درک → اقدام → مشاهده → تأیید.</p>
+      </div>
+      <div class="card">
+        <h3>سرور مدل دائمی</h3>
+        <p>مدل یک بار بارگذاری می‌شود و برای درخواست‌های بعدی آماده می‌ماند — بدون انتظار چند دقیقه‌ای روی هر دستور.</p>
+      </div>
+      <div class="card">
+        <h3>ابزارهای تخصصی لینوکس</h3>
+        <p>دانش آفلاین دستورات، autopilot چندمرحله‌ای با checkpoint، حافظهٔ نشست، مهارت‌ها (skills) و ارزیابی امنیتی scope-دار.</p>
+      </div>
     </div>
-    <div><button id="ai-save" type="button" class="ai-icon-btn">ذخیره تنظیمات</button>
-    <span id="ai-saved" role="status"></span></div>
+  </section>
+
+  <section class="card" id="install">
+    <h2>نصب</h2>
+<pre><code>git clone https://github.com/legolasoriginall/ai-cli.git
+cd ai-cli
+bash install.sh
+
+<span class="c"># یا نصب توسعه‌ای</span>
+pip install -e .</code></pre>
+    <p class="lead" style="margin-bottom:0">نیازمندی: Python 3.11+ و لینوکس. برای مدل محلی، اولین اجرا مدل را دانلود می‌کند.</p>
+  </section>
+
+  <section class="split">
+    <div class="card">
+      <h2>نمونه‌ها</h2>
+<pre><code><span class="c"># گفت‌وگوی تعاملی کدنویسی</span>
+ai code
+
+<span class="c"># اجرای یک کار و خروج (مناسب CI)</span>
+ai code "یک فایل hello.py بساز و تستش کن"
+
+<span class="c"># حالت خودکار چندمرحله‌ای</span>
+ai auto "لاگ‌های nginx را بررسی کن و مشکل را پیدا کن"
+
+<span class="c"># توضیح یک دستور</span>
+ai explain "tar -xzvf archive.tar.gz"
+
+<span class="c"># وضعیت سلامت</span>
+ai doctor</code></pre>
+    </div>
+    <div class="card">
+      <h2>امنیت و کنترل</h2>
+      <ul class="clean">
+        <li>دستورهای خطرناک قبل از اجرا تأیید می‌گیرند (<code class="inline">--yes</code> فقط وقتی خودتان می‌خواهید).</li>
+        <li>دسترسی به مسیرهای خارج از پروژه فقط با <code class="inline">ai grant &lt;path&gt; [read|write]</code>.</li>
+        <li>هر تغییر فایل بکاپ دارد: <code class="inline">ai recover &lt;path&gt;</code>.</li>
+        <li>لاگ ممیزی و redaction خودکار کلید/توکن.</li>
+        <li>اسکن امنیتی فقط روی دامنهٔ مجازِ از قبل ثبت‌شده (<code class="inline">ai pentest</code>).</li>
+      </ul>
+      <p class="note">این ابزار برای تست سیستم‌هایی است که مالک آن هستید یا اجازهٔ کتبی دارید.</p>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>معماری کوتاه</h2>
+    <div class="grid">
+      <div>
+        <h3 style="margin:0 0 .3rem;color:var(--accent)">رابط</h3>
+        <p class="lead" style="margin:0">لایهٔ bash نازک + هستهٔ Python. بدون بارگذاری torch برای مسیرهای سبک.</p>
+      </div>
+      <div>
+        <h3 style="margin:0 0 .3rem;color:var(--accent)">موتور</h3>
+        <p class="lead" style="margin:0">مدل محلی، سرور HTTP محلی، کش پاسخ، محدودیت نرخ و خطاهای ساخت‌یافته.</p>
+      </div>
+      <div>
+        <h3 style="margin:0 0 .3rem;color:var(--accent)">عامل</h3>
+        <p class="lead" style="margin:0">ابزارهای read/list/grep/bash/write/edit + حافظه + مهارت + checkpoint.</p>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><strong>ai-cli</strong> — پروژهٔ متن‌باز با مجوز MIT</p>
+    <p><a href="https://github.com/legolasoriginall/ai-cli">GitHub</a> · <a href="https://github.com/legolasoriginall/ai-cli/issues">Issues</a> · <a href="https://github.com/legolasoriginall/ai-cli#readme">README</a></p>
   </div>
-  <div id="ai-msgs" role="log" aria-live="polite"></div>
-  <form id="ai-form">
-    <textarea id="ai-input" rows="1" placeholder="پیام خود را بنویسید… (Enter برای ارسال)" aria-label="متن پیام"></textarea>
-    <button id="ai-send" type="submit">ارسال</button>
-  </form>
-  <div class="ai-hint">پاسخ‌ها ممکن است دقیق نباشند. گفتگو و کلید احتمالی فقط در مرورگر شما ذخیره می‌شوند.</div>
-</section>
-<script>
-(function () {
-  'use strict';
-  var LS_KEY = 'ai-cli-chat-settings-v1';
-  var HIST_KEY = 'ai-cli-chat-history-v1';
-  var WELCOME_TEXT = 'سلام! سوالتان را بپرسید. می‌توانید «تنظیمات» را هم باز کنید تا نود محلی خودتان (ai node) یا کلید API خودتان را وصل کنید.';
-  var SYS = 'You are the AI assistant embedded in the ai-cli project website. Answer in the same language the user writes in (Persian if they write Persian). Be concise, friendly and accurate. '
-    + 'Context: ai-cli is a free Linux CLI AI assistant (local Hugging Face models or free cloud models, no API key needed) with a Claude-Code-style coding agent (ai code), scope-gated pentest/wifi scanners, bundled skills, and a free P2P AI cloud node (ai node). '
-    + 'Install: curl -fsSL https://raw.githubusercontent.com/legolasoriginall/ai-cli/main/install.sh | bash — Docs: https://legolasoriginall.github.io/ai-cli/';
-  var PRESETS = {
-    openrouter: ['https://openrouter.ai/api/v1', 'deepseek/deepseek-chat-v3-0324:free'],
-    groq: ['https://api.groq.com/openai/v1', 'llama-3.3-70b-versatile'],
-    github: ['https://models.github.ai/inference', 'gpt-4o-mini'],
-    ollama: ['http://127.0.0.1:11434/v1', 'llama3.1'],
-    pollinations: ['https://text.pollinations.ai/openai', 'openai-fast']
-  };
-  var MODE_LABELS = {
-    auto: 'حالت خودکار', pollinations: 'Pollinations رایگان',
-    node: 'نود محلی شما', openai: 'endpoint شخصی شما'
-  };
-
-  var settings = {
-    mode: 'auto', nodeUrl: 'http://127.0.0.1:8080', serviceKey: '',
-    baseUrl: PRESETS.openrouter[0], apiKey: '', model: PRESETS.openrouter[1]
-  };
-  try {
-    var saved = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
-    if (saved) settings = Object.assign(settings, saved);
-  } catch (e) { /* private mode etc. — defaults are fine */ }
-  function saveSettings() {
-    try { localStorage.setItem(LS_KEY, JSON.stringify(settings)); } catch (e) {}
-  }
-  // Dedicated-key link: <page-url>#k=KEY — adopt the key into settings,
-  // then strip the fragment so it does not linger in the address bar.
-  try {
-    if (location.hash && location.hash.length > 1) {
-      var fragKey = new URLSearchParams(location.hash.slice(1)).get('k');
-      if (fragKey) {
-        settings.serviceKey = fragKey;
-        saveSettings();
-        window.history.replaceState(null, '', location.pathname + location.search);
-      }
-    }
-  } catch (e) {}
-
-  var $ = function (id) { return document.getElementById(id); };
-  var panel = $('ai-panel'), msgs = $('ai-msgs'),
-      form = $('ai-form'), input = $('ai-input'), sendBtn = $('ai-send'),
-      gearBtn = $('ai-gear'), settingsBox = $('ai-settings'),
-      modeSel = $('ai-mode'), savedNote = $('ai-saved'), modeLabel = $('ai-mode-label');
-  var history = [], busy = false, welcomed = false;
-
-  function trimSlash(u) { return (u || '').trim().replace(/\/+$/, ''); }
-  function isTypeError(err) {
-    return !!err && (err.name === 'TypeError' || err instanceof TypeError);
-  }
-  function completionsUrl(u) {
-    u = trimSlash(u);
-    if (!u) throw new Error('آدرس endpoint را در تنظیمات وارد کنید.');
-    if (u.endsWith('/chat/completions') || u.endsWith('/openai')) return u;
-    return u + '/chat/completions';
-  }
-
-  function syncForm() {
-    modeSel.value = settings.mode;
-    $('ai-node-url').value = settings.nodeUrl || '';
-    $('ai-service-key').value = settings.serviceKey || '';
-    $('ai-base-url').value = settings.baseUrl || '';
-    $('ai-api-key').value = settings.apiKey || '';
-    $('ai-model').value = settings.model || '';
-    syncModeVisibility();
-    modeLabel.textContent = '· ' + (MODE_LABELS[settings.mode] || '');
-  }
-  function readForm() {
-    settings.mode = modeSel.value;
-    settings.nodeUrl = $('ai-node-url').value.trim() || settings.nodeUrl;
-    settings.serviceKey = $('ai-service-key').value.trim();
-    settings.baseUrl = $('ai-base-url').value.trim();
-    settings.apiKey = $('ai-api-key').value.trim();
-    settings.model = $('ai-model').value.trim();
-    saveSettings();
-    syncModeVisibility();
-    modeLabel.textContent = '· ' + (MODE_LABELS[settings.mode] || '');
-  }
-  function syncModeVisibility() {
-    var rows = settingsBox.querySelectorAll('[data-for]');
-    Array.prototype.forEach.call(rows, function (row) {
-      row.hidden = row.getAttribute('data-for').split(' ').indexOf(settings.mode) < 0;
-    });
-  }
-  modeSel.addEventListener('change', readForm);
-  $('ai-save').addEventListener('click', function () {
-    readForm();
-    savedNote.textContent = 'ذخیره شد.';
-    setTimeout(function () { savedNote.textContent = ''; }, 2500);
-  });
-  Array.prototype.forEach.call(settingsBox.querySelectorAll('[data-preset]'), function (btn) {
-    btn.addEventListener('click', function () {
-      var p = PRESETS[btn.getAttribute('data-preset')];
-      if (!p) return;
-      settings.mode = 'openai';
-      settings.baseUrl = p[0];
-      settings.model = p[1];
-      if (btn.getAttribute('data-preset') === 'pollinations') settings.apiKey = '';
-      saveSettings();
-      syncForm();
-      savedNote.textContent = 'پیش‌تنظیم اعمال شد؛ کلید (در صورت نیاز) را وارد و ذخیره کنید.';
-    });
-  });
-  gearBtn.addEventListener('click', function () {
-    var open = settingsBox.hidden;
-    settingsBox.hidden = !open;
-    gearBtn.setAttribute('aria-expanded', String(open));
-  });
-
-  function showWelcome() {
-    addMsg('bot', WELCOME_TEXT);
-  }
-  function openChat() {
-    if (!welcomed) {
-      welcomed = true;
-      showWelcome();
-    }
-    input.focus();
-  }
-  $('ai-clear').addEventListener('click', function () {
-    history = [];
-    welcomed = false;
-    msgs.innerHTML = '';
-    try { localStorage.removeItem(HIST_KEY); } catch (e) {}
-    showWelcome();
-    welcomed = true;
-    input.focus();
-  });
-  // The chat is always visible: the whole page is the chat environment.
-
-  function escapeHtml(s) {
-    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  }
-  // Minimal XSS-safe Markdown: escape everything first, then re-introduce
-  // a small allow-list of tags (code fences/spans, bold, italic, https
-  // links). Model output is untrusted, so nothing raw ever becomes HTML.
-  function inlineMd(escaped) {
-    return escaped
-      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,
-        '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-  }
-  function renderMarkdown(src) {
-    var blocks = [];
-    var work = String(src).replace(/```[^\n`]*\n?([\s\S]*?)(```|$)/g, function (m, code) {
-      blocks.push('<pre><code>' + escapeHtml(code.replace(/\n+$/, '')) + '</code></pre>');
-      return '\uE000' + (blocks.length - 1) + '\uE001';
-    });
-    var lines = escapeHtml(work).split('\n');
-    var parts = []; // {html, block}
-    function isTableSep(s) {
-      return /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/.test(s) && s.indexOf('-') >= 0;
-    }
-    function tableCells(s) {
-      var t = s.trim();
-      if (t.charAt(0) === '|') t = t.slice(1);
-      if (t.charAt(t.length - 1) === '|') t = t.slice(0, -1);
-      return t.split('|').map(function (c) { return inlineMd(c.trim()); });
-    }
-    var i = 0;
-    while (i < lines.length) {
-      var line = lines[i];
-      var fence = line.trim().match(/^\uE000(\d+)\uE001$/);
-      if (fence) { parts.push({ html: blocks[+fence[1]], block: true }); i++; continue; }
-      if (line.indexOf('|') >= 0 && i + 1 < lines.length && isTableSep(lines[i + 1])) {
-        var head = tableCells(line), rows = [];
-        i += 2;
-        while (i < lines.length && lines[i].indexOf('|') >= 0 && lines[i].trim() !== '') {
-          var cells = tableCells(lines[i]);
-          while (cells.length < head.length) cells.push('');
-          rows.push(cells.slice(0, head.length));
-          i++;
-        }
-        var tbl = '<table><thead><tr>' + head.map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr></thead>';
-        if (rows.length) {
-          tbl += '<tbody>' + rows.map(function (r) {
-            return '<tr>' + r.map(function (c) { return '<td>' + c + '</td>'; }).join('') + '</tr>';
-          }).join('') + '</tbody>';
-        }
-        parts.push({ html: tbl + '</table>', block: true });
-        continue;
-      }
-      var ulItem = line.match(/^\s*[-*•]\s+(.*)$/);
-      if (ulItem) {
-        var items = [];
-        while (i < lines.length) {
-          var m1 = lines[i].match(/^\s*[-*•]\s+(.*)$/);
-          if (!m1) break;
-          items.push('<li>' + inlineMd(m1[1]) + '</li>');
-          i++;
-        }
-        parts.push({ html: '<ul>' + items.join('') + '</ul>', block: true });
-        continue;
-      }
-      var olItem = line.match(/^\s*\d+[.)]\s+(.*)$/);
-      if (olItem) {
-        var oitems = [];
-        while (i < lines.length) {
-          var m2 = lines[i].match(/^\s*\d+[.)]\s+(.*)$/);
-          if (!m2) break;
-          oitems.push('<li>' + inlineMd(m2[1]) + '</li>');
-          i++;
-        }
-        parts.push({ html: '<ol>' + oitems.join('') + '</ol>', block: true });
-        continue;
-      }
-      parts.push({ html: inlineMd(line), block: false });
-      i++;
-    }
-    var joined = '';
-    parts.forEach(function (p, idx) {
-      if (idx > 0 && !p.block && !parts[idx - 1].block) joined += '<br>';
-      else if (idx > 0 && !p.block && parts[idx - 1].block) joined += '<br>';
-      joined += p.html;
-    });
-    return joined.replace(/\uE000(\d+)\uE001/g, function (m, n) { return blocks[+n]; });
-  }
-  function appendModelCaption(bubble, model) {
-    if (!model) return;
-    var d = document.createElement('div');
-    d.className = 'ai-model';
-    d.textContent = model;
-    bubble.appendChild(d);
-  }
-  function addMsg(role, text, extraClass, model) {
-    var div = document.createElement('div');
-    div.className = 'ai-msg ' + (role === 'user' ? 'user' : role === 'err' ? 'err' : 'bot') + (extraClass ? ' ' + extraClass : '');
-    if (role === 'bot') div.innerHTML = renderMarkdown(text);
-    else div.textContent = text;
-    if (model) appendModelCaption(div, model);
-    msgs.appendChild(div);
-    msgs.scrollTop = msgs.scrollHeight;
-    return div;
-  }
-  function persistHistory() {
-    try { localStorage.setItem(HIST_KEY, JSON.stringify(history.slice(-40))); } catch (e) {}
-  }
-  function loadHistory() {
-    try {
-      var raw = JSON.parse(localStorage.getItem(HIST_KEY) || '[]');
-      if (!Array.isArray(raw)) return;
-      raw.forEach(function (m) {
-        if (m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'assistant')) {
-          var item = { role: m.role, content: m.content.slice(0, 8000) };
-          if (typeof m.model === 'string' && m.model) item.model = m.model.slice(0, 80);
-          history.push(item);
-          addMsg(m.role === 'user' ? 'user' : 'bot', item.content, '', item.model);
-        }
-      });
-      if (history.length) welcomed = true;
-    } catch (e) { /* corrupt/blocked storage — start fresh */ }
-  }
-
-  function httpError(status, body) {
-    if (status === 401 || status === 403)
-      return new Error('کلید API رد شد یا دسترسی ندارید (HTTP ' + status + '). کلید و مدل را در تنظیمات بررسی کنید.');
-    if (status === 402 || status === 429)
-      return new Error('سقف پاسخ رایگان این سرویس پر شده است (HTTP ' + status + '). کمی بعد دوباره تلاش کنید یا در تنظیمات، endpoint و کلید خودتان را وارد کنید.');
-    if (status === 404)
-      return new Error('endpoint یا مدل پیدا نشد (HTTP 404). آدرس و نام مدل را در تنظیمات بررسی کنید.');
-    var snippet = (body || '').slice(0, 160).trim();
-    return new Error('خطای سرویس مدل (HTTP ' + status + ')' + (snippet ? ': ' + snippet : ''));
-  }
-
-  function fetchWithTimeout(url, opts) {
-    var controller = new AbortController();
-    var timer = setTimeout(function () { controller.abort(); }, 90000);
-    opts = Object.assign({}, opts, { signal: controller.signal });
-    return fetch(url, opts).then(function (r) {
-      clearTimeout(timer);
-      return r;
-    }, function (err) {
-      clearTimeout(timer);
-      if (err && err.name === 'AbortError')
-        throw new Error('پاسخ مدل بیش از حد طول کشید. دوباره تلاش کنید.');
-      throw err;
-    });
-  }
-
-  // OpenAI-compatible chat (also used for Pollinations). Streams when the
-  // server sends SSE, otherwise parses the single JSON response.
-  function chatCompletions(opts, onToken) {
-    var url = completionsUrl(opts.url);
-    var headers = { 'Content-Type': 'application/json' };
-    if (opts.key) headers['Authorization'] = 'Bearer ' + opts.key;
-    var body = {
-      model: opts.model || undefined,
-      messages: [{ role: 'system', content: SYS }].concat(history.slice(-12)),
-      stream: true
-    };
-    var modelName = opts.model || '';
-    return fetchWithTimeout(url, {
-      method: 'POST', headers: headers, body: JSON.stringify(body)
-    }).then(function (resp) {
-      if (!resp.ok) {
-        return resp.text().then(function (t) { throw httpError(resp.status, t); });
-      }
-      var ctype = resp.headers.get('content-type') || '';
-      if (ctype.indexOf('text/event-stream') >= 0 && resp.body) {
-        var reader = resp.body.getReader();
-        var decoder = new TextDecoder();
-        var buf = '', full = '', started = false;
-        function pump() {
-          return reader.read().then(function (res) {
-            if (res.done) {
-              if (!full.trim()) throw new Error('پاسخ مدل خالی بود. دوباره تلاش کنید.');
-              return { text: full, model: modelName };
-            }
-            buf += decoder.decode(res.value, { stream: true });
-            var lines = buf.split('\n');
-            buf = lines.pop();
-            lines.forEach(function (line) {
-              line = line.trim();
-              if (line.indexOf('data:') !== 0) return;
-              var payload = line.slice(5).trim();
-              if (payload === '[DONE]') return;
-              try {
-                var json = JSON.parse(payload);
-                if (json.model) modelName = json.model;
-                var delta = json.choices && json.choices[0] &&
-                  (json.choices[0].delta.content || json.choices[0].text);
-                if (delta) { full += delta; started = true; onToken(delta); }
-              } catch (e) { /* partial line — ignore */ }
-            });
-            return pump();
-          });
-        }
-        return pump().catch(function (err) {
-          if (full) return { text: full, model: modelName };
-          throw err;
-        });
-      }
-      return resp.json().then(function (data) {
-        var content = data.choices && data.choices[0] && data.choices[0].message &&
-          data.choices[0].message.content;
-        if (!content) throw new Error('پاسخ مدل خالی بود. دوباره تلاش کنید.');
-        onToken(content);
-        return { text: content, model: data.model || modelName };
-      });
-    }).catch(function (err) {
-      if (isTypeError(err))
-        throw new Error('اتصال به سرویس مدل برقرار نشد (احتمالاً محدودیت شبکه یا CORS). در تنظیمات حالت دیگری را امتحان کنید.');
-      throw err;
-    });
-  }
-
-  // Local ai-cli node (distributed_ai web UI): POST /api/inference.
-  function chatNode(onToken) {
-    var base = trimSlash(settings.nodeUrl || 'http://127.0.0.1:8080');
-    var transcript = history.map(function (m) {
-      return (m.role === 'user' ? 'کاربر' : 'دستیار') + ': ' + m.content;
-    }).join('\n');
-    var prompt = SYS + '\n\n' + transcript + '\nدستیار:';
-    return fetchWithTimeout(base + '/api/inference', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt: prompt, model: 'free-auto' })
-    }).then(function (resp) {
-      if (!resp.ok) {
-        return resp.text().then(function (t) { throw httpError(resp.status, t); });
-      }
-      return resp.json().then(function (data) {
-        var content = data.text || data.response || data.output || '';
-        if (!content) throw new Error('نود محلی پاسخ خالی برگرداند. وضعیت نود را با ai node بررسی کنید.');
-        onToken(content);
-        return { text: content, model: 'نود محلی شما' };
-      });
-    }).catch(function (err) {
-      if (isTypeError(err))
-        throw new Error('اتصال به نود محلی (' + base + ') برقرار نشد. مطمئن شوید روی همین کامپیوتر با دستور ai node --web-port 8080 اجرا شده است.');
-      throw err;
-    });
-  }
-
-  function askAssistant(onToken) {
-    if (settings.mode === 'openai') {
-      return chatCompletions(
-        { url: settings.baseUrl, key: settings.apiKey, model: settings.model }, onToken);
-    }
-    if (settings.mode === 'node') return chatNode(onToken);
-    if (settings.mode === 'pollinations') {
-      return chatCompletions(
-        { url: 'https://text.pollinations.ai/openai', key: settings.serviceKey || '', model: 'openai-fast' }, onToken);
-    }
-    // auto: free service first; fall back to the local node only if the
-    // service failed before producing any token.
-    var started = false;
-    return chatCompletions(
-      { url: 'https://text.pollinations.ai/openai', key: settings.serviceKey || '', model: 'openai-fast' },
-      function (tok) { started = true; onToken(tok); }
-    ).catch(function (err) {
-      if (started) throw err;
-      return chatNode(onToken);
-    });
-  }
-
-  form.addEventListener('submit', function (ev) {
-    ev.preventDefault();
-    var text = input.value.trim();
-    if (!text || busy) return;
-    input.value = '';
-    input.style.height = 'auto';
-    history.push({ role: 'user', content: text });
-    persistHistory();
-    addMsg('user', text);
-    busy = true;
-    sendBtn.disabled = true;
-    var bubble = addMsg('bot', '', 'typing');
-    bubble.innerHTML = 'در حال نوشتن<span class="ai-dots"><span>.</span><span>.</span><span>.</span></span>';
-    var firstToken = true;
-    askAssistant(function (tok) {
-      if (firstToken) { bubble.classList.remove('typing'); bubble.textContent = ''; firstToken = false; }
-      bubble.textContent += tok;
-      msgs.scrollTop = msgs.scrollHeight;
-    }).then(function (result) {
-      var reply = result && result.text ? result.text : '';
-      if (reply) {
-        var item = { role: 'assistant', content: reply };
-        if (result.model) item.model = result.model;
-        history.push(item);
-        bubble.innerHTML = renderMarkdown(reply);
-        appendModelCaption(bubble, item.model);
-      }
-      if (history.length > 40) history = history.slice(-24);
-      persistHistory();
-      busy = false;
-      sendBtn.disabled = false;
-      input.focus();
-    }).catch(function (err) {
-      bubble.remove();
-      addMsg('err', (err && err.message) || String(err));
-      busy = false;
-      sendBtn.disabled = false;
-      input.focus();
-    });
-  });
-
-  input.addEventListener('keydown', function (ev) {
-    if (ev.key === 'Enter' && !ev.shiftKey) {
-      ev.preventDefault();
-      form.requestSubmit();
-    }
-  });
-  input.addEventListener('input', function () {
-    input.style.height = 'auto';
-    input.style.height = Math.min(input.scrollHeight, 120) + 'px';
-  });
-
-  syncForm();
-  loadHistory();
-  openChat();
-})();
-</script>
+</footer>
 </body>
 </html>
