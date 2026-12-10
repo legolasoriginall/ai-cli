@@ -653,6 +653,25 @@ async def _async_generate(path: str, data: dict[str, Any], writer: asyncio.Strea
     _async_write(writer, 200, {"model": MODEL_ID, "generated_text": answer, "cached": False})
 
 
+async def _async_embeddings(data: dict[str, Any], writer: asyncio.StreamWriter) -> None:
+    if MODEL is None:
+        err = _model_ready_error()
+        _async_write(writer, err.http_status, {**err.to_dict(), "detail": STARTUP_ERROR})
+        return
+    texts, emb_err = _validate_embedding_texts(data)
+    if emb_err is not None:
+        _async_write(writer, emb_err.http_status, emb_err.to_dict())
+        return
+    try:
+        vectors = await asyncio.to_thread(_embed_texts_locked, MODEL, texts)
+    except Exception as exc:  # noqa: BLE001
+        classified = classify(exc)
+        _async_write(writer, 500, GenerationError(
+            f"embeddings failed: {classified.message}").to_dict())
+        return
+    _async_write(writer, 200, {"model": MODEL_ID, "embeddings": vectors, "count": len(vectors)})
+
+
 async def _async_dispatch(method: str, path: str, headers: dict[str, str], reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
     peer = writer.get_extra_info("peername") or ("unknown", 0)
     if not rate_limit_allows(str(peer[0])):
@@ -692,22 +711,7 @@ async def _async_dispatch(method: str, path: str, headers: dict[str, str], reade
         else:
             await _async_stream_generate(MODEL, data, writer)
     elif method == "POST" and path == "/embeddings":
-        if MODEL is None:
-            err = _model_ready_error()
-            _async_write(writer, err.http_status, {**err.to_dict(), "detail": STARTUP_ERROR})
-            return
-        texts, emb_err = _validate_embedding_texts(data)
-        if emb_err is not None:
-            _async_write(writer, emb_err.http_status, emb_err.to_dict())
-            return
-        try:
-            vectors = await asyncio.to_thread(_embed_texts_locked, MODEL, texts)
-        except Exception as exc:  # noqa: BLE001
-            classified = classify(exc)
-            _async_write(writer, 500, GenerationError(
-                f"embeddings failed: {classified.message}").to_dict())
-            return
-        _async_write(writer, 200, {"model": MODEL_ID, "embeddings": vectors, "count": len(vectors)})
+        await _async_embeddings(data, writer)
     else:
         _async_write(writer, 404, NotFoundError("not found").to_dict())
 
