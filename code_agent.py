@@ -35,6 +35,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, Callable, cast
 
 import audit
@@ -1116,6 +1117,9 @@ POKE_CAP = 2  # AlphaCode auto_poke: at most two self-followups per turn
 POKE_GOAL = "Continue the remaining work you listed. Do not repeat finished steps."
 # Tools that change the working tree; any success revokes prior verification.
 MUTATING_TOOLS = {"write", "edit", "multiedit", "apply_patch"}
+# Read-only kinds (no filesystem/state mutation); consecutive runs of these
+# may execute in parallel. Everything else stays strictly sequential.
+READONLY_TOOLS = {"read", "list", "grep", "discover_tools", "jobs", "session_search"}
 
 
 def _unfinished(prose: str) -> bool:
@@ -1180,17 +1184,15 @@ def run_turn(state: State, generate: Callable[[dict[str, Any]], str], goal: str,
             fire_hook(state, "turn_end", emit, goal)
             return
         context += f"\n\nAssistant: {reply}"
-        for call in calls:
-            result = run_one_call(state, call, output, emit)
-            context += f"\n[{call.kind} result]\n{result[:MAX_OUTPUT]}"
-            if state.guard.tripped:
-                note = (f"Stopping: the same command failed {evidence.FAILURE_LIMIT} "
-                        f"times in a row. Change approach before retrying.")
-                output("\n" + note)
-                if emit:
-                    emit("error", error=note)
-                fire_hook(state, "turn_end", emit, goal)
-                return
+        context, stopped = _run_calls(state, calls, output, emit, context)
+        if stopped:
+            note = (f"Stopping: the same command failed {evidence.FAILURE_LIMIT} "
+                    f"times in a row. Change approach before retrying.")
+            output("\n" + note)
+            if emit:
+                emit("error", error=note)
+            fire_hook(state, "turn_end", emit, goal)
+            return
 
 
 def run_one_call(state: State, call: ToolCall, output: Callable[[str], None],
@@ -1207,6 +1209,83 @@ def run_one_call(state: State, call: ToolCall, output: Callable[[str], None],
         emit("tool", tool=call.kind, target=call_target(call), result=result)
     track_outcome(state, call, result)
     return result
+
+
+def _readonly_runs(calls: list[ToolCall]) -> list[list[ToolCall]]:
+    """Split calls into maximal read-only runs and singleton other calls."""
+    runs: list[list[ToolCall]] = []
+    current: list[ToolCall] = []
+    for call in calls:
+        if call.kind in READONLY_TOOLS:
+            current.append(call)
+            continue
+        if current:
+            runs.append(current)
+            current = []
+        runs.append([call])
+    if current:
+        runs.append(current)
+    return runs
+
+
+def _run_readonly_group(state: State, group: list[ToolCall],
+                        output: Callable[[str], None],
+                        emit: Callable[..., None] | None) -> list[tuple[ToolCall, str]]:
+    """Run a read-only group: hooks/output sequential, execution parallel.
+
+    show_call/show_result lines are buffered per call and flushed in the
+    original per-call pairing after execution, so the output stream and the
+    emit("tool", ...) order are byte-identical to sequential execution.
+    """
+    call_lines: list[list[str]] = [[] for _ in group]
+    for lines, call in zip(call_lines, group):
+        show_call(lines.append, call)
+    blocked = [fire_hook(state, "pre_tool", emit, call_target(call)) for call in group]
+    results = ["blocked by pre_tool hook" if block else "" for block in blocked]
+    runnable = [i for i, block in enumerate(blocked) if not block]
+    if runnable:
+        with ThreadPoolExecutor(max_workers=min(4, len(group))) as pool:
+            futures = {pool.submit(execute, state, group[i]): i for i in runnable}
+            for future, index in futures.items():
+                results[index] = future.result()
+    result_lines: list[list[str]] = [[] for _ in group]
+    for lines, result in zip(result_lines, results):
+        show_result(lines.append, result)
+    pairs: list[tuple[ToolCall, str]] = []
+    for index, call in enumerate(group):
+        if not blocked[index]:
+            fire_hook(state, "post_tool", emit, results[index][:2000])
+        for line in call_lines[index]:
+            output(line)
+        for line in result_lines[index]:
+            output(line)
+        if emit:
+            emit("tool", tool=call.kind, target=call_target(call), result=results[index])
+        track_outcome(state, call, results[index])
+        pairs.append((call, results[index]))
+        if state.guard is not None and state.guard.tripped:
+            break
+    return pairs
+
+
+def _run_calls(state: State, calls: list[ToolCall], output: Callable[[str], None],
+               emit: Callable[..., None] | None, context: str) -> tuple[str, bool]:
+    """Run one reply's calls in order; parallelise read-only runs only.
+
+    Returns (context, stopped) where stopped means the failure guard tripped
+    after some call's tracked outcome, so later calls must not run.
+    """
+    for run in _readonly_runs(calls):
+        pairs: list[tuple[ToolCall, str]]
+        if len(run) > 1:  # maximal read-only run (see _readonly_runs)
+            pairs = _run_readonly_group(state, run, output, emit)
+        else:
+            pairs = [(run[0], run_one_call(state, run[0], output, emit))]
+        for call, result in pairs:
+            context += f"\n[{call.kind} result]\n{result[:MAX_OUTPUT]}"
+        if state.guard is not None and state.guard.tripped:
+            return context, True
+    return context, False
 
 
 EXIT_MARK = re.compile(r"\[exit (-?\d+)\]\s*$")
