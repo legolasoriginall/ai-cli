@@ -7,7 +7,7 @@ import logging
 import os
 import uuid
 from pathlib import Path
-from typing import List
+from typing import Any
 
 from .network import P2PNetwork, NodeRole
 from .sharding import ModelRegistry
@@ -26,10 +26,10 @@ logger = logging.getLogger(__name__)
 class DistributedAI:
     """Main entry point for the distributed AI node."""
 
-    def __init__(self, node_id: str = None, role: NodeRole = NodeRole.WORKER,
-                 bootstrap_nodes: List[str] = None,
+    def __init__(self, node_id: str | None = None, role: NodeRole = NodeRole.WORKER,
+                 bootstrap_nodes: list[str] | None = None,
                  web_port: int = 8080,
-                 model_dir: str = "./models"):
+                 model_dir: str = "./models") -> None:
         self.node_id = node_id or f"node-{uuid.uuid4().hex[:8]}"
         self.role = role
         self.bootstrap_nodes = bootstrap_nodes or []
@@ -37,14 +37,14 @@ class DistributedAI:
         self.model_dir = Path(model_dir)
 
         # Core components
-        self.network = P2PNetwork(self.node_id, bootstrap_nodes=self.bootstrap_nodes)
+        self.network: Any = P2PNetwork(self.node_id, bootstrap_nodes=self.bootstrap_nodes)
         self.registry = ModelRegistry()
         self.coordinator = InferenceCoordinator(self.network, self.registry, self.node_id)
-        self.web_ui = WebUI(self.network, self.coordinator, self.registry, port=web_port) if WebUI else None
+        self.web_ui = WebUI(self.network, self.coordinator, self.registry, port=web_port) if WebUI is not None else None
 
         self.running = False
 
-    async def start(self):
+    async def start(self) -> None:
         """Start the distributed AI node"""
         logger.info(f"Starting Distributed AI node: {self.node_id} ({self.role.value})")
         self.running = True
@@ -67,10 +67,10 @@ class DistributedAI:
         else:
             logger.warning("Web UI unavailable (aiohttp not installed). Install aiohttp to serve inference.")
 
-    async def _announce_capabilities(self):
+    async def _announce_capabilities(self) -> None:
         """Announce this node's models and shards to the network"""
         models = self._scan_models()
-        shards = []  # In real implementation, load actual shards
+        shards: list[Any] = []  # In real implementation, load actual shards
 
         node_info = NodeInfo(
             node_id=self.node_id,
@@ -88,7 +88,7 @@ class DistributedAI:
 
         await self.network.broadcast("node_info", asdict(node_info))
 
-    def _scan_models(self) -> List[str]:
+    def _scan_models(self) -> list[str]:
         """Scan model directory for available models"""
         models = []
         if self.model_dir.exists():
@@ -101,7 +101,7 @@ class DistributedAI:
         """Get system memory in GB"""
         try:
             import psutil
-            return psutil.virtual_memory().total / (1024**3)
+            return float(psutil.virtual_memory().total / (1024**3))
         except:
             return 8.0
 
@@ -109,18 +109,18 @@ class DistributedAI:
         """Check if GPU is available"""
         try:
             import torch
-            return torch.cuda.is_available()
+            return bool(torch.cuda.is_available())
         except:
             return False
 
-    async def stop(self):
+    async def stop(self) -> None:
         """Stop the node"""
         logger.info(f"Stopping node {self.node_id}")
         self.running = False
         await self.network.stop()
 
 
-async def main():
+async def main() -> None:
     import argparse
 
     parser = argparse.ArgumentParser(description="Distributed AI Network Node")
