@@ -75,13 +75,7 @@ RATE_LIMIT_ENABLED = os.environ.get("AI_RATE_LIMIT", "1").lower() in ("1", "true
 
 # Token-prefix cache: tokenize static prompt prefixes only once. Safe and
 # effective on CPU where tokenization itself costs measurable time.
-<<<<<<< HEAD
 TOKEN_CACHE = TokenCache(int(os.environ.get("AI_TOKEN_CACHE_SIZE", "64")))
-=======
-TOKEN_CACHE: OrderedDict[int, Any] = OrderedDict()
-TOKEN_CACHE_MAX = int(os.environ.get("AI_TOKEN_CACHE_SIZE", "64"))
-TOKEN_LOCK = threading.Lock()
->>>>>>> origin/main
 
 MODEL = None
 MODEL_ID = ""
@@ -89,7 +83,6 @@ STARTUP_ERROR = ""
 # A single model instance is not thread-safe: serialize generation requests.
 GENERATION_LOCK = threading.Lock()
 # LRU cache: identical prompts get an instant answer with zero CPU.
-<<<<<<< HEAD
 CACHE = LRUCache[str, str](int(os.environ.get("AI_CACHE_SIZE", "128")))
 
 # Rate limit tracking: IP -> list of request timestamps
@@ -139,16 +132,9 @@ def _model_ready_error() -> AiCliError:
     if STARTUP_ERROR:
         return ModelLoadError(STARTUP_ERROR or "model failed to load")
     return ModelNotReadyError("model still loading", hint="retry once /health reports ok")
-=======
-CACHE: OrderedDict[str, str] = OrderedDict()
-CACHE_LOCK = threading.Lock()
-CACHE_MAX = int(os.environ.get("AI_CACHE_SIZE", "128"))
-CACHE_HITS = 0
-CACHE_MISSES = 0
->>>>>>> origin/main
 
 
-def cached_encode(tokenizer: Any, text: str) -> Any:
+def cached_encode(tokenizer, text: str):
     key = hash(text)
     return TOKEN_CACHE.get_or_encode(key, tokenizer, text)
 
@@ -167,15 +153,10 @@ def _safe_float(value: Any, default: float) -> float:
         return default
 
 
-<<<<<<< HEAD
 def make_cache_key(data: dict) -> str:
     """Stable key for a generation request. Never raises on bad types:
     garbage numbers fall back to the defaults (instead of dropping the
     connection thread before any 400 could be sent)."""
-=======
-def make_cache_key(data: dict[str, Any]) -> str:
-    """Stable key for a generation request."""
->>>>>>> origin/main
     relevant = {
         "model": MODEL_ID,
         "prompt": data.get("prompt", ""),
@@ -193,7 +174,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "ai-cli-server"
     timeout = 600  # don't drop long generations on slow CPUs
 
-    def log_message(self, fmt: str, *args: Any) -> None:
+    def log_message(self, fmt, *args):
         # Keep logs quiet on mobile; only errors matter.
         if "POST" in fmt and "404" in (args[1] if len(args) > 1 else ""):
             print("[server] " + (fmt % args), file=sys.stderr)
@@ -223,7 +204,7 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def _send(self, code: int, payload: Any) -> None:
+    def _send(self, code, payload):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         try:
             self.send_response(code)
@@ -235,13 +216,9 @@ class Handler(BaseHTTPRequestHandler):
             # Client closed the connection early (e.g. piping to `head`).
             pass
 
-<<<<<<< HEAD
     def do_GET(self):
         if not self._check_rate_limit():
             return
-=======
-    def do_GET(self) -> None:
->>>>>>> origin/main
         if not self._authorized():
             return
         if self.path == "/health":
@@ -262,15 +239,9 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send_error(NotFoundError("not found"))
 
-<<<<<<< HEAD
     def do_POST(self):
         if not self._check_rate_limit():
             return
-=======
-    def do_POST(self) -> None:
-        global CACHE_HITS, CACHE_MISSES
-
->>>>>>> origin/main
         if not self._authorized():
             return
 
@@ -604,7 +575,7 @@ async def serve_async(host: str, port: int) -> asyncio.Server:
     return _ASYNC_SERVER
 
 
-def warmup(model: Any, max_new_tokens: int = 1) -> None:
+def warmup(model, max_new_tokens: int = 1) -> None:
     """Run a tiny generation so the first real request is fast."""
     try:
         with GENERATION_LOCK:
@@ -620,7 +591,7 @@ def warmup(model: Any, max_new_tokens: int = 1) -> None:
 
 def load_model_async(model_id: str) -> None:
     """Load the model in a background thread so /health responds immediately."""
-    def worker() -> None:
+    def worker():
         global MODEL, STARTUP_ERROR
         try:
             MODEL = load_model(model_id)
@@ -731,7 +702,7 @@ def main() -> int:
     print(f"AI server listening at http://{args.host}:{args.port}", file=sys.stderr)
     print("POST /generate | GET /health | GET /cache | POST /cache/clear", file=sys.stderr)
 
-    def handle_signal(signum: int, frame: Any) -> None:
+    def handle_signal(signum, frame):
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     for sig in (signal.SIGTERM, signal.SIGINT):
