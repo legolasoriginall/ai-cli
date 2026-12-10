@@ -14,6 +14,14 @@ from contextlib import asynccontextmanager
 try:
     import torch
     import torch.nn as nn
+
+    HAS_TORCH = True
+except ImportError:  # pragma: no cover - optional runtime dep
+    torch: Any = None
+    nn: Any = None
+    HAS_TORCH = False
+
+try:
     from transformers import (
         AutoModelForCausalLM,
         AutoTokenizer,
@@ -21,16 +29,15 @@ try:
         PreTrainedTokenizer,
         TextIteratorStreamer,
     )
-    HAS_TORCH = True
+
+    HAS_TRANSFORMERS = True
 except ImportError:  # pragma: no cover - optional runtime dep
-    torch = None
-    nn = None
     AutoModelForCausalLM = None
     AutoTokenizer = None
     PreTrainedModel = None
     PreTrainedTokenizer = None
     TextIteratorStreamer = None
-    HAS_TORCH = False
+    HAS_TRANSFORMERS = False
 from threading import Thread
 
 logger = logging.getLogger(__name__)
