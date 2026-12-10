@@ -85,6 +85,9 @@
 - **Host validation** (DNS rebinding protection)
 - LRU response cache
 - Generation serialization lock
+- **Request coalescing**: concurrent identical `POST /generate` requests (same payload) share one generation; followers reuse the leader's answer (invisible to clients except latency/compute savings)
+- **Semantic cache (opt-in)**: `AI_SEMANTIC_CACHE=1` enables it (off by default); `AI_SEMANTIC_THRESHOLD` is the cosine threshold (default `0.99`); hits return `"cached": true` plus `"semantic": true`
+- **Embeddings cache**: per-text LRU behind `POST /embeddings`, bounded by `AI_EMBED_CACHE_SIZE` (default `512`)
 
 ### 6. Autopilot (`autopilot.py`)
 - **Autonomous loop**: plan → execute → observe → verify
@@ -100,6 +103,7 @@
 - Readline: history, autocomplete, reverse search (Ctrl+R)
 - Evidence ledger: tracks verification commands, invalidates on edits
 - Failure guard: 3× same error → stop
+- **Parallel read-only tools**: consecutive read-only calls (`read`/`list`/`grep`/`discover_tools`/`jobs`/`session_search`) in one model reply execute in parallel (max 4 workers); user-visible output/event order is unchanged
 
 ### 6. Safety & Permissions
 - **Path grants** (`permissions.py`): `ai grant <path> [read|write|all]`

@@ -74,7 +74,6 @@ GRANDFATHERED_LONG_FUNCTIONS = {
     "distributed_ai/coordinator.py::_execute_pipeline": 52,
     "distributed_ai/federated.py::start_round": 66,
     "distributed_ai/federated.py::train_local": 78,
-    "distributed_ai/inference.py::load": 53,
     "distributed_ai/inference.py::infer": 87,
     "distributed_ai/inference.py::stream_infer": 54,
     "distributed_ai/marketplace.py::search_models": 84,

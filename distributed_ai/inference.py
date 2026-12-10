@@ -104,8 +104,27 @@ class ShardInferenceEngine:
         self.loaded = False
         self._lock = asyncio.Lock()
 
+    def _resolve_device_and_dtype(self) -> tuple[str, Any]:
+        """Resolve target device and torch dtype for loading."""
+        if self.config.device == "auto":
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+        else:
+            device = self.config.device
+        dtype_map = {
+            "float16": torch.float16,
+            "bfloat16": torch.bfloat16,
+            "float32": torch.float32,
+        }
+        return device, dtype_map.get(self.config.dtype, torch.float16)
+
     async def load(self, model_path: str) -> bool:
         """Load model shard (only assigned layers)"""
+        if not HAS_TRANSFORMERS:
+            logger.error("transformers is not installed: pip install transformers")
+            return False
+        if not HAS_TORCH:
+            logger.error("torch is not installed: pip install torch")
+            return False
         async with self._lock:
             if self.loaded:
                 return True
@@ -113,19 +132,7 @@ class ShardInferenceEngine:
             try:
                 logger.info(f"Loading shard {self.config.shard_index} of {self.config.model_id}")
 
-                # Determine device
-                if self.config.device == "auto":
-                    device = "cuda" if torch.cuda.is_available() else "cpu"
-                else:
-                    device = self.config.device
-
-                # Determine dtype
-                dtype_map = {
-                    "float16": torch.float16,
-                    "bfloat16": torch.bfloat16,
-                    "float32": torch.float32,
-                }
-                torch_dtype = dtype_map.get(self.config.dtype, torch.float16)
+                device, torch_dtype = self._resolve_device_and_dtype()
 
                 # Load tokenizer
                 self.tokenizer = AutoTokenizer.from_pretrained(

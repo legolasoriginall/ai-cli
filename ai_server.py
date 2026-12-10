@@ -8,6 +8,8 @@ Binds only to 127.0.0.1 by default.
 Features:
   - Real chat templating (same code path as the CLI, no drift)
   - LRU response cache for identical prompts (saves CPU and battery)
+  - Request coalescing: concurrent identical /generate calls share one generation
+  - Opt-in semantic cache (AI_SEMANTIC_CACHE=1) for near-duplicate prompts
   - Thread-safe generation serialization
   - Graceful shutdown + warmup on startup
   - PID file so `ai stop` also works when the server is wedged
@@ -30,7 +32,9 @@ Endpoints:
 
 import argparse
 import asyncio
+import hashlib
 import json
+import math
 import os
 import signal
 import sys
@@ -86,6 +90,14 @@ STARTUP_ERROR = ""
 GENERATION_LOCK = threading.Lock()
 # LRU cache: identical prompts get an instant answer with zero CPU.
 CACHE = LRUCache[str, str](int(os.environ.get("AI_CACHE_SIZE", "128")))
+# Per-text embedding cache: repeated texts skip the encoder entirely.
+EMBED_CACHE = LRUCache[str, list[float]](int(os.environ.get("AI_EMBED_CACHE_SIZE", "512")))
+# In-flight generation registry for request coalescing: cache key ->
+# {"event": threading.Event, "answer": str | None, "error": BaseException | None}.
+# The first request for a key (leader) generates; concurrent identical
+# requests (followers) wait on the event and reuse the leader's outcome.
+_INFLIGHT: dict[str, dict[str, Any]] = {}
+_INFLIGHT_LOCK = threading.Lock()
 
 # Rate limit tracking: IP -> list of request timestamps
 _rate_limit_buckets: dict[str, list[float]] = defaultdict(list)
@@ -154,6 +166,15 @@ def _safe_float(value: Any, default: float) -> float:
         return float(value)
     except (TypeError, ValueError, OverflowError):
         return default
+
+
+# Opt-in semantic cache (default OFF): near-duplicate prompts reuse an
+# answer when their embedding cosine similarity clears the threshold.
+# Storage is partitioned by the non-prompt generation parameters, so
+# temperature/top_p/max_tokens/command_only/system/history still matter.
+SEMANTIC_CACHE_ENABLED = os.environ.get("AI_SEMANTIC_CACHE", "").lower() in ("1", "true", "yes")
+SEMANTIC_CACHE_THRESHOLD = _safe_float(os.environ.get("AI_SEMANTIC_THRESHOLD"), 0.99)
+SEMANTIC_CACHE = LRUCache[str, tuple[list[float], str]](128)
 
 
 def make_cache_key(data: dict[str, Any]) -> str:
@@ -300,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         try:
-            answer = _generate_one(MODEL, data)
+            answer, semantic_hit = _generate_via_caches(MODEL, data, key)
         except Exception as exc:  # noqa: BLE001
             classified = classify(exc)
             self._send_error(GenerationError(
@@ -308,9 +329,11 @@ class Handler(BaseHTTPRequestHandler):
                 context={"cause_code": classified.code.value}))
             return
 
-        CACHE.set(key, answer)
-
-        self._send(200, {"model": MODEL_ID, "generated_text": answer, "cached": False})
+        payload: dict[str, Any] = {"model": MODEL_ID, "generated_text": answer,
+                                   "cached": semantic_hit}
+        if semantic_hit:
+            payload["semantic"] = True
+        self._send(200, payload)
 
     def _handle_batch_generate(self, data: dict[str, Any]) -> None:
         """Handle batch generation request."""
@@ -455,9 +478,152 @@ def _validate_embedding_texts(data: dict[str, Any]) -> tuple[list[str], AiCliErr
 
 
 def _embed_texts_locked(model: Any, texts: list[str]) -> list[list[float]]:
-    """Embed under the generation lock (single model instance)."""
+    """Embed under the generation lock, with a per-text LRU cache.
+
+    Only unique cache misses go to the encoder (one batched call);
+    hits and duplicates assemble from the cache/local map in order.
+    """
     with GENERATION_LOCK:
-        return embed_texts(model, texts)
+        resolved: dict[str, list[float]] = {}
+        misses: list[str] = []
+        seen: set[str] = set()
+        for text in texts:
+            if text in EMBED_CACHE:
+                vector = EMBED_CACHE.get(text)
+                if vector is not None:
+                    resolved[text] = vector
+                    continue
+            if text not in seen:
+                seen.add(text)
+                misses.append(text)
+        if misses:
+            for text, vector in zip(misses, embed_texts(model, misses)):
+                resolved[text] = vector
+                EMBED_CACHE.set(text, vector)
+        return [resolved[text] for text in texts]
+
+
+def _semantic_prompt(data: dict[str, Any]) -> str:
+    raw = data.get("prompt", "")
+    return raw if isinstance(raw, str) else str(raw)
+
+
+def _semantic_cache_key(data: dict[str, Any], prompt: str) -> str:
+    params_key = make_cache_key({**data, "prompt": ""})
+    digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    return f"{params_key}\n{digest}"
+
+
+def _cosine_similarity(a: list[float], b: list[float]) -> float:
+    """Pure-python cosine similarity; zero/mismatched vectors give 0.0."""
+    if not a or len(a) != len(b):
+        return 0.0
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(y * y for y in b))
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 0.0
+    return sum(x * y for x, y in zip(a, b)) / (norm_a * norm_b)
+
+
+def _semantic_lookup(model: Any, data: dict[str, Any]) -> str | None:
+    """Best stored answer for a near-duplicate prompt, or None.
+
+    Only consulted on an exact-cache miss and only when enabled.
+    Any embedding failure falls through to normal generation.
+    """
+    if not SEMANTIC_CACHE_ENABLED:
+        return None
+    try:
+        prompt = _semantic_prompt(data)
+        if not prompt:
+            return None
+        vector = _embed_texts_locked(model, [prompt])[0]
+    except Exception:  # noqa: BLE001 - semantic cache is best-effort
+        return None
+    prefix = make_cache_key({**data, "prompt": ""}) + "\n"
+    best_similarity = float("-inf")
+    best_answer: str | None = None
+    for stored_key, (stored_vector, stored_answer) in SEMANTIC_CACHE.items():
+        if not stored_key.startswith(prefix):
+            continue
+        similarity = _cosine_similarity(vector, stored_vector)
+        if similarity > best_similarity:
+            best_similarity = similarity
+            best_answer = stored_answer
+    if best_answer is not None and best_similarity >= SEMANTIC_CACHE_THRESHOLD:
+        return best_answer
+    return None
+
+
+def _semantic_store(model: Any, data: dict[str, Any], answer: str) -> None:
+    """Store a generated answer for semantic reuse. Failures are swallowed."""
+    if not SEMANTIC_CACHE_ENABLED:
+        return
+    try:
+        prompt = _semantic_prompt(data)
+        if not prompt:
+            return
+        vector = _embed_texts_locked(model, [prompt])[0]
+        SEMANTIC_CACHE.set(_semantic_cache_key(data, prompt), (vector, answer))
+    except Exception:  # noqa: BLE001 - semantic cache is best-effort
+        return
+
+
+def _generate_coalesced(key: str, produce: Callable[[], str]) -> str:
+    """Share one generation between concurrent identical requests.
+
+    The leader runs ``produce``; followers wait on the event and reuse
+    its answer (or re-raise its exception). The registry entry is
+    always removed when the leader finishes.
+    """
+    with _INFLIGHT_LOCK:
+        existing = _INFLIGHT.get(key)
+        if existing is not None:
+            entry = existing
+            leader = False
+        else:
+            entry = {"event": threading.Event(), "answer": None, "error": None}
+            _INFLIGHT[key] = entry
+            leader = True
+    if not leader:
+        entry["event"].wait()
+        if entry["error"] is not None:
+            raise entry["error"]
+        answer = entry["answer"]
+        return answer if isinstance(answer, str) else ""
+    try:
+        result = produce()
+        entry["answer"] = result
+        return result
+    except BaseException as exc:  # noqa: BLE001 - followers re-raise it
+        entry["error"] = exc
+        raise
+    finally:
+        entry["event"].set()
+        with _INFLIGHT_LOCK:
+            if _INFLIGHT.get(key) is entry:
+                del _INFLIGHT[key]
+
+
+def _generate_via_caches(model: Any, data: dict[str, Any], key: str) -> tuple[str, bool]:
+    """Generate after an exact-cache miss. Returns (answer, semantic_hit).
+
+    Order: semantic lookup (opt-in), then coalesced generation. The
+    leader populates the exact cache (and semantic store) inside the
+    coalesced produce step, before followers are released.
+    """
+    semantic = _semantic_lookup(model, data)
+    if semantic is not None:
+        CACHE.set(key, semantic)
+        return semantic, True
+
+    def _produce() -> str:
+        answer = _generate_one(model, data)
+        CACHE.set(key, answer)
+        _semantic_store(model, data, answer)
+        return answer
+
+    return _generate_coalesced(key, _produce), False
 
 
 def generate_batch(model: Any, prompts: list[dict[str, Any]], max_new_tokens: int, temperature: float, top_p: float) -> list[dict[str, Any]]:
@@ -643,14 +809,17 @@ async def _async_generate(path: str, data: dict[str, Any], writer: asyncio.Strea
         _async_write(writer, 200, {"model": MODEL_ID, "generated_text": cached, "cached": True})
         return
     try:
-        answer = await generate_async(MODEL, data)
+        answer, semantic_hit = await asyncio.to_thread(_generate_via_caches, MODEL, data, key)
     except Exception as exc:  # noqa: BLE001
         classified = classify(exc)
         _async_write(writer, 500, GenerationError(
             f"generation failed: {classified.message}").to_dict())
         return
-    CACHE.set(key, answer)
-    _async_write(writer, 200, {"model": MODEL_ID, "generated_text": answer, "cached": False})
+    payload: dict[str, Any] = {"model": MODEL_ID, "generated_text": answer,
+                               "cached": semantic_hit}
+    if semantic_hit:
+        payload["semantic"] = True
+    _async_write(writer, 200, payload)
 
 
 async def _async_embeddings(data: dict[str, Any], writer: asyncio.StreamWriter) -> None:
@@ -748,7 +917,7 @@ async def serve_async(host: str, port: int) -> asyncio.Server:
     callers awaiting the serve task don't see a spurious cancellation.
     """
     global _ASYNC_SERVER
-    _ASYNC_SERVER = await asyncio.start_server(_handle_async_client, host, port)
+    _ASYNC_SERVER = await asyncio.start_server(_handle_async_client, host, port, backlog=64)
     try:
         await _ASYNC_SERVER.serve_forever()
     except asyncio.CancelledError:
@@ -850,6 +1019,12 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+class _Server(ThreadingHTTPServer):
+    # Deeper listen backlog so bursts of concurrent clients (e.g.
+    # coalesced identical prompts) are not refused at accept time.
+    request_queue_size = 64
+
+
 def main() -> int:
     global MODEL_ID, SERVER_TOKEN
 
@@ -882,7 +1057,7 @@ def main() -> int:
     else:
         load_model_async(MODEL_ID)
 
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    server = _Server((args.host, args.port), Handler)
     write_pid()
     print(f"AI server listening at http://{args.host}:{args.port}", file=sys.stderr)
     print("POST /generate | GET /health | GET /cache | POST /cache/clear", file=sys.stderr)

@@ -38,7 +38,7 @@ backup میگیرد (`ai recover <path>`). دستورات خطرناک قبل ا
 `ai grant <path> [read|write]` دارند. بلوک‌های JSON ساخت‌یافته هم در کنار
 بلوک‌های fenced قدیمی پذیرفته می‌شوند؛ مثلاً `{"tool": "read", "path": "x.py"}`
 (برای `write` فیلد `content`، برای `edit` فیلدهای `old`/`new` و برای `bash`
-فیلد `command`).
+فیلد `command`). فراخوانی‌های متوالی فقط‌خواندنی (`read`/`list`/`grep`/`discover_tools`/`jobs`/`session_search`) در یک پاسخ مدل به‌صورت موازی (حداکثر ۴ worker) اجرا می‌شوند و ترتیب خروجی/رویدادهای نمایش‌داده‌شده بدون تغییر می‌ماند.
 
 دستورات داخلی: `/help`، `/model <id>`، `/provider <name>`، `/cwd <path>`،
 `/yes`، `/grant <path>`، `/diff`، `/compact`، `/skills [name]`، `/memory [query|add text]`، `/short`، `/clear`، `/resume <name>`، `/exit`.
@@ -521,7 +521,7 @@ ai cache clear
 مسیرهای HTTP سرور: `POST /generate`، `POST /generate/batch` (حداکثر ۳۲ prompt)،
 `POST /generate/stream` و `POST /embeddings`. استریم توکنی خروجی را به‌صورت NDJSON
 برمی‌گرداند — خط‌های `{"token": ...}` و در پایان `{"done": true}` — و embeddingها
-بردارهای L2-نرمال‌شده می‌دهند (حداکثر ۲۵۶ متن در هر درخواست):
+بردارهای L2-نرمال‌شده می‌دهند (حداکثر ۲۵۶ متن در هر درخواست). درخواست‌های هم‌زمان یکسان به `POST /generate` (coalescing) یک تولید واحد را به اشتراک می‌گذارند و بقیه پاسخ لیدر را می‌گیرند — برای کلاینت نامرئی است و فقط تأخیر/محاسبه را کم می‌کند. کش معنایی اختیاری است: `AI_SEMANTIC_CACHE=1` آن را روشن می‌کند (پیش‌فرض خاموش)، `AI_SEMANTIC_THRESHOLD` آستانهٔ cosine با پیش‌فرض `0.99` است و پاسخ کش معنایی `"cached": true` به‌همراه `"semantic": true` دارد. کش embedding هر متن پشت `POST /embeddings` یک LRU است که با `AI_EMBED_CACHE_SIZE` (پیش‌فرض `512`) محدود می‌شود:
 
 ```bash
 curl -N -H "Authorization: Bearer $(cat ~/.cache/ai-cli/server.token)" -H 'Content-Type: application/json' -d '{"prompt":"سلام"}' http://127.0.0.1:8787/generate/stream

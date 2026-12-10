@@ -9,11 +9,8 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
-import secrets
 import time
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
@@ -1049,10 +1046,6 @@ class MarketplaceAPI:
             return web.json_response({"error": str(e)}, status=400)
     
     async def vote_review(self, request: web.Request) -> web.Response:
-        review_id = request.match_info["review_id"]
-        model_id = request.query.get("model_id")
-        data = await request.json()
-        voter = data.get("voter_address", "")
         # Simplified - would need proper implementation
         return web.json_response({"success": True})
     
