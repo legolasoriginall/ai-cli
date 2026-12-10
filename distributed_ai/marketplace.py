@@ -16,8 +16,14 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Dict, List, Optional, Any, Callable, Set, Tuple
+from typing import TYPE_CHECKING, Any, Callable
+
+if TYPE_CHECKING:
+    from .incentives import TokenEconomy
+    from .network import P2PNetwork
 from collections import defaultdict
+
+from aiohttp import web
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +72,7 @@ class ModelMetadata:
     category: ModelCategory
     format: ModelFormat
     license: LicenseType
-    tags: List[str] = field(default_factory=list)
+    tags: list[str] = field(default_factory=list)
     
     # Technical specs
     parameter_count: int = 0
@@ -105,7 +111,7 @@ class ModelMetadata:
     # Verification
     verified: bool = False
     verification_hash: str = ""
-    benchmark_results: Dict = field(default_factory=dict)
+    benchmark_results: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -133,7 +139,7 @@ class PurchaseRecord:
     token_amount: int
     purchase_type: str  # "full", "subscription", "pay_per_use"
     timestamp: float
-    access_expires: Optional[float] = None
+    access_expires: float | None = None
     tx_hash: str = ""
 
 
@@ -147,7 +153,7 @@ class ModelSubscription:
     price_per_month: int
     tokens_per_month: int
     start_date: float
-    end_date: Optional[float] = None
+    end_date: float | None = None
     active: bool = True
     auto_renew: bool = True
 
@@ -168,18 +174,18 @@ class ModelMarketplace:
         self.storage_dir.mkdir(parents=True, exist_ok=True)
         
         # Model registry
-        self.models: Dict[str, ModelMetadata] = {}
-        self.reviews: Dict[str, List[ModelReview]] = defaultdict(list)
-        self.purchases: Dict[str, PurchaseRecord] = {}
-        self.subscriptions: Dict[str, ModelSubscription] = {}
+        self.models: dict[str, ModelMetadata] = {}
+        self.reviews: dict[str, list[ModelReview]] = defaultdict(list)
+        self.purchases: dict[str, PurchaseRecord] = {}
+        self.subscriptions: dict[str, ModelSubscription] = {}
         
         # Search index
-        self.search_index: Dict[str, Set[str]] = defaultdict(set)  # tag -> model_ids
+        self.search_index: dict[str, set[str]] = defaultdict(set)  # tag -> model_ids
         
         # Load persisted data
         self._load_data()
 
-    def _load_data(self):
+    def _load_data(self) -> None:
         """Load marketplace data from disk"""
         models_file = self.storage_dir / "models.json"
         if models_file.exists():
@@ -215,7 +221,7 @@ class ModelMarketplace:
             except Exception as e:
                 logger.error(f"Failed to load purchases: {e}")
 
-    def _save_models(self):
+    def _save_models(self) -> None:
         """Save models to disk"""
         models_file = self.storage_dir / "models.json"
         data = {
@@ -225,7 +231,7 @@ class ModelMarketplace:
         with open(models_file, "w") as f:
             json.dump(data, f, indent=2)
 
-    def _save_reviews(self):
+    def _save_reviews(self) -> None:
         """Save reviews to disk"""
         reviews_file = self.storage_dir / "reviews.json"
         data = {
@@ -235,7 +241,7 @@ class ModelMarketplace:
         with open(reviews_file, "w") as f:
             json.dump(data, f, indent=2)
 
-    def _save_purchases(self):
+    def _save_purchases(self) -> None:
         """Save purchases to disk"""
         purchases_file = self.storage_dir / "purchases.json"
         data = {
@@ -245,7 +251,7 @@ class ModelMarketplace:
         with open(purchases_file, "w") as f:
             json.dump(data, f, indent=2)
 
-    def _model_to_dict(self, model: ModelMetadata) -> Dict:
+    def _model_to_dict(self, model: ModelMetadata) -> dict[str, Any]:
         return {
             "model_id": model.model_id,
             "name": model.name,
@@ -284,7 +290,7 @@ class ModelMarketplace:
             "benchmark_results": model.benchmark_results
         }
 
-    def _review_to_dict(self, review: ModelReview) -> Dict:
+    def _review_to_dict(self, review: ModelReview) -> dict[str, Any]:
         return {
             "review_id": review.review_id,
             "model_id": review.model_id,
@@ -297,7 +303,7 @@ class ModelMarketplace:
             "helpful_votes": review.helpful_votes
         }
 
-    def _purchase_to_dict(self, purchase: PurchaseRecord) -> Dict:
+    def _purchase_to_dict(self, purchase: PurchaseRecord) -> dict[str, Any]:
         return {
             "purchase_id": purchase.purchase_id,
             "model_id": purchase.model_id,
@@ -311,7 +317,7 @@ class ModelMarketplace:
             "tx_hash": purchase.tx_hash
         }
 
-    def _index_model(self, model: ModelMetadata):
+    def _index_model(self, model: ModelMetadata) -> None:
         """Add model to search index"""
         # Index by tags
         for tag in model.tags:
@@ -326,7 +332,7 @@ class ModelMarketplace:
         # Index by format
         self.search_index[f"format:{model.format.value}"].add(model.model_id)
 
-    def _remove_from_index(self, model: ModelMetadata):
+    def _remove_from_index(self, model: ModelMetadata) -> None:
         """Remove model from search index"""
         for tag in model.tags:
             self.search_index[tag.lower()].discard(model.model_id)
@@ -334,7 +340,7 @@ class ModelMarketplace:
         self.search_index[f"author:{model.author_address}"].discard(model.model_id)
         self.search_index[f"format:{model.format.value}"].discard(model.model_id)
 
-    def publish_model(self, metadata: ModelMetadata, model_file_path: str = None) -> str:
+    def publish_model(self, metadata: ModelMetadata, model_file_path: str | None = None) -> str:
         """Publish a model to the marketplace"""
         # Validate metadata
         if not metadata.name or not metadata.author:
@@ -389,7 +395,7 @@ class ModelMarketplace:
         content = f"{metadata.author}{metadata.name}{metadata.version}{time.time()}"
         return hashlib.sha256(content.encode()).hexdigest()[:16]
 
-    def _compute_file_hash(self, file_path: str) -> str:
+    def _compute_file_hash(self, file_path: str | Path) -> str:
         """Compute SHA256 hash of file"""
         sha256 = hashlib.sha256()
         with open(file_path, "rb") as f:
@@ -397,7 +403,7 @@ class ModelMarketplace:
                 sha256.update(chunk)
         return sha256.hexdigest()
 
-    async def _broadcast_model_listing(self, metadata: ModelMetadata):
+    async def _broadcast_model_listing(self, metadata: ModelMetadata) -> None:
         """Broadcast model listing to network"""
         await self.network.broadcast("marketplace_model_list", {
             "model_id": metadata.model_id,
@@ -410,7 +416,7 @@ class ModelMarketplace:
             "timestamp": metadata.created_at
         })
 
-    def update_model(self, model_id: str, updates: Dict) -> bool:
+    def update_model(self, model_id: str, updates: dict[str, Any]) -> bool:
         """Update model metadata"""
         if model_id not in self.models:
             return False
@@ -430,13 +436,13 @@ class ModelMarketplace:
         asyncio.create_task(self._broadcast_model_update(model))
         return True
 
-    async def _broadcast_model_update(self, model: ModelMetadata):
+    async def _broadcast_model_update(self, model: ModelMetadata) -> None:
         await self.network.broadcast("marketplace_model_update", {
             "model_id": model.model_id,
             "updates": {k: getattr(model, k) for k in ["name", "description", "price_per_inference", "rating"]}
         })
 
-    def delete_model(self, model_id: str, requester_address: str) -> bool:
+    async def delete_model(self, model_id: str, requester_address: str) -> bool:
         """Delete a model (only by author)"""
         if model_id not in self.models:
             return False
@@ -459,16 +465,16 @@ class ModelMarketplace:
 
     def search_models(self, 
                       query: str = "",
-                      category: ModelCategory = None,
-                      tags: List[str] = None,
-                      author: str = None,
-                      format: ModelFormat = None,
+                      category: ModelCategory | None = None,
+                      tags: list[str] | None = None,
+                      author: str | None = None,
+                      format: ModelFormat | None = None,
                       min_rating: float = 0.0,
-                      max_price: int = None,
+                      max_price: int | None = None,
                       verified_only: bool = False,
                       sort_by: str = "relevance",  # relevance, rating, downloads, price, recent
                       limit: int = 20,
-                      offset: int = 0) -> List[ModelMetadata]:
+                      offset: int = 0) -> list[ModelMetadata]:
         """Search models in marketplace"""
         candidates = set(self.models.keys())
         
@@ -526,7 +532,7 @@ class ModelMarketplace:
         else:  # relevance - simple text match scoring
             if query:
                 query_lower = query.lower()
-                def score(m):
+                def score(m: ModelMetadata) -> int:
                     score = 0
                     if query_lower in m.name.lower():
                         score += 10
@@ -542,23 +548,24 @@ class ModelMarketplace:
         
         return results[offset:offset + limit]
 
-    def get_model(self, model_id: str) -> Optional[ModelMetadata]:
+    def get_model(self, model_id: str) -> ModelMetadata | None:
         """Get model by ID"""
         return self.models.get(model_id)
 
-    def get_trending_models(self, limit: int = 10) -> List[ModelMetadata]:
+    def get_trending_models(self, limit: int = 10) -> list[ModelMetadata]:
         """Get trending models based on recent downloads and ratings"""
         models = list(self.models.values())
         # Score: recent downloads + rating
         now = time.time()
+        scores: dict[str, float] = {}
         for m in models:
             days_since_update = (now - m.updated_at) / 86400
-            m._trend_score = m.downloads / max(1, days_since_update) * m.rating
-        
-        models.sort(key=lambda m: m._trend_score, reverse=True)
+            scores[m.model_id] = m.downloads / max(1, days_since_update) * m.rating
+
+        models.sort(key=lambda m: scores[m.model_id], reverse=True)
         return models[:limit]
 
-    def get_models_by_author(self, author_address: str) -> List[ModelMetadata]:
+    def get_models_by_author(self, author_address: str) -> list[ModelMetadata]:
         """Get all models by an author"""
         return self.search_models(author=author_address, limit=100)
 
@@ -599,7 +606,7 @@ class ModelMarketplace:
         
         return review
 
-    def _update_model_rating(self, model_id: str):
+    def _update_model_rating(self, model_id: str) -> None:
         """Update model's average rating"""
         if model_id not in self.models:
             return
@@ -615,7 +622,7 @@ class ModelMarketplace:
         self.models[model_id].review_count = len(reviews)
         self._save_models()
 
-    def get_reviews(self, model_id: str, limit: int = 20) -> List[ModelReview]:
+    def get_reviews(self, model_id: str, limit: int = 20) -> list[ModelReview]:
         """Get reviews for a model"""
         reviews = self.reviews.get(model_id, [])
         return sorted(reviews, key=lambda r: r.timestamp, reverse=True)[:limit]
@@ -774,7 +781,7 @@ class ModelMarketplace:
     # Statistics & Analytics
     # ============================================================================
 
-    def get_marketplace_stats(self) -> Dict:
+    def get_marketplace_stats(self) -> dict[str, Any]:
         """Get marketplace statistics"""
         total_models = len(self.models)
         total_downloads = sum(m.downloads for m in self.models.values())
@@ -782,7 +789,7 @@ class ModelMarketplace:
         total_purchases = len(self.purchases)
         total_revenue = sum(p.amount for p in self.purchases.values())
         
-        categories = defaultdict(int)
+        categories: dict[str, int] = defaultdict(int)
         for m in self.models.values():
             categories[m.category.value] += 1
         
@@ -796,7 +803,7 @@ class ModelMarketplace:
             "active_subscriptions": sum(1 for s in self.subscriptions.values() if s.active)
         }
 
-    def get_author_stats(self, author_address: str) -> Dict:
+    def get_author_stats(self, author_address: str) -> dict[str, Any]:
         """Get statistics for an author"""
         author_models = [m for m in self.models.values() if m.author_address == author_address]
         
@@ -806,7 +813,7 @@ class ModelMarketplace:
             if p.seller_address == author_address
         )
         
-        avg_rating = 0
+        avg_rating: float = 0
         if author_models:
             ratings = [m.rating for m in author_models if m.rating > 0]
             avg_rating = sum(ratings) / len(ratings) if ratings else 0
@@ -896,19 +903,19 @@ class MarketplaceSmartContract:
         """List model on-chain"""
         # Would call contract.listModel()
         # Returns transaction hash
-        pass
+        return ""
     
     async def purchase_model(self, model_id: str, buyer_address: str) -> str:
         """Purchase model on-chain"""
         # Would call contract.purchaseModel()
-        pass
+        return ""
     
-    async def get_model_info(self, model_id: str) -> Dict:
+    async def get_model_info(self, model_id: str) -> dict[str, Any]:
         """Get model info from contract"""
         # Would call contract.getModelInfo()
-        pass
+        return {}
     
-    async def watch_events(self, event_name: str, callback: Callable):
+    async def watch_events(self, event_name: str, callback: Callable[..., Any]) -> None:
         """Watch for contract events"""
         # Would set up event listeners
         pass
@@ -926,7 +933,7 @@ class MarketplaceAPI:
         self.app = web.Application()
         self._setup_routes()
     
-    def _setup_routes(self):
+    def _setup_routes(self) -> None:
         self.app.router.add_get("/api/models", self.list_models)
         self.app.router.add_get("/api/models/{model_id}", self.get_model)
         self.app.router.add_post("/api/models", self.create_model)
@@ -947,7 +954,7 @@ class MarketplaceAPI:
         self.app.router.add_get("/api/stats", self.get_stats)
         self.app.router.add_get("/api/authors/{address}/stats", self.get_author_stats)
     
-    async def list_models(self, request):
+    async def list_models(self, request: web.Request) -> web.Response:
         query = request.query.get("q", "")
         category = request.query.get("category")
         tags = request.query.get("tags", "").split(",") if request.query.get("tags") else None
@@ -975,14 +982,14 @@ class MarketplaceAPI:
         )
         return web.json_response({"models": [asdict(m) for m in models]})
     
-    async def get_model(self, request):
+    async def get_model(self, request: web.Request) -> web.Response:
         model_id = request.match_info["model_id"]
         model = self.marketplace.get_model(model_id)
         if not model:
             return web.json_response({"error": "Model not found"}, status=404)
         return web.json_response(asdict(model))
     
-    async def create_model(self, request):
+    async def create_model(self, request: web.Request) -> web.Response:
         try:
             data = await request.json()
             metadata = ModelMetadata(**data)
@@ -991,7 +998,7 @@ class MarketplaceAPI:
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
     
-    async def update_model(self, request):
+    async def update_model(self, request: web.Request) -> web.Response:
         model_id = request.match_info["model_id"]
         data = await request.json()
         success = self.marketplace.update_model(model_id, data)
@@ -999,33 +1006,33 @@ class MarketplaceAPI:
             return web.json_response({"error": "Model not found"}, status=404)
         return web.json_response({"success": True})
     
-    async def delete_model(self, request):
+    async def delete_model(self, request: web.Request) -> web.Response:
         model_id = request.match_info["model_id"]
         # In real impl, verify authentication
         requester = request.headers.get("X-User-Address", "")
         try:
-            success = self.marketplace.delete_model(model_id, requester)
+            success = await self.marketplace.delete_model(model_id, requester)
             if not success:
                 return web.json_response({"error": "Model not found"}, status=404)
             return web.json_response({"success": True})
         except PermissionError as e:
             return web.json_response({"error": str(e)}, status=403)
     
-    async def search_models(self, request):
+    async def search_models(self, request: web.Request) -> web.Response:
         return await self.list_models(request)
     
-    async def trending_models(self, request):
+    async def trending_models(self, request: web.Request) -> web.Response:
         limit = int(request.query.get("limit", 10))
         models = self.marketplace.get_trending_models(limit)
         return web.json_response({"models": [asdict(m) for m in models]})
     
-    async def get_reviews(self, request):
+    async def get_reviews(self, request: web.Request) -> web.Response:
         model_id = request.match_info["model_id"]
         limit = int(request.query.get("limit", 20))
         reviews = self.marketplace.get_reviews(model_id, limit)
         return web.json_response({"reviews": [asdict(r) for r in reviews]})
     
-    async def add_review(self, request):
+    async def add_review(self, request: web.Request) -> web.Response:
         model_id = request.match_info["model_id"]
         data = await request.json()
         try:
@@ -1041,14 +1048,15 @@ class MarketplaceAPI:
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
     
-    async def vote_review(self, request):
+    async def vote_review(self, request: web.Request) -> web.Response:
         review_id = request.match_info["review_id"]
         model_id = request.query.get("model_id")
-        voter = data.get("voter_address")
+        data = await request.json()
+        voter = data.get("voter_address", "")
         # Simplified - would need proper implementation
         return web.json_response({"success": True})
     
-    async def purchase_model(self, request):
+    async def purchase_model(self, request: web.Request) -> web.Response:
         data = await request.json()
         try:
             purchase = await self.marketplace.purchase_model(
@@ -1060,7 +1068,7 @@ class MarketplaceAPI:
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
     
-    async def subscribe_model(self, request):
+    async def subscribe_model(self, request: web.Request) -> web.Response:
         data = await request.json()
         try:
             sub = self.marketplace.subscribe_to_model(
@@ -1072,7 +1080,7 @@ class MarketplaceAPI:
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
     
-    async def cancel_subscription(self, request):
+    async def cancel_subscription(self, request: web.Request) -> web.Response:
         sub_id = request.match_info["subscription_id"]
         subscriber = request.headers.get("X-User-Address", "")
         success = self.marketplace.cancel_subscription(sub_id, subscriber)
@@ -1080,16 +1088,16 @@ class MarketplaceAPI:
             return web.json_response({"error": "Subscription not found"}, status=404)
         return web.json_response({"success": True})
     
-    async def get_purchases(self, request):
+    async def get_purchases(self, request: web.Request) -> web.Response:
         user = request.query.get("user")
         purchases = [asdict(p) for p in self.marketplace.purchases.values() 
                      if p.buyer_address == user or p.seller_address == user]
         return web.json_response({"purchases": purchases})
     
-    async def get_stats(self, request):
+    async def get_stats(self, request: web.Request) -> web.Response:
         return web.json_response(self.marketplace.get_marketplace_stats())
     
-    async def get_author_stats(self, request):
+    async def get_author_stats(self, request: web.Request) -> web.Response:
         address = request.match_info["address"]
         return web.json_response(self.marketplace.get_author_stats(address))
 
