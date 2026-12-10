@@ -5,16 +5,23 @@ Integrates with transformers for real model inference on shards.
 
 import asyncio
 import logging
-import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Any, AsyncGenerator
+from typing import Any, AsyncGenerator, cast
 from contextlib import asynccontextmanager
 
 try:
     import torch
     import torch.nn as nn
+
+    HAS_TORCH = True
+except ImportError:  # pragma: no cover - optional runtime dep
+    torch = cast(Any, None)
+    nn = cast(Any, None)
+    HAS_TORCH = False
+
+try:
     from transformers import (
         AutoModelForCausalLM,
         AutoTokenizer,
@@ -22,16 +29,15 @@ try:
         PreTrainedTokenizer,
         TextIteratorStreamer,
     )
-    HAS_TORCH = True
+
+    HAS_TRANSFORMERS = True
 except ImportError:  # pragma: no cover - optional runtime dep
-    torch = None  # type: ignore[assignment]
-    nn = None  # type: ignore[assignment]
-    AutoModelForCausalLM = None  # type: ignore[assignment,misc]
-    AutoTokenizer = None  # type: ignore[assignment,misc]
-    PreTrainedModel = None  # type: ignore[assignment,misc]
-    PreTrainedTokenizer = None  # type: ignore[assignment,misc]
-    TextIteratorStreamer = None  # type: ignore[assignment,misc]
-    HAS_TORCH = False
+    AutoModelForCausalLM = None
+    AutoTokenizer = None
+    PreTrainedModel = None
+    PreTrainedTokenizer = None
+    TextIteratorStreamer = None
+    HAS_TRANSFORMERS = False
 from threading import Thread
 
 logger = logging.getLogger(__name__)
@@ -42,7 +48,7 @@ class InferenceRequest:
     request_id: str
     model_id: str
     prompt: str
-    params: dict = field(default_factory=dict)
+    params: dict[str, Any] = field(default_factory=dict)
     requester_id: str = ""
     timestamp: float = 0.0
     max_tokens: int = 256
@@ -58,9 +64,9 @@ class InferenceResponse:
     text: str = ""
     tokens_generated: int = 0
     latency_ms: float = 0.0
-    nodes_involved: List[str] = field(default_factory=list)
+    nodes_involved: list[str] = field(default_factory=list)
     success: bool = False
-    error: Optional[str] = None
+    error: str | None = None
 
 
 @dataclass
@@ -69,7 +75,7 @@ class ShardConfig:
     model_id: str
     shard_index: int
     total_shards: int
-    layer_range: tuple  # (start_layer, end_layer)
+    layer_range: tuple[int, int]  # (start_layer, end_layer)
     device: str = "auto"
     dtype: str = "float16"
     max_length: int = 4096
@@ -82,7 +88,7 @@ class InferenceResult:
     tokens: int
     latency_ms: float
     success: bool
-    error: Optional[str] = None
+    error: str | None = None
 
 
 class ShardInferenceEngine:
@@ -93,8 +99,8 @@ class ShardInferenceEngine:
 
     def __init__(self, config: ShardConfig):
         self.config = config
-        self.model: Optional[PreTrainedModel] = None
-        self.tokenizer: Optional[PreTrainedTokenizer] = None
+        self.model: PreTrainedModel | None = None
+        self.tokenizer: PreTrainedTokenizer | None = None
         self.loaded = False
         self._lock = asyncio.Lock()
 
@@ -152,7 +158,7 @@ class ShardInferenceEngine:
                 logger.error(f"Failed to load shard {self.config.shard_index}: {e}")
                 return False
 
-    async def unload(self):
+    async def unload(self) -> None:
         """Unload model to free memory"""
         async with self._lock:
             if self.model:
@@ -166,7 +172,7 @@ class ShardInferenceEngine:
             logger.info(f"Shard {self.config.shard_index} unloaded")
 
     @asynccontextmanager
-    async def inference_session(self, model_path: str):
+    async def inference_session(self, model_path: str) -> AsyncGenerator["ShardInferenceEngine", None]:
         """Context manager for inference session"""
         success = await self.load(model_path)
         if not success:
@@ -177,7 +183,7 @@ class ShardInferenceEngine:
             # Keep loaded for reuse - unload on explicit call
             pass
 
-    def _prepare_input(self, text: str, is_first: bool, is_last: bool) -> Dict:
+    def _prepare_input(self, text: str, is_first: bool, is_last: bool) -> dict[str, Any]:
         """Prepare input for this shard"""
         # For pipeline parallelism:
         # - First shard: tokenize input text
@@ -185,6 +191,8 @@ class ShardInferenceEngine:
         # - Last shard: generate from hidden states
         if is_first:
             # Tokenize input text
+            if self.tokenizer is None:
+                raise RuntimeError("Model not loaded")
             inputs = self.tokenizer(
                 text,
                 return_tensors="pt",
@@ -198,18 +206,18 @@ class ShardInferenceEngine:
             # This is a simplified version - real impl would pass tensors
             return {"hidden_states": text}  # text would be tensor in real impl
 
-    def _extract_output(self, outputs, is_last: bool) -> str:
+    def _extract_output(self, outputs: Any, is_last: bool) -> str:
         """Extract output from model outputs"""
         if is_last:
             # Generate tokens from last shard
-            if hasattr(outputs, 'logits'):
+            if hasattr(outputs, 'logits') and self.tokenizer is not None:
                 next_token_logits = outputs.logits[:, -1, :]
                 next_token = torch.argmax(next_token_logits, dim=-1)
-                return self.tokenizer.decode(next_token[0], skip_special_tokens=True)
+                return str(self.tokenizer.decode(next_token[0], skip_special_tokens=True))
         else:
             # Return hidden states for next shard
             if hasattr(outputs, 'last_hidden_state'):
-                return outputs.last_hidden_state
+                return str(outputs.last_hidden_state)
         return ""
 
     async def infer(
@@ -217,10 +225,10 @@ class ShardInferenceEngine:
         input_data: Any,
         is_first: bool,
         is_last: bool,
-        generation_config: Dict = None
+        generation_config: dict[str, Any] | None = None
     ) -> InferenceResult:
         """Run inference on this shard"""
-        if not self.loaded:
+        if not self.loaded or self.model is None or self.tokenizer is None:
             raise RuntimeError("Model not loaded")
 
         start_time = time.time()
@@ -305,10 +313,10 @@ class ShardInferenceEngine:
         input_data: Any,
         is_first: bool,
         is_last: bool,
-        generation_config: Dict = None
+        generation_config: dict[str, Any] | None = None
     ) -> AsyncGenerator[str, None]:
         """Stream inference tokens"""
-        if not self.loaded:
+        if not self.loaded or self.model is None or self.tokenizer is None:
             raise RuntimeError("Model not loaded")
 
         if not is_last:
@@ -363,7 +371,7 @@ class ModelManager:
 
     def __init__(self, model_dir: str = "./models"):
         self.model_dir = Path(model_dir)
-        self.engines: Dict[str, ShardInferenceEngine] = {}
+        self.engines: dict[str, ShardInferenceEngine] = {}
         self._lock = asyncio.Lock()
 
     async def get_engine(self, config: ShardConfig) -> ShardInferenceEngine:
@@ -386,7 +394,7 @@ class ModelManager:
         engine = await self.get_engine(config)
         return await engine.load(model_path)
 
-    async def unload_shard(self, model_id: str, shard_index: int):
+    async def unload_shard(self, model_id: str, shard_index: int) -> None:
         """Unload a shard"""
         key = f"{model_id}:{shard_index}"
         async with self._lock:
@@ -394,7 +402,7 @@ class ModelManager:
                 await self.engines[key].unload()
                 del self.engines[key]
 
-    async def unload_all(self):
+    async def unload_all(self) -> None:
         """Unload all shards"""
         async with self._lock:
             for engine in self.engines.values():
@@ -417,7 +425,7 @@ class PipelineParallelModel:
         self.num_stages = num_stages
         self.stages = self._split_model()
 
-    def _split_model(self) -> List[Any]:
+    def _split_model(self) -> list[Any]:
         """Split model into pipeline stages"""
         # Get all transformer layers
         if hasattr(self.model, 'transformer'):
@@ -439,13 +447,10 @@ class PipelineParallelModel:
 
         return stages
 
-    def forward_stage(self, stage_idx: int, hidden_states, attention_mask=None):
+    def forward_stage(self, stage_idx: int, hidden_states: Any, attention_mask: Any = None) -> Any:
         """Forward pass through a specific stage"""
         stage = self.stages[stage_idx]
         for layer in stage:
             outputs = layer(hidden_states, attention_mask=attention_mask)
             hidden_states = outputs[0] if isinstance(outputs, tuple) else outputs
         return hidden_states
-
-
-from typing import Optional

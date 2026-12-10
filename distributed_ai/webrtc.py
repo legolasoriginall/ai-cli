@@ -8,9 +8,10 @@ without going through a central server.
 import asyncio
 import json
 import logging
+import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set, Callable, Any
+from typing import Any, Callable
 from enum import Enum
 
 logger = logging.getLogger(__name__)
@@ -32,9 +33,9 @@ class WebRTCSignal:
     """WebRTC signaling message"""
     type: SignalingMessageType
     from_peer: str
-    to_peer: Optional[str] = None  # None = broadcast
-    payload: Dict = field(default_factory=dict)
-    timestamp: float = field(default_factory=lambda: __import__('time').time())
+    to_peer: str | None = None  # None = broadcast
+    payload: dict[str, Any] = field(default_factory=dict)
+    timestamp: float = field(default_factory=time.time)
 
 
 @dataclass
@@ -42,10 +43,10 @@ class WebRTCPeer:
     """Information about a connected peer"""
     peer_id: str
     role: str  # "client", "worker", "coordinator"
-    capabilities: Dict = field(default_factory=dict)
-    connected_at: float = field(default_factory=lambda: __import__('time').time())
-    last_seen: float = field(default_factory=lambda: __import__('time').time())
-    rtc_connection: Optional[Any] = None  # RTCPeerConnection reference
+    capabilities: dict[str, Any] = field(default_factory=dict)
+    connected_at: float = field(default_factory=time.time)
+    last_seen: float = field(default_factory=time.time)
+    rtc_connection: Any | None = None  # RTCPeerConnection reference
 
 
 class WebRTCSignalingServer:
@@ -57,12 +58,16 @@ class WebRTCSignalingServer:
     def __init__(self, host: str = "0.0.0.0", port: int = 8084):
         self.host = host
         self.port = port
-        self.peers: Dict[str, Dict] = {}  # peer_id -> {ws, info, ...}
-        self.rooms: Dict[str, Set[str]] = {}  # room_id -> set of peer_ids
-        self.message_handlers: Dict[str, Callable] = {}
+        self.peers: dict[str, dict[str, Any]] = {}  # peer_id -> {ws, info, ...}
+        self.rooms: dict[str, set[str]] = {}  # room_id -> set of peer_ids
+        self.message_handlers: dict[str, Callable[..., Any]] = {}
         self.running = False
 
-    async def start(self):
+    def on(self, msg_type: str, handler: Callable[..., Any]) -> None:
+        """Register a handler for a signaling message type"""
+        self.message_handlers[msg_type] = handler
+
+    async def start(self) -> None:
         """Start the signaling server"""
         import websockets
         self.running = True
@@ -73,14 +78,16 @@ class WebRTCSignalingServer:
         )
         logger.info(f"WebRTC signaling server started on {self.host}:{self.port}")
 
-    async def stop(self):
+    async def stop(self) -> None:
         """Stop the signaling server"""
         self.running = False
+        for peer_id in list(self.peers.keys()):
+            await self._remove_peer(peer_id)
         if hasattr(self, '_server'):
             self._server.close()
             await self._server.wait_closed()
 
-    async def _handle_connection(self, websocket, path):
+    async def _handle_connection(self, websocket: Any) -> None:
         """Handle new WebSocket connection"""
         peer_id = str(uuid.uuid4())[:8]
         peer_info = {
@@ -110,9 +117,16 @@ class WebRTCSignalingServer:
         finally:
             await self._remove_peer(peer_id)
 
-    async def _handle_message(self, peer_id: str, data: dict):
+    async def _handle_message(self, peer_id: str, data: dict[str, Any]) -> None:
         """Handle incoming signaling message"""
         msg_type = data.get("type")
+
+        handler = self.message_handlers.get(msg_type) if isinstance(msg_type, str) else None
+        if handler is not None:
+            result = handler(data, peer_id)
+            if asyncio.iscoroutine(result):
+                await result
+            return
 
         if msg_type == "join":
             await self._handle_join(peer_id, data)
@@ -131,7 +145,7 @@ class WebRTCSignalingServer:
         else:
             logger.warning(f"Unknown message type: {msg_type}")
 
-    async def _handle_join(self, peer_id: str, data: dict):
+    async def _handle_join(self, peer_id: str, data: dict[str, Any]) -> None:
         """Handle peer joining a room"""
         room = data.get("room", "default")
         role = data.get("role", "client")
@@ -163,7 +177,7 @@ class WebRTCSignalingServer:
             # Send current peer list to new peer
             await self._send_peer_list(peer_id, room)
 
-    async def _handle_leave(self, peer_id: str, data: dict):
+    async def _handle_leave(self, peer_id: str, data: dict[str, Any]) -> None:
         """Handle peer leaving a room"""
         room = data.get("room")
         if not room:
@@ -174,7 +188,7 @@ class WebRTCSignalingServer:
         if room:
             await self._leave_room(peer_id, room)
 
-    async def _leave_room(self, peer_id: str, room: str):
+    async def _leave_room(self, peer_id: str, room: str) -> None:
         """Remove peer from room"""
         if room in self.rooms:
             self.rooms[room].discard(peer_id)
@@ -191,7 +205,7 @@ class WebRTCSignalingServer:
             "peer_id": peer_id
         }, exclude=peer_id)
 
-    async def _relay_signal(self, from_peer: str, data: dict, signal_type: str):
+    async def _relay_signal(self, from_peer: str, data: dict[str, Any], signal_type: str) -> None:
         """Relay WebRTC signaling message to target peer"""
         target_peer = data.get("target")
         if not target_peer:
@@ -215,14 +229,14 @@ class WebRTCSignalingServer:
         except Exception as e:
             logger.error(f"Failed to relay {signal_type} to {target_peer}: {e}")
 
-    async def _send_peer_list(self, peer_id: str, room: str = None):
+    async def _send_peer_list(self, peer_id: str, room: str | None = None) -> None:
         """Send current peer list to a peer"""
         peer_info = self.peers.get(peer_id)
         if not peer_info:
             return
 
         target_room = room or peer_info.get("room", "default")
-        peers = []
+        peers: list[dict[str, Any]] = []
 
         for pid in self.rooms.get(target_room, set()):
             if pid != peer_id:
@@ -243,7 +257,7 @@ class WebRTCSignalingServer:
         except Exception as e:
             logger.error(f"Failed to send peer list to {peer_id}: {e}")
 
-    async def _broadcast_to_room(self, room: str, message: dict, exclude: str = None):
+    async def _broadcast_to_room(self, room: str, message: dict[str, Any], exclude: str | None = None) -> None:
         """Broadcast message to all peers in a room"""
         if room not in self.rooms:
             return
@@ -258,13 +272,13 @@ class WebRTCSignalingServer:
                 except Exception as e:
                     logger.error(f"Failed to broadcast to {peer_id}: {e}")
 
-    async def _handle_model_request(self, peer_id: str, data: dict):
+    async def _handle_model_request(self, peer_id: str, data: dict[str, Any]) -> None:
         """Handle model inference request from browser"""
         # This would forward to the inference coordinator
         # For now, just log
         logger.info(f"Model request from {peer_id}: {data.get('model')}")
 
-    async def _remove_peer(self, peer_id: str):
+    async def _remove_peer(self, peer_id: str) -> None:
         """Remove peer completely"""
         peer_info = self.peers.pop(peer_id, None)
         if peer_info:
@@ -273,9 +287,9 @@ class WebRTCSignalingServer:
                 await self._leave_room(peer_id, room)
             logger.info(f"Peer disconnected: {peer_id} (remaining: {len(self.peers)})")
 
-    def _get_peer_list(self) -> List[Dict]:
+    def _get_peer_list(self) -> list[dict[str, Any]]:
         """Get list of all connected peers"""
-        peers = []
+        peers: list[dict[str, Any]] = []
         for pid, info in self.peers.items():
             peers.append({
                 "peer_id": pid,
@@ -285,10 +299,6 @@ class WebRTCSignalingServer:
             })
         return peers
 
-    async def stop(self):
-        """Stop the signaling server"""
-        for peer_id in list(self.peers.keys()):
-            await self._remove_peer(peer_id)
 
 
 # ============================================================================
@@ -612,12 +622,3 @@ class DistributedAIWebRTC {
 """
 
 
-import time
-import json
-import uuid
-import logging
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set, Any, Callable
-from enum import Enum
-
-logger = logging.getLogger(__name__)
