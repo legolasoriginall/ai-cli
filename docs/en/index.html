@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="ai-cli — an AI command-line assistant for Linux. Free, local, secure.">
+<title>ai-cli — AI command-line assistant</title>
+<style>
+  :root {
+    --bg:#0b0f17; --bg2:#0f1520; --fg:#e6edf3; --muted:#9aa4b2;
+    --accent:#58a6ff; --accent2:#bc8cff; --green:#3fb950;
+    --card:#161b22; --border:#30363d; --code:#0d1117;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--fg); line-height:1.7; }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  .wrap { max-width:1040px; margin:0 auto; padding:0 1.25rem; }
+  header { padding:4.5rem 1.25rem 2.5rem; text-align:center; background:radial-gradient(ellipse 70% 60% at 50% 0%, #172033 0%, var(--bg) 70%); }
+  .badge { display:inline-block; padding:.25rem .75rem; border:1px solid var(--border); border-radius:999px; color:var(--muted); font-size:.85rem; margin-bottom:1rem; }
+  h1 { font-size:3.2rem; margin:.2rem 0; letter-spacing:-.02em; background:linear-gradient(90deg,var(--accent),var(--accent2)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .tag { color:var(--muted); font-size:1.2rem; margin:.6rem auto 0; max-width:700px; }
+  .cta { margin-top:1.6rem; display:flex; gap:.75rem; justify-content:center; flex-wrap:wrap; }
+  .btn { display:inline-block; padding:.7rem 1.35rem; border-radius:8px; font-weight:600; font-size:.95rem; border:1px solid transparent; }
+  .btn-primary { background:var(--accent); color:#0b0f17; }
+  .btn-primary:hover { filter:brightness(1.1); text-decoration:none; }
+  .btn-ghost { border-color:var(--border); color:var(--fg); background:transparent; }
+  .btn-ghost:hover { border-color:var(--accent); text-decoration:none; }
+  main { padding:1rem 0 4rem; }
+  section { margin:2rem 0; }
+  h2 { font-size:1.5rem; margin:0 0 .75rem; color:var(--fg); }
+  h2 .dim { color:var(--muted); font-weight:400; font-size:.95em; }
+  .lead { color:var(--muted); margin-top:0; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:1rem; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:1.25rem 1.35rem; }
+  .card h3 { margin:0 0 .4rem; font-size:1.05rem; color:var(--accent); }
+  .card p { margin:0; color:var(--muted); font-size:.95rem; }
+  pre { background:var(--code); border:1px solid var(--border); border-radius:10px; padding:1rem 1.1rem; overflow:auto; direction:ltr; text-align:left; margin:.75rem 0; }
+  code { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.88rem; }
+  .inline { background:#1c2432; padding:.1rem .4rem; border-radius:5px; font-size:.85em; direction:ltr; display:inline-block; }
+  .k { color:#79c0ff; }
+  .s { color:#a5d6ff; }
+  .c { color:#8b949e; }
+  .g { color:var(--green); }
+  .split { display:grid; grid-template-columns:1.1fr .9fr; gap:1.25rem; align-items:start; }
+  @media (max-width:800px) { .split { grid-template-columns:1fr; } h1{font-size:2.4rem;} }
+  ul.clean { margin:.5rem 0 0; padding-left:1.2rem; color:var(--muted); }
+  ul.clean li { margin:.35rem 0; }
+  footer { border-top:1px solid var(--border); color:var(--muted); padding:2rem 1.25rem 3rem; text-align:center; font-size:.88rem; }
+  .note { color:var(--muted); font-size:.9rem; border-left:3px solid var(--border); padding-left:.9rem; margin-top:.8rem; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="badge">Open source • MIT • v6.2.0</div>
+    <h1>ai-cli</h1>
+    <p class="tag">An AI command-line assistant for Linux — free, local and safe. Like Claude Code, but with no API key and no data leaving your machine.</p>
+    <div class="cta">
+      <a class="btn btn-primary" href="https://github.com/legolasoriginall/ai-cli">View on GitHub</a>
+      <a class="btn btn-ghost" href="#install">Quick install</a>
+      <a class="btn btn-ghost" href="https://github.com/legolasoriginall/ai-cli#readme">Documentation</a>
+      <a class="btn btn-ghost" href="../">فارسی</a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="split">
+    <div class="card">
+      <h2>One command, a real answer</h2>
+      <p class="lead">Ask in plain language; get a ready-to-run command or a precise Linux answer.</p>
+<pre><code><span class="c"># a simple question</span>
+ai <span class="s">"how do I find files larger than 1 GB?"</span>
+
+<span class="c"># command only, no explanation</span>
+ai --command-only <span class="s">"list open TCP ports"</span>
+
+<span class="c"># safe execution with preview</span>
+ai --execute --dry-run <span class="s">"show disk usage of /var"</span></code></pre>
+    </div>
+    <div class="card">
+      <h2>Coding mode <span class="dim"><code class="inline">ai code</code></span></h2>
+      <p class="lead">An interactive agent in your terminal: it reads files, edits them, runs tests and reads the real output.</p>
+<pre><code><span class="g">❯</span> find the wifi-related tests and summarize them
+
+  <span class="k">Read</span>(tests/test_wifi_pentest.py)
+  <span class="k">Bash</span>(python3 -m pytest -q tests/test_wifi_pentest.py)
+
+  <span class="c">...model summary based on real output</span></code></pre>
+      <p class="note">Every edit is backed up before it is written. Dangerous commands ask for confirmation.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Why ai-cli?</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>Local &amp; private</h3>
+        <p>In <code class="inline">local</code> mode nothing leaves your machine. A Hugging Face model runs on the same box.</p>
+      </div>
+      <div class="card">
+        <h3>Free, no key</h3>
+        <p>No API key, no sign-up. Free cloud models (OpenCode / BlockRun) with automatic failover when the local model is unavailable.</p>
+      </div>
+      <div class="card">
+        <h3>Safe by default</h3>
+        <p>Path-permission gate, confirmation for dangerous commands, audit log, automatic backups and secret redaction in output.</p>
+      </div>
+      <div class="card">
+        <h3>A real loop, not a guess</h3>
+        <p>After changing code the agent runs the relevant tests and reads the real output: understand → act → observe → verify.</p>
+      </div>
+      <div class="card">
+        <h3>Persistent model server</h3>
+        <p>The model loads once and stays ready for later requests — no multi-minute reload per command.</p>
+      </div>
+      <div class="card">
+        <h3>Linux expert tools</h3>
+        <p>Offline command knowledge, multi-step autopilot with checkpoint/resume, session memory, skills and scope-gated security assessment.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="install">
+    <h2>Install</h2>
+<pre><code>git clone https://github.com/legolasoriginall/ai-cli.git
+cd ai-cli
+bash install.sh
+
+<span class="c"># or a development install</span>
+pip install -e .</code></pre>
+    <p class="lead" style="margin-bottom:0">Requires Python 3.11+ on Linux. For the local model, the first run downloads it.</p>
+  </section>
+
+  <section class="split">
+    <div class="card">
+      <h2>Examples</h2>
+<pre><code><span class="c"># interactive coding session</span>
+ai code
+
+<span class="c"># run one task and exit (CI-friendly)</span>
+ai code "create a hello.py file and test it"
+
+<span class="c"># autonomous multi-step mode</span>
+ai auto "check the nginx logs and find the problem"
+
+<span class="c"># explain a command</span>
+ai explain "tar -xzvf archive.tar.gz"
+
+<span class="c"># health status</span>
+ai doctor</code></pre>
+    </div>
+    <div class="card">
+      <h2>Security &amp; control</h2>
+      <ul class="clean">
+        <li>Dangerous commands are confirmed before running (<code class="inline">--yes</code> only when you ask for it).</li>
+        <li>Access outside the project needs <code class="inline">ai grant &lt;path&gt; [read|write]</code>.</li>
+        <li>Every file edit is backed up: <code class="inline">ai recover &lt;path&gt;</code>.</li>
+        <li>Audit log and automatic redaction of keys/tokens.</li>
+        <li>Security scans only against a pre-authorized scope (<code class="inline">ai pentest</code>).</li>
+      </ul>
+      <p class="note">Only test systems you own or have written permission to test.</p>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Architecture at a glance</h2>
+    <div class="grid">
+      <div>
+        <h3 style="margin:0 0 .3rem;color:var(--accent)">Interface</h3>
+        <p class="lead" style="margin:0">A thin bash launcher over a Python core. No torch import on light paths.</p>
+      </div>
+      <div>
+        <h3 style="margin:0 0 .3rem;color:var(--accent)">Engine</h3>
+        <p class="lead" style="margin:0">Local model, local HTTP server, response cache, rate limiting and structured errors.</p>
+      </div>
+      <div>
+        <h3 style="margin:0 0 .3rem;color:var(--accent)">Agent</h3>
+        <p class="lead" style="margin:0">read/list/grep/bash/write/edit tools plus memory, skills and checkpointing.</p>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><strong>ai-cli</strong> — open-source project under the MIT license</p>
+    <p><a href="https://github.com/legolasoriginall/ai-cli">GitHub</a> · <a href="https://github.com/legolasoriginall/ai-cli/issues">Issues</a> · <a href="https://github.com/legolasoriginall/ai-cli#readme">README</a> · <a href="../">فارسی</a></p>
+  </div>
+</footer>
+</body>
+</html>
