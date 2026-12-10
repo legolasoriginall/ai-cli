@@ -13,6 +13,7 @@ import json
 import os
 import time
 from pathlib import Path
+from typing import Any
 
 from redaction import redact, tighten
 
@@ -29,7 +30,7 @@ def record(
     detail: str,
     ok: bool = True,
     session: str = "",
-    meta: dict | None = None,
+    meta: dict[str, Any] | None = None,
 ) -> None:
     """Append one audit entry. Never raises."""
     try:
@@ -43,7 +44,7 @@ def record(
             "session": session,
         }
         if meta:
-            safe_meta = {}
+            safe_meta: dict[str, Any] = {}
             for key, value in meta.items():
                 if isinstance(value, str):
                     safe_meta[key] = redact(value)
@@ -66,11 +67,11 @@ def record(
         pass
 
 
-def history(limit: int = 50) -> list:
+def history(limit: int = 50) -> list[Any]:
     """Return the most recent audit entries (newest last)."""
     if not AUDIT_FILE.exists():
         return []
-    out = []
+    out: list[Any] = []
     try:
         lines = AUDIT_FILE.read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -83,7 +84,7 @@ def history(limit: int = 50) -> list:
     return out
 
 
-def format_history(entries: list) -> str:
+def format_history(entries: list[dict[str, Any]]) -> str:
     if not entries:
         return "No audit history yet."
     lines = []

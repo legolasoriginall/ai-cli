@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 
 # tool -> guidance. Keys match linux_kb names where possible.
-GUIDES: dict[str, dict] = {
+GUIDES: dict[str, dict[str, str | list[str]]] = {
     "find": {
         "when": "Locate files by name, type, time, size or permissions; also run an action on each match.",
         "gotchas": [
@@ -490,7 +490,7 @@ PLAYBOOKS: dict[str, list[str]] = {
 }
 
 
-def guide(name: str) -> dict | None:
+def guide(name: str) -> dict[str, str | list[str]] | None:
     key = name.strip().lower().split()[0]
     return GUIDES.get(key)
 

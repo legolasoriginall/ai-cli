@@ -4,6 +4,89 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### macOS fixes from the one-off CI run
+
+- Permissions paths are now canonicalised with `Path.resolve()` on
+  both sides (`permissions._paths` for grants, `_expand_path` for
+  command tokens): on systems with symlinked prefixes (macOS
+  `/tmp` → `/private/tmp`, `/etc` → `/private/etc`) grants previously
+  never matched checks, and symlink smuggling past the gate is closed
+  as a side effect.
+- The coding agent's `resolve_path` compares against the resolved
+  `state.cwd`, so projects under symlinked directories (e.g. macOS
+  tmp dirs) are no longer misclassified as outside-project.
+- CI: the opt-in macOS leg moved from `macos-14` (retired; jobs were
+  cancelled) to `macos-latest`.
+- Tests made platform-aware where they assumed Linux (`/etc/hostname`,
+  resolved `/tmp` expectations, package-manager probe output).
+
+## [6.2.0] - 2026-12-09
+
+### Chat with AI on the project page
+
+- The GitHub Pages site now has a built-in Persian chat widget
+  (`docs/index.html`): talk to a live model right from the page, no
+  install and no API key. Default mode uses the free Pollinations API
+  (CORS-open, anonymous quota) and falls back to your own local
+  `ai node` when needed; you can also bring your own key/endpoint
+  (OpenAI-compatible presets: OpenRouter, Groq, GitHub Models, local
+  Ollama) — settings, including any key, stay in the browser's
+  `localStorage` only. Responses stream when the backend sends SSE.
+- `distributed_ai.web_ui` gained CORS + Private-Network-Access
+  preflight handling (and `OPTIONS` routes) so browser pages on other
+  origins — the Pages chat included — can call a local node; covered
+  by a new preflight test in `tests/test_distributed_webui.py`.
+- Chat polish: conversation history persists in `localStorage` across
+  reloads (with a «پاک‌کردن گفتگو» button to erase it), each reply shows
+  the model that produced it, bot answers render a minimal XSS-safe
+  Markdown subset (code blocks/spans, bold, italic, https links —
+  everything is escaped first), and an optional dedicated Pollinations
+  API key can be stored in settings (sent as a Bearer header) or
+  bootstrapped from a `#k=…` fragment link for trusted sharing.
+
+### Chat-only page; bash cwd; mypy strict complete
+
+- The project page is now only the chat environment: hero, cards and
+  footer were removed and the chat panel fills the viewport (no
+  open/close plumbing). Bot answers now also render lists and tables
+  in the same XSS-safe Markdown subset (verified against script and
+  `javascript:` injection in jsdom end-to-end tests).
+- Added a 1280x630 `docs/og.png` social-preview image and og:/twitter:
+  meta tags so shared links render a proper preview card.
+- `ai code`'s bash tool now runs in the project directory
+  (`state.cwd`): `autopilot.run_command` gained a `cwd` parameter and
+  `tool_bash` passes it, instead of inheriting the host process cwd.
+  Regression test: `test_bash_tool_runs_in_state_cwd`.
+- mypy strict debt closed: all 517 strict findings across the 51 root
+  modules are fixed (annotation-only, plus integration fixes for
+  redundant casts and cross-module signatures), and
+  `[tool.mypy] strict = true` now enforces zero errors in CI.
+
+## [6.1.0] - 2026-12-09
+
+### GitHub launch: green CI, complete Pages site, first release
+
+- CI on `main` had been red for a full day, failing at the pyflakes step in
+  two test files; behind that sat 93 default-mode mypy errors (the
+  `--strict` invocation in CI had never passed and was merely reported as
+  skipped). All pyflakes and default-mode mypy findings are fixed, the
+  linters are pinned in CI, and the enforced mypy baseline now lives in
+  `pyproject.toml` (`[tool.mypy]`) at zero errors — strict mode (~500 legacy
+  findings, mostly unannotated functions) remains tracked future work.
+- CI test jobs now install `aiohttp` and `pytest-asyncio`, without which the
+  distributed web-UI tests could not even be collected; the test module also
+  skips cleanly in lite environments via `pytest.importorskip`.
+- The GitHub Pages site (`docs/index.html`) is now a complete project page:
+  live CI/Pages badges, one-line `curl` install, coding-agent and free-cloud
+  sections, command/security/skills overviews, and links to every doc.
+  README gained a Pages-live badge.
+- Added GitHub issue templates (bug report / feature request) wired to the
+  README, the Pages site and `SECURITY.md`.
+- Type-only fixes with one robustness gain: `permissions._paths` normalises
+  a corrupt permissions file to empty lists instead of crashing on
+  `in`/append against a bool, and `check_command` gained a `CommandPolicy`
+  TypedDict so callers see `violations` as a list.
+
 ### `ai code`: a Claude Code-style coding agent
 
 - Bare `ai` (in a terminal) and `./run` now open a coding REPL instead of a

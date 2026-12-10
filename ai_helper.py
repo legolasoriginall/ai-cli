@@ -30,6 +30,10 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable, cast
+
+if TYPE_CHECKING:
+    import wifi_pentest
 
 
 def _actionable_error(base: str, hint: str = "") -> str:
@@ -62,7 +66,7 @@ PAYLOAD_KEYS = (
 )
 
 
-def _payload_from_args(args: list) -> dict:
+def _payload_from_args(args: list[str]) -> dict[str, Any]:
     """Build a generate payload from positional arguments.
 
     Convention (matches the bash launcher):
@@ -70,7 +74,7 @@ def _payload_from_args(args: list) -> dict:
     """
     padded = list(args) + [""] * 10
 
-    def num(value, cast, default):
+    def num(value: str, cast: Callable[[str], Any], default: Any) -> Any:
         try:
             return cast(value)
         except (TypeError, ValueError):
@@ -90,14 +94,14 @@ def _payload_from_args(args: list) -> dict:
     }
 
 
-def _postprocess(text: str, payload: dict) -> str:
+def _postprocess(text: str, payload: dict[str, Any]) -> str:
     if payload.get("command_only"):
         return extract_bash_command(text)
     return text
 
 
 def distributed_generate(prompt: str = "", model: str = "", system: str = "",
-                       history: str = "", payload: dict | None = None, **kwargs) -> str:
+                       history: str = "", payload: dict[str, Any] | None = None, **kwargs: Any) -> str:
     """Helper that routes generation to a running distributed node."""
     if payload is not None:
         prompt = payload.get("prompt", prompt)
@@ -108,7 +112,7 @@ def distributed_generate(prompt: str = "", model: str = "", system: str = "",
     return _dist_generate(prompt, model=model, system=system, history=history, **kwargs)
 
 
-def _generate_cloud(model: str, payload: dict, stream_callback=None) -> str:
+def _generate_cloud(model: str, payload: dict[str, Any], stream_callback: Callable[[str], None] | None = None) -> str:
     """Generate with a cloud provider (no torch import needed).
     
     If stream_callback is provided, it will be called with each token chunk.
@@ -209,7 +213,7 @@ def _generate_cloud(model: str, payload: dict, stream_callback=None) -> str:
     )
 
 
-def _handle_generate(args: list) -> int:
+def _handle_generate(args: list[str]) -> int:
     if args and args[0].strip().startswith("{"):
         try:
             payload = json.loads(args[0])
@@ -227,7 +231,7 @@ def _handle_generate(args: list) -> int:
     provider = str(payload.get("provider") or "")
     stream = payload.get("stream", False)
 
-    def stream_callback(token: str):
+    def stream_callback(token: str) -> None:
         print(token, end="", flush=True)
 
     if (model.startswith("blockrun/") or model.startswith("opencode/") or model.startswith("distributed/") or
@@ -279,7 +283,7 @@ def _handle_generate(args: list) -> int:
         return _free_failover(payload, exc)
 
 
-def _free_failover(payload: dict, local_error: Exception) -> int:
+def _free_failover(payload: dict[str, Any], local_error: Exception) -> int:
     """Try each reachable free provider; no pre-selection by the user needed."""
     import free_ai
 
@@ -320,7 +324,7 @@ WIFI_USAGE = (
 )
 
 
-def _wifi_init(rest: list) -> int:
+def _wifi_init(rest: list[str]) -> int:
     import wifi_pentest as wp
 
     networks = _flag_values(rest, "--ssid") + _flag_values(rest, "--bssid")
@@ -345,7 +349,7 @@ def _wifi_init(rest: list) -> int:
     return 0
 
 
-def _wifi_scope(rest: list) -> int:
+def _wifi_scope(rest: list[str]) -> int:
     import wifi_pentest as wp
 
     scope = wp.Scope.load()
@@ -363,7 +367,7 @@ def _wifi_scope(rest: list) -> int:
     return 0
 
 
-def _wifi_scan(rest: list) -> int:
+def _wifi_scan(rest: list[str]) -> int:
     import wifi_pentest as wp
 
     source = _flag_value(rest, "--from")
@@ -404,7 +408,7 @@ def _wifi_scan(rest: list) -> int:
     return 0
 
 
-def _wifi_find(identifier: str) -> object | None:
+def _wifi_find(identifier: str) -> "wifi_pentest.Network | None":
     import wifi_pentest as wp
 
     target = wp._normalise(identifier).casefold()
@@ -415,7 +419,7 @@ def _wifi_find(identifier: str) -> object | None:
     return None
 
 
-def _wifi_audit(rest: list) -> int:
+def _wifi_audit(rest: list[str]) -> int:
     import wifi_pentest as wp
 
     if not rest or rest[0].startswith("--"):
@@ -447,7 +451,7 @@ def _wifi_audit(rest: list) -> int:
     return 0 if report["worst"] in ("none", "info", "low", "medium") else 1
 
 
-def _wifi_report(rest: list) -> int:
+def _wifi_report(rest: list[str]) -> int:
     import json
     from pathlib import Path
 
@@ -466,7 +470,7 @@ def _wifi_report(rest: list) -> int:
     return 0
 
 
-def _wifi_diff(rest: list) -> int:
+def _wifi_diff(rest: list[str]) -> int:
     """ai wifi diff <before> [after] — did the change actually land?"""
     import wifi_pentest as wp
 
@@ -494,7 +498,7 @@ def _wifi_diff(rest: list) -> int:
     return 0
 
 
-def _wifi_hints(rest: list) -> int:
+def _wifi_hints(rest: list[str]) -> int:
     import wifi_pentest as wp
 
     network = _wifi_find(rest[0]) if rest else None
@@ -513,7 +517,7 @@ def _wifi_hints(rest: list) -> int:
     return 0
 
 
-def cmd_wifi(argv: list) -> int:
+def cmd_wifi(argv: list[str]) -> int:
     """ai wifi — passive, authorised WiFi configuration assessment."""
     sub = argv[0] if argv else "help"
     rest = argv[1:]
@@ -543,7 +547,7 @@ def cmd_wifi(argv: list) -> int:
     return 2
 
 
-def cmd_tools(argv: list) -> int:
+def cmd_tools(argv: list[str]) -> int:
     """ai tools [query] — search the curated Linux command catalogue."""
     import linux_guides
     import linux_kb
@@ -578,7 +582,7 @@ def cmd_tools(argv: list) -> int:
     return 0
 
 
-def cmd_tool(argv: list) -> int:
+def cmd_tool(argv: list[str]) -> int:
     """ai tool <name> — expert guidance for one Linux tool."""
     import linux_guides
     import linux_kb
@@ -598,7 +602,7 @@ def cmd_tool(argv: list) -> int:
     return 0
 
 
-def cmd_free(argv: list) -> int:
+def cmd_free(argv: list[str]) -> int:
     """ai free [--list] [--refresh] [question].
 
     With a question, discover and use the best free provider automatically.
@@ -629,7 +633,7 @@ def cmd_free(argv: list) -> int:
     return 0
 
 
-def cmd_config(argv: list) -> int:
+def cmd_config(argv: list[str]) -> int:
     import ai_config
 
     action = argv[0] if argv else "show"
@@ -679,7 +683,7 @@ def cmd_config(argv: list) -> int:
     return 0
 
 
-def cmd_explain(argv: list) -> int:
+def cmd_explain(argv: list[str]) -> int:
     topic = argv[0] if argv else ""
     if not topic:
         print("Usage: ai explain <command>", file=sys.stderr)
@@ -727,7 +731,7 @@ def cmd_explain(argv: list) -> int:
         return 1
 
 
-def cmd_memory(argv: list) -> int:
+def cmd_memory(argv: list[str]) -> int:
     import memory as mem
 
     action = argv[0] if argv else "list"
@@ -755,7 +759,7 @@ def cmd_memory(argv: list) -> int:
     return 0
 
 
-def cmd_plugins(argv: list) -> int:
+def cmd_plugins(argv: list[str]) -> int:
     import plugins as plug
 
     action = argv[0] if argv else "list"
@@ -802,7 +806,7 @@ def cmd_plugins(argv: list) -> int:
     return 1
 
 
-def cmd_perms(argv: list) -> int:
+def cmd_perms(argv: list[str]) -> int:
     import permissions as perms
 
     action = argv[0] if argv else "list"
@@ -831,13 +835,13 @@ def cmd_perms(argv: list) -> int:
     return 0
 
 
-def cmd_recover(command: str, argv: list) -> int:
+def cmd_recover(command: str, argv: list[str]) -> int:
     import recover as rec
 
-    def arg(index):
+    def arg(index: int) -> str | None:
         return argv[index] if len(argv) > index and argv[index] else None
 
-    def as_int(index, default=None):
+    def as_int(index: int, default: int | None = None) -> int | None:
         value = arg(index)
         try:
             return int(value) if value is not None else default
@@ -860,12 +864,12 @@ def cmd_recover(command: str, argv: list) -> int:
         elif command == "verify":
             print(json.dumps(rec.verify(arg(0) or ""), indent=2, ensure_ascii=False))
         elif command == "salvage":
-            if not arg(0) or not arg(1):
+            if not (src := arg(0)) or not (dst := arg(1)):
                 print("Usage: ai salvage <src> <dst>", file=sys.stderr)
                 return 1
-            print(json.dumps(rec.salvage(arg(0), arg(1)), indent=2, ensure_ascii=False))
+            print(json.dumps(rec.salvage(src, dst), indent=2, ensure_ascii=False))
         elif command == "backups":
-            print(json.dumps(rec.list_backups(arg(0)), indent=2, ensure_ascii=False))
+            print(json.dumps(rec.list_backups(cast(str, arg(0))), indent=2, ensure_ascii=False))
         elif command == "verify-all":
             print(json.dumps(rec.verify_all(arg(0) or "."), indent=2, ensure_ascii=False))
         elif command == "protect-smart":
@@ -873,9 +877,9 @@ def cmd_recover(command: str, argv: list) -> int:
         elif command == "recover-all":
             print(json.dumps(rec.recover_all(arg(0) or "."), indent=2, ensure_ascii=False))
         elif command == "backups-prune":
-            print(json.dumps(rec.backups_prune(arg(0) or ".", keep=as_int(1, 10)), indent=2, ensure_ascii=False))
+            print(json.dumps(rec.backups_prune(arg(0) or ".", keep=cast(int, as_int(1, 10))), indent=2, ensure_ascii=False))
         elif command == "backups-gc":
-            print(json.dumps(rec.backups_gc(arg(0), keep=as_int(1, 10)), indent=2, ensure_ascii=False))
+            print(json.dumps(rec.backups_gc(cast(str, arg(0)), keep=cast(int, as_int(1, 10))), indent=2, ensure_ascii=False))
         elif command == "backups-diff":
             path = arg(0)
             if not path:
@@ -890,19 +894,19 @@ def cmd_recover(command: str, argv: list) -> int:
     return 0
 
 
-def cmd_recover_advanced(command: str, argv: list) -> int:
+def cmd_recover_advanced(command: str, argv: list[str]) -> int:
     import recover_advanced as ra
 
-    def arg(index):
+    def arg(index: int) -> str | None:
         return argv[index] if len(argv) > index and argv[index] else None
 
     try:
         if command == "reconstruct":
             ai_inpaint = len(argv) > 2 and argv[2] == "ai"
-            print(json.dumps(ra.reconstruct(arg(0), arg(1), ai_inpaint=ai_inpaint), indent=2, ensure_ascii=False))
+            print(json.dumps(ra.reconstruct(cast(str, arg(0)), cast(str, arg(1)), ai_inpaint=ai_inpaint), indent=2, ensure_ascii=False))
         elif command == "protect-hard":
             keep = int(argv[1]) if arg(1) else None
-            print(json.dumps(ra.protect_hardlinked(arg(0), keep=keep), indent=2, ensure_ascii=False))
+            print(json.dumps(ra.protect_hardlinked(cast(str, arg(0)), keep=keep), indent=2, ensure_ascii=False))
         elif command == "checkpoint":
             ra.checkpoint(json.loads(arg(0) or "{}"), checkpoint_file=arg(1))
             print("checkpoint saved")
@@ -912,15 +916,17 @@ def cmd_recover_advanced(command: str, argv: list) -> int:
             ra.clear_checkpoint(checkpoint_file=arg(0))
             print("checkpoint cleared")
         elif command == "encrypt":
-            if not arg(0) or not arg(1):
+            src, pwd = arg(0), arg(1)
+            if not src or not pwd:
                 print("Usage: ai encrypt-backup <src> <password> [dst]", file=sys.stderr)
                 return 1
-            print(json.dumps(ra.encrypt_backup(arg(0), arg(1), arg(2)), indent=2))
+            print(json.dumps(ra.encrypt_backup(src, pwd, arg(2)), indent=2))
         elif command == "decrypt":
-            if not arg(0) or not arg(1):
+            src, pwd = arg(0), arg(1)
+            if not src or not pwd:
                 print("Usage: ai decrypt-backup <src> <password> [dst]", file=sys.stderr)
                 return 1
-            print(json.dumps(ra.decrypt_backup(arg(0), arg(1), arg(2)), indent=2))
+            print(json.dumps(ra.decrypt_backup(src, pwd, cast(str, arg(2))), indent=2))
         elif command == "recover-test":
             full = "--full" in argv
             targets = [a for a in argv if a != "--full"]
@@ -940,7 +946,7 @@ def cmd_recover_advanced(command: str, argv: list) -> int:
     return 0
 
 
-def _skills_match(rest: list) -> int:
+def _skills_match(rest: list[str]) -> int:
     """`ai skills match <task>` — rank skills and show why each scored as it did.
 
     The score is printed because "why did it pick that one" is the question a
@@ -957,7 +963,7 @@ def _skills_match(rest: list) -> int:
     return 0
 
 
-def _handle_skills(args: list) -> int:
+def _handle_skills(args: list[str]) -> int:
     """ai skills <list|show|run|install|remove|dir|match> [args]"""
     import skills as sk
 
@@ -982,11 +988,11 @@ def _handle_skills(args: list) -> int:
         if not rest:
             print(f"usage: ai skills {sub} <name>", file=sys.stderr)
             return 2
-        skill = sk.get(rest[0])
-        if not skill:
+        found_skill = sk.get(rest[0])
+        if not found_skill:
             print(f"No such skill: {rest[0]} (see ai skills list)", file=sys.stderr)
             return 1
-        print(skill.render())
+        print(found_skill.render())
         return 0
 
     if sub == "match":
@@ -1072,7 +1078,7 @@ PENTEST_USAGE = (
 )
 
 
-def _flag_value(args: list, flag: str, default: str = "") -> str:
+def _flag_value(args: list[str], flag: str, default: str = "") -> str:
     """Value after ``flag``, or ``default``. First occurrence wins."""
     if flag in args:
         index = args.index(flag)
@@ -1081,7 +1087,7 @@ def _flag_value(args: list, flag: str, default: str = "") -> str:
     return default
 
 
-def _flag_values(args: list, flag: str) -> list[str]:
+def _flag_values(args: list[str], flag: str) -> list[str]:
     return [args[i + 1] for i, token in enumerate(args) if token == flag and i + 1 < len(args)]
 
 
@@ -1089,7 +1095,7 @@ def _parse_ports(raw: str) -> list[int]:
     return [int(p) for p in raw.split(",") if p.strip().isdigit()] if raw else []
 
 
-def _pentest_init(rest: list) -> int:
+def _pentest_init(rest: list[str]) -> int:
     import pentest as pt
 
     hosts = _flag_values(rest, "--host") or _flag_values(rest, "--target")
@@ -1116,7 +1122,7 @@ def _pentest_init(rest: list) -> int:
     return 0
 
 
-def _pentest_scope(rest: list) -> int:
+def _pentest_scope(rest: list[str]) -> int:
     import pentest as pt
 
     scope = pt.Scope.load()
@@ -1144,13 +1150,13 @@ _PENTEST_VALUE_FLAGS = (
 )
 
 
-def _target_from_args(rest: list) -> str:
+def _target_from_args(rest: list[str]) -> str:
     skip = {_flag_value(rest, flag) for flag in _PENTEST_VALUE_FLAGS}
     positional = [a for a in rest if not a.startswith("-") and a and a not in skip]
     return positional[0] if positional else ""
 
 
-def _pentest_scan_args(rest: list) -> dict:
+def _pentest_scan_args(rest: list[str]) -> dict[str, Any]:
     """Translate CLI flags into run() keyword arguments."""
     try:
         timeout = float(_flag_value(rest, "--timeout", "2"))
@@ -1186,7 +1192,7 @@ def _refuse_message(exc: Exception, target: str) -> int:
     return 3
 
 
-def _format_report(report, fmt: str, verbose: bool) -> str:
+def _format_report(report: Any, fmt: str, verbose: bool) -> str:
     import pentest as pt
 
     if fmt == "json":
@@ -1204,11 +1210,11 @@ _FAIL_ON_RANK = {"none": 0, "info": 1, "low": 2, "medium": 3, "high": 4, "critic
 _SEVERITY_RANK = {"info": 1, "low": 2, "medium": 3, "high": 4, "critical": 5}
 
 
-def _worst_rank(report) -> int:
+def _worst_rank(report: Any) -> int:
     return max((_SEVERITY_RANK.get(f.severity, 0) for f in report.findings), default=0)
 
 
-def _report_path(base, index: int, total: int, report) -> object:
+def _report_path(base: Path, index: int, total: int, report: Any) -> Path:
     """One file per host when a range is scanned.
 
     A single ``--output out.json`` over a /24 used to write the same file 254
@@ -1223,7 +1229,7 @@ def _report_path(base, index: int, total: int, report) -> object:
     return base.with_name(f"{stem}-{index:02d}-{safe}{suffix}")
 
 
-def _pentest_run(rest: list, many: bool = False) -> int:
+def _pentest_run(rest: list[str], many: bool = False) -> int:
     import pentest as pt
 
     target = _target_from_args(rest)
@@ -1265,7 +1271,7 @@ def _pentest_run(rest: list, many: bool = False) -> int:
     return 1 if any(_worst_rank(report) >= threshold for report in reports) else 0
 
 
-def _pentest_load_auth(rest: list) -> bool:
+def _pentest_load_auth(rest: list[str]) -> bool:
     """Install headers from ``--auth-file``. False means the flag was bad."""
     import pentest as pt
 
@@ -1284,7 +1290,7 @@ def _pentest_load_auth(rest: list) -> bool:
     return True
 
 
-def _pentest_emit(reports: list, rest: list, fmt: str, many: bool) -> None:
+def _pentest_emit(reports: list[Any], rest: list[str], fmt: str, many: bool) -> None:
     """Print or save the reports, plus the aggregate table for a range scan."""
     import pentest as pt
 
@@ -1324,7 +1330,7 @@ def _pentest_emit(reports: list, rest: list, fmt: str, many: bool) -> None:
         print(f"Saved range summary ({len(written)} hosts) to {summary_path}")
 
 
-def _pentest_report(rest: list) -> int:
+def _pentest_report(rest: list[str]) -> int:
     """Re-render a saved JSON report without rescanning the host."""
     import json
     from pathlib import Path
@@ -1345,7 +1351,7 @@ def _pentest_report(rest: list) -> int:
     return 0
 
 
-def _pentest_diff(rest: list) -> int:
+def _pentest_diff(rest: list[str]) -> int:
     import json
     from pathlib import Path
 
@@ -1376,7 +1382,7 @@ def _pentest_diff(rest: list) -> int:
     return 1 if result["added"] else 0
 
 
-def _pentest_targets(rest: list) -> int:
+def _pentest_targets(rest: list[str]) -> int:
     """Show what a target expands to — sends no packets, but still checks scope."""
     import pentest as pt
 
@@ -1393,7 +1399,7 @@ def _pentest_targets(rest: list) -> int:
     return 0
 
 
-def _pentest_hints(rest: list) -> int:
+def _pentest_hints(rest: list[str]) -> int:
     import pentest as pt
 
     if not rest:
@@ -1419,7 +1425,7 @@ def _pentest_skill() -> int:
     return 0
 
 
-def cmd_pentest(argv: list) -> int:
+def cmd_pentest(argv: list[str]) -> int:
     """ai pentest <init|scope|run|hints|skill> [args]
 
     The scope gate lives in pentest.py and is not bypassable from here: there
@@ -1452,7 +1458,7 @@ def cmd_pentest(argv: list) -> int:
     return 2
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
         print("Usage: ai_helper.py <command> [args]", file=sys.stderr)
@@ -1642,7 +1648,7 @@ def main(argv=None) -> int:
 # Entry points for Python launcher (ai_launcher.py)
 # ---------------------------------------------------------------------------
 
-def code_agent_entry(task: str, opts: dict, resume: str, lib_dir: str) -> int:
+def code_agent_entry(task: str, opts: dict[str, Any], resume: str, lib_dir: str) -> int:
     """Entry point for `ai code` / `ai run`."""
     import code_agent
     generate = code_agent.build_generator(
@@ -1651,8 +1657,8 @@ def code_agent_entry(task: str, opts: dict, resume: str, lib_dir: str) -> int:
     return code_agent.run_code_agent(
         generate,
         task=task,
-        model=opts.get("model"),
-        provider=opts.get("provider"),
+        model=cast(str, opts.get("model")),
+        provider=cast(str, opts.get("provider")),
         yes=opts.get("yes", False),
         max_iter=opts.get("agent_max_iter", 12),
         resume=resume,
@@ -1661,7 +1667,7 @@ def code_agent_entry(task: str, opts: dict, resume: str, lib_dir: str) -> int:
     )
 
 
-def chat_entry(opts: dict) -> int:
+def chat_entry(opts: dict[str, Any]) -> int:
     """Entry point for `ai chat`."""
     from ai_client import is_ready, is_running
 
@@ -1689,7 +1695,7 @@ def chat_entry(opts: dict) -> int:
     return _run_chat("", opts)
 
 
-def _run_chat(history: str, opts: dict) -> int:
+def _run_chat(history: str, opts: dict[str, Any]) -> int:
     name = opts.get("session", "default")
     print(f"ai chat — Ctrl+C or Ctrl+D to exit. Session: {name}")
     max_tokens = opts.get("max_tokens", 300)
@@ -1726,7 +1732,7 @@ def _run_chat(history: str, opts: dict) -> int:
     return 0
 
 
-def agent_entry(task: str, opts: dict, lib_dir: str) -> int:
+def agent_entry(task: str, opts: dict[str, Any], lib_dir: str) -> int:
     """Entry point for `ai agent`."""
     if not task:
         print('usage: ai agent "task description"', file=sys.stderr)
@@ -1750,7 +1756,7 @@ def agent_entry(task: str, opts: dict, lib_dir: str) -> int:
     return 0
 
 
-def linux_entry(task: str, opts: dict, lib_dir: str) -> int:
+def linux_entry(task: str, opts: dict[str, Any], lib_dir: str) -> int:
     """Entry point for `ai linux`."""
     if not task:
         print('usage: ai linux "task"', file=sys.stderr)
@@ -1760,7 +1766,7 @@ def linux_entry(task: str, opts: dict, lib_dir: str) -> int:
     return 0
 
 
-def auto_entry(task: str, opts: dict, lib_dir: str) -> int:
+def auto_entry(task: str, opts: dict[str, Any], lib_dir: str) -> int:
     """Entry point for `ai auto` / `ai do`."""
     if not task:
         print('usage: ai auto "task" [steps] [--dry-run] [--yes] [--no-verify] [--max-time N] [--free|--local]', file=sys.stderr)
@@ -1788,7 +1794,7 @@ def auto_entry(task: str, opts: dict, lib_dir: str) -> int:
             return oc_generate(prompt, model=model, system=system)
         return batch_generate_with_timeout(model, prompt, 80, 0.8, 0.95, timeout)
 
-    def on_step(step):
+    def on_step(step: Any) -> None:
         status = "OK" if step.ok else "FAIL"
         print(f"[{step.number}] {status} $ {step.command or step.error}", flush=True)
         if step.output:

@@ -14,6 +14,8 @@ import json
 import os
 import urllib.error
 import urllib.request
+from collections.abc import Callable
+from typing import cast
 
 DEFAULT_URL = os.environ.get("AI_LMSTUDIO_URL", "http://127.0.0.1:1234/v1")
 TIMEOUT = int(os.environ.get("AI_LMSTUDIO_TIMEOUT", "600"))
@@ -29,7 +31,7 @@ def is_available(timeout: float = 2.0) -> bool:
     """Check if LM Studio server is reachable."""
     try:
         with urllib.request.urlopen(_request("/models"), timeout=timeout) as resp:
-            return resp.status == 200
+            return cast(bool, resp.status == 200)
     except Exception:
         return False
 
@@ -44,7 +46,7 @@ def list_models() -> list[str]:
         return []
 
 
-def _build_messages(system: str, history: str, prompt: str) -> list:
+def _build_messages(system: str, history: str, prompt: str) -> list[dict[str, str]]:
     messages = []
     if history:
         for line in history.strip().split("\n"):
@@ -103,7 +105,7 @@ def generate_stream(
     temperature: float = 0.7,
     top_p: float = 0.95,
     max_tokens: int = 300,
-    callback=None,
+    callback: Callable[[str], None] | None = None,
 ) -> str:
     """Generate with streaming callback."""
     payload = {
@@ -144,7 +146,7 @@ def generate_stream(
     return "".join(chunks)
 
 
-def main():
+def main() -> None:
     import sys
     if len(sys.argv) < 2:
         print("Usage: lmstudio_provider.py <model> <prompt> [system]", file=sys.stderr)

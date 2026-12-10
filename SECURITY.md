@@ -1,7 +1,7 @@
 # Security Assessment — ai-cli
 
 **Assessment date:** 2026-06-10
-**Scope:** `ai-cli` 6.0.0 — the `ai` launcher, all Python modules, installer, MCP/plugin integrations
+**Scope:** `ai-cli` 6.2.0 — the `ai` launcher, all Python modules, installer, MCP/plugin integrations
 **Method:** Manual secure code review (OWASP Top 10 / CWE Top 25), threat modelling of trust boundaries, and proof-of-concept verification of every finding before remediation.
 
 > **Disclaimer.** This is a defensive review of our own codebase. It is not a penetration test of a deployed system, and it does not replace an independent third-party audit. Findings were confirmed with local proof-of-concept inputs only.

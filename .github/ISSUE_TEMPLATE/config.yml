@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: مستندات کامل (README)
+    url: https://github.com/legolasoriginall/ai-cli/blob/main/README.md
+    about: پیش از ثبت issue، بخش مربوط به دستور یا گزینه را در README بررسی کنید.
+  - name: صفحه وب پروژه (GitHub Pages)
+    url: https://legolasoriginall.github.io/ai-cli/
+    about: معرفی، نصب سریع و لینک همهٔ مستندات.
+  - name: سیاست امنیتی
+    url: https://github.com/legolasoriginall/ai-cli/blob/main/SECURITY.md
+    about: آسیب‌پذیری امنیتی را public ثبت نکنید؛ روش گزارش خصوصی در SECURITY.md آمده است.

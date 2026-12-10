@@ -15,8 +15,10 @@ import json
 import os
 import time
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TypedDict, cast
 
 STORE = Path(os.environ.get("AI_SCHEDULE_FILE",
                             os.path.expanduser("~/.ai-cli/schedule.json")))
@@ -25,15 +27,28 @@ JOB_STATUSES = ("pending", "paused", "done", "cancelled")
 MIN_INTERVAL_SECONDS = 60  # recurring jobs fire at most once per minute
 
 
-def _load() -> list[dict]:
+class Job(TypedDict):
+    id: str
+    prompt: str
+    kind: str
+    status: str
+    next_run: float
+    interval: int | None
+    cwd: str
+    created_at: float
+    last_run: float | None
+    runs: int
+
+
+def _load() -> list[Job]:
     try:
         data = json.loads(STORE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
-    return data.get("jobs", []) if isinstance(data, dict) else []
+    return cast(list[Job], data.get("jobs", [])) if isinstance(data, dict) else []
 
 
-def _save(jobs: list[dict]) -> None:
+def _save(jobs: list[Job]) -> None:
     STORE.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(STORE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
@@ -61,7 +76,7 @@ def create(
     prompt_file: str = "",
     cwd: str = "",
     now: float | None = None,
-) -> dict:
+) -> Job:
     """Create a one-shot or recurring job. Mutually exclusive time options."""
     prompt = prompt.strip()
     if prompt_file and not prompt:
@@ -83,7 +98,7 @@ def create(
     interval = None
     if every_minutes is not None:
         interval = max(MIN_INTERVAL_SECONDS, int(every_minutes * 60))
-    job = {
+    job: Job = {
         "id": uuid.uuid4().hex[:12],
         "prompt": prompt,
         "kind": "recurring" if interval else "once",
@@ -101,11 +116,11 @@ def create(
     return job
 
 
-def list_jobs() -> list[dict]:
+def list_jobs() -> list[Job]:
     return sorted(_load(), key=lambda j: j.get("next_run", 0))
 
 
-def _mutate(job_id: str, change) -> bool:
+def _mutate(job_id: str, change: Callable[[Job], object]) -> bool:
     jobs = _load()
     for job in jobs:
         if job["id"].startswith(job_id):
@@ -116,12 +131,12 @@ def _mutate(job_id: str, change) -> bool:
 
 
 def pause(job_id: str) -> bool:
-    return _mutate(job_id, lambda j: j.update(status="paused")
+    return _mutate(job_id, lambda j: cast(dict[str, object], j).update(status="paused")
                    if j["status"] == "pending" else None)
 
 
 def resume(job_id: str) -> bool:
-    def change(job):
+    def change(job: Job) -> None:
         if job["status"] == "paused":
             job["status"] = "pending"
             job["next_run"] = max(job["next_run"], time.time())
@@ -129,10 +144,10 @@ def resume(job_id: str) -> bool:
 
 
 def cancel(job_id: str) -> bool:
-    return _mutate(job_id, lambda j: j.update(status="cancelled"))
+    return _mutate(job_id, lambda j: cast(dict[str, object], j).update(status="cancelled"))
 
 
-def due_jobs(now: float | None = None) -> list[dict]:
+def due_jobs(now: float | None = None) -> list[Job]:
     current = time.time() if now is None else now
     return [j for j in _load()
             if j["status"] == "pending" and j["next_run"] <= current]
@@ -146,13 +161,13 @@ def record_run(job_id: str, now: float | None = None) -> bool:
     """
     current = time.time() if now is None else now
 
-    def change(job):
+    def change(job: Job) -> None:
         job["runs"] += 1
         job["last_run"] = current
         if job.get("interval"):
-            nxt = job["next_run"] + job["interval"]
+            nxt = job["next_run"] + cast(int, job["interval"])
             while nxt <= current:
-                nxt += job["interval"]
+                nxt += cast(int, job["interval"])
             job["next_run"] = nxt
         else:
             job["status"] = "done"
@@ -160,7 +175,7 @@ def record_run(job_id: str, now: float | None = None) -> bool:
     return _mutate(job_id, change)
 
 
-def format_job(job: dict) -> str:
+def format_job(job: Job) -> str:
     when = datetime.fromtimestamp(job["next_run"], tz=timezone.utc).isoformat()
     return (f"{job['id']}  [{job['status']}/{job['kind']}]  next {when}  "
             f"runs {job['runs']}  {job['prompt'][:60]}")

@@ -5,25 +5,52 @@ Web UI for Distributed AI Network
 import json
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 
 from aiohttp import web
+
+from .coordinator import InferenceCoordinator
+from .network import P2PNetwork
+from .sharding import ModelRegistry
+
+
+@web.middleware
+async def _cors_middleware(request: web.Request,
+                           handler: Callable[[web.Request], Awaitable[web.StreamResponse]]) -> web.StreamResponse:
+    """Allow browser pages on other origins (e.g. the GitHub Pages chat
+    widget) to call this node, including Chrome's Private Network Access
+    preflight for public-page -> loopback requests."""
+    if request.method == "OPTIONS":
+        response: web.StreamResponse = web.Response(status=204)
+    else:
+        response = await handler(request)
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+    if request.headers.get("Access-Control-Request-Private-Network"):
+        response.headers["Access-Control-Allow-Private-Network"] = "true"
+    return response
 
 
 class WebUI:
     """Web interface for interacting with the distributed AI network."""
 
-    def __init__(self, network, coordinator, registry, host: str = "0.0.0.0", port: int = 8080):
+    def __init__(self, network: P2PNetwork, coordinator: InferenceCoordinator, registry: ModelRegistry,
+                 host: str = "0.0.0.0", port: int = 8080):
         self.network = network
         self.coordinator = coordinator
         self.registry = registry
         self.host = host
         self.port = port
-        self.app = None
+        self.app: web.Application | None = None
 
-    def _register_routes(self):
+    def _register_routes(self) -> None:
         """Build the aiohttp application and register routes (testable)."""
         self._start_time = time.time()
-        self.app = web.Application()
+        self.app = web.Application(middlewares=[_cors_middleware])
+        self.app.router.add_options("/api/inference", self._preflight)
+        self.app.router.add_options("/api/infer", self._preflight)
+        self.app.router.add_options("/api/status", self._preflight)
         self.app.router.add_get("/", self._index)
         self.app.router.add_get("/api/status", self._api_status)
         self.app.router.add_get("/api/nodes", self._api_nodes)
@@ -32,9 +59,10 @@ class WebUI:
         self.app.router.add_post("/api/infer", self._api_inference)
         self.app.router.add_get("/ws", self._websocket_handler)
 
-    async def start(self):
+    async def start(self) -> None:
         """Start the web server"""
         self._register_routes()
+        assert self.app is not None
 
         runner = web.AppRunner(self.app)
         await runner.setup()
@@ -42,12 +70,15 @@ class WebUI:
         await site.start()
         print(f"Web UI started at http://{self.host}:{self.port}")
 
-    async def _index(self, request):
+    async def _preflight(self, request: web.Request) -> web.Response:
+        return web.Response(status=204)
+
+    async def _index(self, request: web.Request) -> web.Response:
         """Serve main HTML page"""
         html = self._get_index_html()
         return web.Response(text=html, content_type="text/html")
 
-    async def _api_status(self, request):
+    async def _api_status(self, request: web.Request) -> web.Response:
         """Get network status"""
         return web.json_response({
             "node_id": self.network.node_id,
@@ -58,7 +89,7 @@ class WebUI:
             "endpoint": "/api/inference",
         })
 
-    async def _api_nodes(self, request):
+    async def _api_nodes(self, request: web.Request) -> web.Response:
         """Get list of nodes"""
         nodes = []
         for node_id, info in self.network.peers.items():
@@ -72,7 +103,7 @@ class WebUI:
             })
         return web.json_response({"nodes": nodes})
 
-    async def _api_models(self, request):
+    async def _api_models(self, request: web.Request) -> web.Response:
         """Get available models"""
         models = []
         for model_id, data in self.registry.models.items():
@@ -85,7 +116,7 @@ class WebUI:
             })
         return web.json_response({"models": models})
 
-    async def _api_inference(self, request):
+    async def _api_inference(self, request: web.Request) -> web.Response:
         """Handle inference request from web UI / distributed_provider."""
         try:
             data = await request.json()
@@ -128,7 +159,7 @@ class WebUI:
         except Exception as e:
             return web.json_response({"error": str(e)}, status=500)
 
-    async def _websocket_handler(self, request):
+    async def _websocket_handler(self, request: web.Request) -> web.WebSocketResponse:
         """WebSocket for real-time updates"""
         ws = web.WebSocketResponse()
         await ws.prepare(request)

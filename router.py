@@ -13,6 +13,7 @@ import json
 import os
 import time
 from pathlib import Path
+from typing import Any, NotRequired, TypedDict, cast
 
 USAGE_FILE = Path(
     os.environ.get(
@@ -40,9 +41,9 @@ def _record(provider: str, ok: bool) -> None:
         pass
 
 
-def usage_stats() -> dict:
+def usage_stats() -> dict[str, dict[str, int]]:
     try:
-        return json.loads(USAGE_FILE.read_text(encoding="utf-8"))
+        return cast("dict[str, dict[str, int]]", json.loads(USAGE_FILE.read_text(encoding="utf-8")))
     except (OSError, ValueError):
         return {}
 
@@ -52,7 +53,14 @@ def record(provider: str, ok: bool) -> None:
     _record(provider, ok)
 
 
-def _auto_order(order: tuple) -> tuple:
+class RouteResult(TypedDict):
+    answer: str
+    provider: str
+    tried: list[str]
+    errors: NotRequired[dict[str, str]]
+
+
+def _auto_order(order: tuple[str, ...]) -> tuple[str, ...]:
     """Prepend the local provider to the live-discovered free provider order.
 
     Discovery never removes the local provider: it is offline, private and
@@ -93,11 +101,11 @@ def route(
     prompt: str,
     system: str = "",
     model: str = "",
-    order: tuple = DEFAULT_ORDER,
+    order: tuple[str, ...] = DEFAULT_ORDER,
     local_model: str = "Qwen/Qwen2.5-0.5B-Instruct",
-) -> dict:
+) -> dict[str, Any]:
     """Try providers in order; return {'answer','provider','model','tried'}."""
-    errors = {}
+    errors: dict[str, str] = {}
     order = _auto_order(order)
     for provider in order:
         try:

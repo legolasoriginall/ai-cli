@@ -31,6 +31,7 @@ import json
 import os
 import time
 from pathlib import Path
+from typing import Any
 
 import audit
 from autopilot import evaluate, run_command
@@ -45,7 +46,7 @@ CONFIG_PATH = Path(
 )
 
 
-def load_hooks(path: Path | None = None) -> dict:
+def load_hooks(path: Path | None = None) -> dict[str, Any]:
     """Read the ``hooks`` section from the AI config file.
 
     ``ai_config.load_config`` deliberately filters unknown keys, so hooks are
@@ -59,7 +60,7 @@ def load_hooks(path: Path | None = None) -> dict:
     section = data.get("hooks") if isinstance(data, dict) else None
     if not isinstance(section, dict):
         return {}
-    hooks = {k: str(v) for k, v in section.items() if k in HOOK_NAMES and v}
+    hooks: dict[str, str | int] = {k: str(v) for k, v in section.items() if k in HOOK_NAMES and v}
     try:
         timeout = int(section.get("pre_tool_timeout_ms", DEFAULT_TIMEOUT_MS))
         hooks["pre_tool_timeout_ms"] = max(1, min(timeout, 120000))
@@ -70,12 +71,12 @@ def load_hooks(path: Path | None = None) -> dict:
 
 def run_hook(
     name: str,
-    hooks: dict,
+    hooks: dict[str, Any],
     *,
     cwd: Path | None = None,
     context: str = "",
     yes: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     """Run one hook. Returns {name, ran, ok, blocked, output, elapsed_ms}.
 
     ``context`` is exported to the hook as ``AI_HOOK_CONTEXT``; the terminal
@@ -105,7 +106,7 @@ def run_hook(
     return classify_result(result, command, name, output, code, timeout_ms)
 
 
-def hook_environment(name: str, context: str, cwd: Path | None) -> dict:
+def hook_environment(name: str, context: str, cwd: Path | None) -> dict[str, Any]:
     """Build the hook environment: terminal env plus hook metadata."""
     env = dict(os.environ)
     env["AI_HOOK"] = name
@@ -115,7 +116,8 @@ def hook_environment(name: str, context: str, cwd: Path | None) -> dict:
     return env
 
 
-def classify_result(result, command, name, output, code, timeout_ms) -> dict:
+def classify_result(result: dict[str, Any], command: str, name: str, output: str,
+                    code: int, timeout_ms: int) -> dict[str, Any]:
     """Fold command outcome into the result; pre_tool gates fail open on timeout."""
     result["output"] = redact(output)[:MAX_HOOK_OUTPUT]
     if code == 124 or output.startswith("TIMEOUT"):

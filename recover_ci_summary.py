@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 
-def _collect_flags(value, key: str, found: list[bool]) -> None:
+def _collect_flags(value: object, key: str, found: list[bool]) -> None:
     if isinstance(value, dict):
         for k, v in value.items():
             if k == key and isinstance(v, bool):

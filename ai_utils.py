@@ -21,17 +21,17 @@ def build_full_prompt(prompt: str, history: str = "") -> str:
     return prompt
 
 
-def history_messages(history: str) -> list:
+def history_messages(history: str) -> list[dict[str, str]]:
     """Turn a saved "User:/Assistant:" transcript into chat messages.
 
     Anything that does not match a known role marker is ignored, so a corrupt
     session file degrades to "no history" instead of a broken prompt.
     """
-    messages = []
+    messages: list[dict[str, str]] = []
     if not history or not history.strip():
         return messages
     role = None
-    buffer = []
+    buffer: list[str] = []
     for line in history.splitlines():
         lowered = line.lower()
         if lowered.startswith("user:"):
@@ -131,7 +131,7 @@ def command_only_prompt(task: str) -> str:
     )
 
 
-def command_only_messages() -> list:
+def command_only_messages() -> list[dict[str, str]]:
     """Chat-style guard rails for `--command-only` mode."""
     return [
         {

@@ -16,9 +16,15 @@ Example ~/.ai-cli.json:
 
 import json
 import os
+<<<<<<< HEAD
 import sys
 from pathlib import Path
 from typing import Any, Literal
+=======
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+>>>>>>> origin/main
 
 from errors import ConfigError, ConfigParseError
 
@@ -58,6 +64,7 @@ DEFAULTS: ConfigDict = ConfigDict(
 CONFIG_VERSION = 2
 VERSION_KEY = "_version"
 
+<<<<<<< HEAD
 # Validation rules for config values. Note: bool is a subclass of int in
 # Python, so numeric validators must reject it explicitly (True is not a
 # valid temperature / token count).
@@ -71,6 +78,11 @@ def _is_int(v: Any) -> bool:
 
 VALIDATORS: dict[str, Any] = {
     "provider": lambda v: v in ("local", "opencode", "blockrun"),
+=======
+# Validation rules for config values
+VALIDATORS: dict[str, Callable[[Any], bool]] = {
+    "provider": lambda v: v in ("local", "opencode", "blockrun", "distributed"),
+>>>>>>> origin/main
     "model": lambda v: isinstance(v, str) and len(v) > 0,
     "temperature": lambda v: _is_number(v) and 0 <= v <= 2,
     "top_p": lambda v: _is_number(v) and 0 <= v <= 1,
@@ -133,7 +145,10 @@ DEFAULT_PATH = Path(
     os.environ.get("AI_CONFIG_FILE", os.path.expanduser("~/.ai-cli.json"))
 )
 
+<<<<<<< HEAD
 
+=======
+>>>>>>> origin/main
 def _coerce(value: Any, default: Any) -> Any:
     """Cast a raw config/env value to the type of its default."""
     if isinstance(default, bool):
@@ -160,7 +175,7 @@ def _coerce(value: Any, default: Any) -> Any:
 
 def validate_config(config: dict[str, Any]) -> tuple[bool, list[str]]:
     """Validate config values. Returns (is_valid, list_of_errors)."""
-    errors = []
+    errors: list[str] = []
     for key, validator in VALIDATORS.items():
         if key in config and not validator(config[key]):
             errors.append(f"config '{key}': invalid value {config[key]!r}")
@@ -170,6 +185,7 @@ def validate_config(config: dict[str, Any]) -> tuple[bool, list[str]]:
     return len(errors) == 0, errors
 
 
+<<<<<<< HEAD
 def validate_or_raise(config: dict[str, Any]) -> ConfigDict:
     """Validate strictly; raise ConfigError (code=config_invalid) on failure."""
     valid, errors = validate_config(config)
@@ -227,6 +243,10 @@ def load_config(path: Path | None = None, *, strict: bool = False) -> ConfigDict
     instead — for tooling that must not silently invent settings.
     """
     config = ConfigDict(DEFAULTS)
+=======
+def load_config(path: Path | None = None) -> dict[str, Any]:
+    config: dict[str, Any] = dict(DEFAULTS)
+>>>>>>> origin/main
     target = Path(path) if path else DEFAULT_PATH
     if target.exists():
         config.update({k: v for k, v in _read_config_file(target, strict).items()
@@ -247,12 +267,16 @@ def load_config(path: Path | None = None, *, strict: bool = False) -> ConfigDict
     return config
 
 
+<<<<<<< HEAD
 def save_config(config: ConfigDict, path: Path | None = None, *, strict: bool = False) -> str:
     """Write only known, valid keys plus the schema version.
 
     Invalid values revert to defaults (or raise ConfigError when strict),
     so a saved file is always loadable.
     """
+=======
+def save_config(config: dict[str, Any], path: Path | None = None) -> str:
+>>>>>>> origin/main
     target = Path(path) if path else DEFAULT_PATH
     target.parent.mkdir(parents=True, exist_ok=True)
     data: dict[str, Any] = {}

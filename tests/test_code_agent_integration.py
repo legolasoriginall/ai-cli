@@ -4,9 +4,7 @@ These tests verify the coding agent works end-to-end without a model,
 using mocked generation.
 """
 
-import json
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -57,7 +55,7 @@ def test_code_agent_read_write_cycle(tmp_path):
 
 def test_code_agent_grep_tool(tmp_path):
     """Test grep tool finds patterns."""
-    from code_agent import State, run_code_agent
+    from code_agent import run_code_agent
 
     # Create test files
     (tmp_path / "a.py").write_text("import os\nimport sys\n")
@@ -68,16 +66,13 @@ def test_code_agent_grep_tool(tmp_path):
     _calls = {"n": 0}
 
     def mock_generate(payload: dict) -> str:
-        prompt = payload.get("prompt", "")
-        call_log.append(payload.get("prompt", "")[:100])
+        call_log.append(payload.get("prompt", ""))
         _calls["n"] += 1
         if _calls["n"] == 1:
             return '''```grep
 import
 ```'''
         return "TASK_COMPLETE"
-
-    state = State(model="test", provider="test", cwd=tmp_path, yes=True)
 
     exit_code = run_code_agent(
         mock_generate,
@@ -90,15 +85,16 @@ import
         output=lambda x: None,
     )
 
-    # Check grep was called
-    grep_calls = [c for c in call_log if "grep" in c.lower()]
-    assert len(grep_calls) > 0
+    # The grep result must be fed back into the next prompt. (Full prompt,
+    # not a prefix slice: long tmp paths on macOS push the tool section
+    # beyond the first 100 chars.)
+    assert any("a.py:1" in c for c in call_log)
     assert exit_code == 0
 
 
 def test_code_agent_list_tool(tmp_path):
     """Test list tool shows directory contents."""
-    from code_agent import State, run_code_agent
+    from code_agent import run_code_agent
 
     (tmp_path / "file1.py").write_text("# file1\n")
     (tmp_path / "file2.py").write_text("# file2\n")
@@ -112,8 +108,6 @@ def test_code_agent_list_tool(tmp_path):
 .
 ```'''
         return "TASK_COMPLETE"
-
-    state = State(model="test", provider="test", cwd=tmp_path, yes=True)
 
     exit_code = run_code_agent(
         mock_generate,
@@ -131,7 +125,7 @@ def test_code_agent_list_tool(tmp_path):
 
 def test_code_agent_batch_tool(tmp_path):
     """Test batch tool runs multiple commands."""
-    from code_agent import State, run_code_agent
+    from code_agent import run_code_agent
 
     (tmp_path / "file1.txt").write_text("a\n")
     (tmp_path / "file2.txt").write_text("b\n")
@@ -144,8 +138,6 @@ echo "first"
 echo "second"
 ```'''
         return "TASK_COMPLETE"
-
-    state = State(model="test", provider="test", cwd=tmp_path, yes=True)
 
     exit_code = run_code_agent(
         mock_generate,
@@ -163,7 +155,7 @@ echo "second"
 
 def test_code_agent_permission_gate(tmp_path):
     """Test permission gate blocks outside access."""
-    from code_agent import State, run_code_agent, resolve_path
+    from code_agent import State, resolve_path
 
     state = State(model="test", provider="test", cwd=tmp_path, yes=True)
 
@@ -182,7 +174,6 @@ def test_code_agent_permission_gate(tmp_path):
 def test_code_agent_session_persist(tmp_path):
     """Test session save/load roundtrip."""
     from code_agent import State, persist, load_resume
-    import os
 
     state = State(model="test", provider="test", cwd=tmp_path, yes=True)
     state.history = "User: hello\nAssistant: hi\n"

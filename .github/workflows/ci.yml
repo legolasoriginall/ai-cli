@@ -35,12 +35,16 @@ jobs:
       matrix:
         python-version: ['3.11', '3.12']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install linters
-        run: python3 -m pip install -q pyflakes mypy
+        # Pinned to the versions the tree is verified clean against, so a
+        # new linter release cannot turn main red overnight. aiohttp is
+        # included so distributed_ai.web_ui's @web.middleware decorator
+        # is typed (without it mypy reports an untyped-decorator error).
+        run: python3 -m pip install -q pyflakes==4.1.0 mypy==2.4.1 aiohttp==3.14.5
       - name: Shell syntax
         run: |
           bash -n ai
@@ -53,7 +57,12 @@ jobs:
       - name: Pyflakes
         run: python3 -m pyflakes *.py tests/*.py
       - name: MyPy type check
-        run: python3 -m mypy --strict --ignore-missing-imports *.py
+        # Settings live in pyproject.toml [tool.mypy] (strict = true;
+        # distributed_ai is ratcheted per-module there). The previous
+        # --strict invocation never passed (500+ legacy findings) and was
+        # reported as skipped behind the pyflakes failure, so it gated
+        # nothing; the config is now enforced at zero errors instead.
+        run: python3 -m mypy *.py distributed_ai/web_ui.py distributed_ai/__init__.py
       - name: Review gates
         # The countable parts of CODE_REVIEW.md: function-length budget, the
         # shell-execution allow-list, the safety-gate regression tests, and
@@ -78,8 +87,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       - name: Write a loopback-only scope
@@ -110,15 +119,15 @@ jobs:
         os: [ubuntu-latest]
         python-version: ['3.11', '3.12']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install package + test deps
         run: |
           python3 -m pip install -q --upgrade pip
           python3 -m pip install -q --no-deps -e . || python3 -m pip install -q --no-deps .
-          python3 -m pip install -q pytest pytest-timeout
+          python3 -m pip install -q pytest pytest-timeout pytest-asyncio aiohttp
       - name: Unit tests
         # No network, no model, no torch: a test that needs any of them is a
         # portability bug, because CI has none of them.
@@ -138,17 +147,17 @@ jobs:
     name: test (py3.11, macos)
     needs: [lint, test]
     if: vars.CI_MACOS == '1'
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       - name: Install package + test deps
         run: |
           python3 -m pip install -q --upgrade pip
           python3 -m pip install -q --no-deps -e . || python3 -m pip install -q --no-deps .
-          python3 -m pip install -q pytest pytest-timeout
+          python3 -m pip install -q pytest pytest-timeout pytest-asyncio aiohttp
       - name: Unit tests
         run: python3 -m pytest -q tests --timeout=120 -p no:randomly
 
@@ -157,8 +166,8 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       - name: Install package
@@ -209,8 +218,8 @@ jobs:
     needs: smoke
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       - name: Build sdist and wheel
@@ -240,7 +249,7 @@ jobs:
           print("installed wheel exposes", len(items), "skills")
           PY
           bash ai skills list >/dev/null
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist-${{ github.run_id }}
           path: dist/
@@ -253,8 +262,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       - name: Install optional image support
@@ -289,7 +298,7 @@ jobs:
           fi
       - name: Upload recovery artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: recover-full-${{ github.run_id }}
           path: ${{ runner.temp }}/recover-ci-artifact/

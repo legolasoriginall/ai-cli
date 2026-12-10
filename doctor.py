@@ -6,6 +6,7 @@ import platform
 import shutil
 import sys
 from pathlib import Path
+from typing import Any
 
 from ai_client import health, is_ready, is_running, server_url
 
@@ -32,7 +33,7 @@ DEFAULT_PATHS = [
 ]
 
 
-def check_modules() -> dict:
+def check_modules() -> dict[str, Any]:
     result = {}
     for name in REQUIRED_MODULES:
         try:
@@ -48,7 +49,7 @@ def check_modules() -> dict:
     return result
 
 
-def check_python() -> dict:
+def check_python() -> dict[str, Any]:
     # pyproject.toml requires >=3.11; reporting 3.10 as healthy made doctor
     # disagree with the installer and with `pip install`.
     return {
@@ -59,7 +60,7 @@ def check_python() -> dict:
     }
 
 
-def check_server() -> dict:
+def check_server() -> dict[str, Any]:
     running = is_running()
     data = {"running": running, "ready": False, "url": server_url()}
     if running:
@@ -71,7 +72,7 @@ def check_server() -> dict:
     return data
 
 
-def check_install() -> dict:
+def check_install() -> dict[str, Any]:
     """Report where the launcher and modules actually live now."""
     import ai_engine
 
@@ -85,8 +86,8 @@ def check_install() -> dict:
     }
 
 
-def check_disk(paths: list) -> dict:
-    out = {}
+def check_disk(paths: list[str]) -> dict[str, Any]:
+    out: dict[str, dict[str, object]] = {}
     for path in paths:
         p = Path(path).expanduser()
         if p.exists():
@@ -99,18 +100,18 @@ def check_disk(paths: list) -> dict:
     return out
 
 
-def check_tools() -> dict:
+def check_tools() -> dict[str, Any]:
     names = ["bash", "curl", "git", "python3", "fzf", "jq", "opencode"]
     return {name: shutil.which(name) for name in names}
 
 
-def check_core_modules() -> dict:
+def check_core_modules() -> dict[str, Any]:
     """Import ai-cli's own modules and report which are loadable.
 
     A module that fails to import means the corresponding `ai` subcommand is
     broken at runtime, even when every heavy dependency is present.
     """
-    result = {}
+    result: dict[str, dict[str, object]] = {}
     for name in CORE_MODULES:
         try:
             importlib.import_module(name)
@@ -120,9 +121,9 @@ def check_core_modules() -> dict:
     return result
 
 
-def check_paths(paths: list | None = None) -> dict:
+def check_paths(paths: list[str] | None = None) -> dict[str, Any]:
     """Report whether the config/data paths the runtime reads actually exist."""
-    out = {}
+    out: dict[str, dict[str, object]] = {}
     for path in paths or DEFAULT_PATHS:
         p = Path(path)
         try:
@@ -132,7 +133,7 @@ def check_paths(paths: list | None = None) -> dict:
     return out
 
 
-def check_knowledge() -> dict:
+def check_knowledge() -> dict[str, Any]:
     """Report the offline knowledge that makes answers specific.
 
     An empty help index or an empty skills directory is silent at runtime: the
@@ -186,8 +187,8 @@ def _ram_gb() -> float | None:
         return None
 
 
-def check_hardware() -> dict:
-    info = {"cpus": os.cpu_count() or 0}
+def check_hardware() -> dict[str, Any]:
+    info: dict[str, object] = {"cpus": os.cpu_count() or 0}
     ram = _ram_gb()
     if ram is not None:
         info["ram_gb"] = ram
@@ -202,7 +203,7 @@ def check_hardware() -> dict:
     return info
 
 
-def _collect_issues(report: dict) -> list:
+def _collect_issues(report: dict[str, Any]) -> list[str]:
     """Flatten actionable problems so callers can decide what to fix first."""
     issues = []
     py = report.get("python", {})
@@ -220,8 +221,8 @@ def _collect_issues(report: dict) -> list:
     return issues
 
 
-def run_doctor() -> dict:
-    report = {
+def run_doctor() -> dict[str, Any]:
+    report: dict[str, Any] = {
         "python": check_python(),
         "modules": check_modules(),
         "server": check_server(),
@@ -237,7 +238,7 @@ def run_doctor() -> dict:
     return report
 
 
-def _format_knowledge(knowledge: dict) -> list:
+def _format_knowledge(knowledge: dict[str, Any]) -> list[str]:
     """Render the offline knowledge section, or nothing when absent."""
     if not knowledge:
         return []
@@ -257,7 +258,7 @@ def _format_knowledge(knowledge: dict) -> list:
     return lines
 
 
-def _format_modules(modules: dict) -> list:
+def _format_modules(modules: dict[str, Any]) -> list[str]:
     lines = ["Modules:"]
     for name, info in modules.items():
         if info.get("ok"):
@@ -268,7 +269,7 @@ def _format_modules(modules: dict) -> list:
     return lines
 
 
-def _format_extras(report: dict) -> list:
+def _format_extras(report: dict[str, Any]) -> list[str]:
     lines = []
     tools = report.get("tools", {})
     if tools:
@@ -291,7 +292,7 @@ def _format_extras(report: dict) -> list:
     return lines
 
 
-def format_report(report: dict) -> str:
+def format_report(report: dict[str, Any]) -> str:
     """Render a health report.
 
     Every section is optional: `--json` dumps from older versions, partial

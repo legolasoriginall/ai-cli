@@ -38,11 +38,16 @@ def read_version() -> str:
 
 def write_version(new_version: str):
     """Update VERSION in ai, ai_launcher.py, and pyproject.toml."""
-    for path in [AI_FILE, AI_LAUNCHER]:
-        if path.exists():
-            text = path.read_text()
-            text = re.sub(r'VERSION\s*=\s*["\']\d+\.\d+\.\d+["\']', f'VERSION = "{new_version}"', text)
-            path.write_text(text)
+    # `ai` is a bash script: VERSION=x without spaces (spaced, bash tries to
+    # run `VERSION` as a command and the launcher dies at startup).
+    if AI_FILE.exists():
+        text = AI_FILE.read_text()
+        text = re.sub(r'VERSION\s*=\s*["\']\d+\.\d+\.\d+["\']', f'VERSION="{new_version}"', text)
+        AI_FILE.write_text(text)
+    if AI_LAUNCHER.exists():
+        text = AI_LAUNCHER.read_text()
+        text = re.sub(r'VERSION\s*=\s*["\']\d+\.\d+\.\d+["\']', f'VERSION = "{new_version}"', text)
+        AI_LAUNCHER.write_text(text)
     text = PY_PROJECT.read_text()
     text = re.sub(r'version\s*=\s*["\']\d+\.\d+\.\d+["\']', f'version = "{new_version}"', text)
     PY_PROJECT.write_text(text)
@@ -69,6 +74,7 @@ def update_changelog(new_version: str):
         f"## [Unreleased]\n\n## [{new_version}] - {today}",
         text,
         count=1,
+        flags=re.MULTILINE,
     )
     CHANGELOG.write_text(text, encoding="utf-8")
 

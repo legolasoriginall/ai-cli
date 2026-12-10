@@ -5,6 +5,7 @@ import json
 import os
 import urllib.error
 import urllib.request
+from typing import Any, cast
 
 import server_auth
 from errors import AiCliError, ErrorCode
@@ -13,7 +14,7 @@ DEFAULT_URL = "http://127.0.0.1:8787"
 TIMEOUT = 600
 
 
-def _auth_headers() -> dict:
+def _auth_headers() -> dict[str, str]:
     """Bearer token for the server, when one has been issued."""
     token = server_auth.read_existing()
     return {"Authorization": f"Bearer {token}"} if token else {}
@@ -38,11 +39,11 @@ def server_url() -> str:
     return f"http://127.0.0.1:{port}"
 
 
-def health(timeout: float = 2.0) -> dict | None:
+def health(timeout: float = 2.0) -> dict[str, Any] | None:
     """Return the /health payload, or None when the server is unreachable."""
     try:
         with urllib.request.urlopen(_request("/health"), timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            return cast(dict[str, Any], json.loads(resp.read().decode("utf-8")))
     except (urllib.error.URLError, OSError, ValueError):
         return None
 
@@ -55,10 +56,10 @@ def is_running(timeout: float = 2.0) -> bool:
 def is_ready(timeout: float = 2.0) -> bool:
     """True only when the model is loaded and /generate will succeed."""
     data = health(timeout)
-    return bool(data) and data.get("status") == "ok"
+    return data is not None and data.get("status") == "ok"
 
 
-def generate(payload: dict) -> str:
+def generate(payload: dict[str, Any]) -> str:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     request = _request("/generate", data=body, method="POST")
     try:
@@ -86,7 +87,7 @@ def generate(payload: dict) -> str:
         if data.get("code"):
             raise AiCliError(str(data["error"]), code=data["code"])
         raise RuntimeError(data["error"])
-    return data.get("generated_text", "")
+    return cast(str, data.get("generated_text", ""))
 
 
 async def generate_async(payload: dict) -> str:

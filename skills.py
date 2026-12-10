@@ -44,6 +44,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+from typing import Any
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -86,7 +87,7 @@ def skill_dirs() -> list[Path]:
     return seen
 
 
-def _parse_front_matter(text: str) -> tuple[dict, str]:
+def _parse_front_matter(text: str) -> tuple[dict[str, Any], str]:
     """Split ``---`` front matter from the body. Tiny YAML subset parser.
 
     Handles ``key: value``, arbitrarily nested maps by indentation, inline flow
@@ -105,10 +106,10 @@ def _parse_front_matter(text: str) -> tuple[dict, str]:
     if end is None:
         return {}, text
 
-    meta: dict = {}
+    meta: dict[str, Any] = {}
     # Each entry: (indent, container). Indent -1 is the root.
     stack: list[tuple[int, object]] = [(-1, meta)]
-    pending: list[tuple[dict, str]] = []  # keys awaiting a map-or-list decision
+    pending: list[tuple[dict[str, Any], str]] = []  # keys awaiting a map-or-list decision
 
     def current() -> object:
         return stack[-1][1]
@@ -129,7 +130,7 @@ def _parse_front_matter(text: str) -> tuple[dict, str]:
 
         if line.startswith("- "):
             holder, key = pending[-1] if pending else (None, None)
-            if holder is not None:
+            if holder is not None and key is not None:
                 if not isinstance(holder[key], list):
                     holder[key] = []
                 holder[key].append(_scalar(line[2:]))
@@ -163,7 +164,7 @@ def _parse_front_matter(text: str) -> tuple[dict, str]:
     return meta, body
 
 
-def _scalar(value: str):
+def _scalar(value: str) -> str | bool | list[str]:
     value = value.strip()
     if value.startswith("[") and value.endswith("]"):
         inner = value[1:-1].strip()
@@ -203,7 +204,7 @@ class Skill:
     body: str
     path: Path
     when_to_use: str = ""
-    metadata: dict = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
 
     @property
@@ -273,7 +274,8 @@ def load_skill(path: Path) -> Skill | None:
         problems.append("no description in front matter")
     if not body.strip():
         problems.append("empty body")
-    metadata = meta.get("metadata") if isinstance(meta.get("metadata"), dict) else {}
+    raw_metadata = meta.get("metadata")
+    metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
     return Skill(
         name=name,
         description=description,
@@ -311,7 +313,7 @@ def get(name: str) -> Skill | None:
     return None
 
 
-def _terms(text: str) -> set:
+def _terms(text: str) -> set[str]:
     """Words of a task description or trigger phrase, loosely normalised.
 
     Only ASCII lowercasing is applied: `str.lower()` on a Persian or Cyrillic
@@ -350,11 +352,11 @@ def _stem(word: str) -> str:
     return word
 
 
-def _norm_terms(text: str) -> set:
+def _norm_terms(text: str) -> set[str]:
     return {_stem(w) for w in _terms(text)} - _STOPWORDS
 
 
-def _triggers(skill: Skill) -> list[set]:
+def _triggers(skill: Skill) -> list[set[str]]:
     """One term-set per trigger phrase, so each can be scored as a unit.
 
     `when_to_use` is a semicolon-separated list of symptoms, and a symptom may
@@ -381,16 +383,18 @@ def _triggers(skill: Skill) -> list[set]:
 _MIN_TRIGGER_COVERAGE = 0.5
 
 
-def _score_skill(query_terms: set, skill: Skill) -> float:
+def _score_skill(query_terms: set[str], skill: Skill) -> tuple[float, int]:
     """Relevance of one skill to a query, in [0, 1].
 
     Three signals, because they fail in different ways:
       * trigger coverage - did the user describe a symptom the skill names?
       * name/description  - is the skill *about* the thing being asked?
       * name in query     - did the user name the skill outright?
+
+    Returns ``(score, specificity)``.
     """
     if not query_terms:
-        return 0.0
+        return 0.0, 0
 
     best_trigger = 0.0
     best_specificity = 0

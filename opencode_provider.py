@@ -63,7 +63,7 @@ def is_opencode_model(model: str) -> bool:
     return model.startswith("opencode/")
 
 
-def _load_cache() -> tuple[list, float]:
+def _load_cache() -> tuple[list[str], float]:
     try:
         data = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
         return data.get("models", []), data.get("fetched", 0)
@@ -71,7 +71,7 @@ def _load_cache() -> tuple[list, float]:
         return [], 0.0
 
 
-def _save_cache(models: list) -> None:
+def _save_cache(models: list[str]) -> None:
     try:
         CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
         CACHE_FILE.write_text(
@@ -82,7 +82,7 @@ def _save_cache(models: list) -> None:
         pass
 
 
-def list_models(refresh: bool = False) -> list:
+def list_models(refresh: bool = False) -> list[str]:
     """Return free models from the live catalog, falling back to the baked list."""
     cached, fetched = _load_cache()
     if not refresh and cached and time.time() - fetched < CACHE_TTL:
@@ -127,7 +127,7 @@ def _extract_text(raw: str) -> str:
     return "".join(chunks).strip()
 
 
-def _call_opencode_once(binary: str, model: str, message: str, timeout: int, session: str = "") -> subprocess.CompletedProcess:
+def _call_opencode_once(binary: str, model: str, message: str, timeout: int, session: str = "") -> subprocess.CompletedProcess[str]:
     """Single subprocess invocation (no retry)."""
     cmd = [binary, "run", "-m", model, "--format", "json"]
     if session:

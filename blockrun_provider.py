@@ -16,6 +16,7 @@ Do not send sensitive data to a free model.
 import json
 import urllib.error
 import urllib.request
+from typing import Any, Literal, cast, overload
 
 API_URL = "https://blockrun.ai/api/v1/chat/completions"
 DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning"
@@ -37,7 +38,7 @@ PROVIDER_NAME = "blockrun"
 MODELS_URL = "https://blockrun.ai/api/v1/models"
 
 
-def list_models(refresh: bool = False) -> list:
+def list_models(refresh: bool = False) -> list[str]:
     """Return free chat models, fetching the live catalog when possible."""
     try:
         req = urllib.request.Request(MODELS_URL)
@@ -72,19 +73,41 @@ def is_available(timeout: float = 5.0) -> bool:
         return False
 
 
-def _chat(messages: list, model: str, timeout: int) -> dict:
+def _chat(messages: list[dict[str, str]], model: str, timeout: int) -> dict[str, Any]:
     body = json.dumps({"model": model, "messages": messages}).encode("utf-8")
     req = urllib.request.Request(
         API_URL, data=body, headers={"Content-Type": "application/json"}, method="POST"
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            return cast(dict[str, Any], json.loads(resp.read().decode("utf-8")))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "ignore")[:300]
         raise RuntimeError(f"BlockRun HTTP {exc.code}: {detail}") from exc
     except urllib.error.URLError as exc:
         raise RuntimeError(f"BlockRun unreachable: {exc.reason}") from exc
+
+
+@overload
+def generate(
+    prompt: str,
+    model: str = DEFAULT_MODEL,
+    system: str = "",
+    history: str = "",
+    timeout: int = 120,
+    return_served: Literal[False] = False,
+) -> str: ...
+
+
+@overload
+def generate(
+    prompt: str,
+    model: str = DEFAULT_MODEL,
+    system: str = "",
+    history: str = "",
+    timeout: int = 120,
+    return_served: Literal[True] = True,
+) -> tuple[str, str]: ...
 
 
 def generate(
@@ -94,7 +117,7 @@ def generate(
     history: str = "",
     timeout: int = 120,
     return_served: bool = False,
-):
+) -> str | tuple[str, str]:
     """Generate text with a free BlockRun model.
 
     If `return_served` is True, returns (text, served_model). Otherwise text.
@@ -113,8 +136,8 @@ def generate(
     choices = data.get("choices", [])
     if not choices:
         raise RuntimeError("BlockRun returned no choices")
-    text = choices[0].get("message", {}).get("content", "").strip()
-    served = data.get("model", model)
+    text: str = choices[0].get("message", {}).get("content", "").strip()
+    served: str = data.get("model", model)
     if return_served:
         return text, served
     return text

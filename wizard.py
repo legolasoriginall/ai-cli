@@ -4,7 +4,11 @@ import json
 import shutil
 from pathlib import Path
 
+from typing import Callable, TypeVar
+
 from ai_config import load_config, save_config
+
+_NumberT = TypeVar("_NumberT", int, float)
 
 # Small, honest recommendation table: model id -> (file size, rough idea).
 LOCAL_MODELS = [
@@ -80,7 +84,7 @@ def choose_language(current: str) -> str:
     return current
 
 
-def _positive_number(value: str, default, cast):
+def _positive_number(value: str, default: _NumberT, cast: Callable[[str], _NumberT]) -> _NumberT:
     try:
         parsed = cast(value)
         return parsed if parsed > 0 else default

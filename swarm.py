@@ -12,6 +12,7 @@ import json
 import sys
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from typing import Any
 
 PLANNER_SYSTEM = (
     "You are a task planner. Split the user's goal into at most N independent "
@@ -31,7 +32,7 @@ class SwarmResult:
         return bool(self.answer) and not self.error
 
 
-def parse_plan(text: str, max_tasks: int = 4) -> list:
+def parse_plan(text: str, max_tasks: int = 4) -> list[str]:
     """Extract a JSON array of subtasks from planner output."""
     text = text.strip()
     if text.startswith("```"):
@@ -52,7 +53,7 @@ def run_swarm(
     generate: Callable[[str], str],
     max_tasks: int = 4,
     workers: int = 4,
-) -> dict:
+) -> dict[str, Any]:
     """Plan, execute subtasks in parallel, and return structured results."""
     plan_prompt = (
         f"{PLANNER_SYSTEM}\n\nN={max_tasks}\nGoal: {task}\n"
@@ -97,7 +98,7 @@ def run_swarm(
     # Cloud unavailable (e.g. free usage limit) — retry with local model.
     try:
         from ai_engine import batch_generate
-        local = lambda p: batch_generate(
+        local: Callable[[str], str] = lambda p: batch_generate(
             "Qwen/Qwen2.5-0.5B-Instruct", p, 80, 0.8, 0.95
         )
         raw_plan = local(plan_prompt)

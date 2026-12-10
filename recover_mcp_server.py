@@ -20,20 +20,21 @@ from __future__ import annotations
 
 import json
 import sys
+from typing import Any
 
 import recover as rec
 
 try:
     import recover_advanced as ra
 except ImportError:
-    ra = None
+    ra = None  # type: ignore[assignment]
 
 SERVER_NAME = "ai-cli-recover"
 SERVER_VERSION = "5.17.0"
 SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 
-TOOLS = [
+TOOLS: list[dict[str, Any]] = [
     {"name": "protect", "description": "Snapshot a file/dir before changing it; optional keep retention",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "keep": {"type": "integer"}}, "required": ["path"]}},
     {"name": "backup", "description": "Make a versioned backup; optional keep retention",
@@ -63,7 +64,7 @@ TOOLS = [
 ]
 
 
-def call_tool(name: str, args: dict) -> dict:
+def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     path = args.get("path", ".")
     if name in ("protect", "backup"):
         return rec.protect(path, keep=args.get("keep"))
@@ -96,30 +97,30 @@ def call_tool(name: str, args: dict) -> dict:
     raise ValueError(f"unknown tool: {name}")
 
 
-def send(payload: dict) -> None:
+def send(payload: dict[str, Any]) -> None:
     sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
     sys.stdout.flush()
 
 
-def _error(rid, code: int, message: str, data=None) -> dict:
-    payload = {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}}
+def _error(rid: Any, code: int, message: str, data: Any = None) -> dict[str, Any]:
+    payload: dict[str, Any] = {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}}
     if data is not None:
         payload["error"]["data"] = data
     return payload
 
 
-def _negotiated_version(params: dict) -> str:
+def _negotiated_version(params: dict[str, Any]) -> str:
     requested = params.get("protocolVersion")
     if isinstance(requested, str) and requested in SUPPORTED_PROTOCOL_VERSIONS:
         return requested
     return SUPPORTED_PROTOCOL_VERSIONS[-1] if requested is not None else DEFAULT_PROTOCOL_VERSION
 
 
-def _is_notification(req: dict) -> bool:
+def _is_notification(req: dict[str, Any]) -> bool:
     return "id" not in req
 
 
-def handle_request(req) -> dict | None:
+def handle_request(req: Any) -> dict[str, Any] | None:
     """Handle one JSON-RPC request. Returns response payload or None for notifications."""
     if not isinstance(req, dict):
         return _error(None, -32600, "Invalid Request")

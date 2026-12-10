@@ -23,7 +23,9 @@ import queue
 import re
 import sys
 import time
+from collections.abc import Callable
 from threading import Thread
+from typing import Any, cast
 
 from ai_utils import (
     command_only_messages,
@@ -41,7 +43,7 @@ DEFAULT_TEMPERATURE = 0.7
 # Model loading
 # ---------------------------------------------------------------------------
 
-def _dtype_from_env():
+def _dtype_from_env() -> Any:
     """Pick a compute dtype: float32 by default, bfloat16 for speed when safe.
     
     Imports torch lazily so that commands not needing the model (config, tools, etc.)
@@ -70,7 +72,7 @@ def _dtype_from_env():
 class LocalModel:
     """Uniform wrapper around (AutoModel + AutoTokenizer) or a HF pipeline."""
 
-    def __init__(self, model=None, tokenizer=None, pipe=None):
+    def __init__(self, model: Any = None, tokenizer: Any = None, pipe: Any = None) -> None:
         self.model = model
         self.tokenizer = tokenizer
         self.pipe = pipe
@@ -81,22 +83,22 @@ class LocalModel:
                 model.generation_config.pad_token_id = tokenizer.pad_token_id
 
     # -- prompting ---------------------------------------------------------
-    def render(self, messages: list) -> str:
+    def render(self, messages: list[dict[str, Any]]) -> str:
         if self.tokenizer is None:
             return messages_to_text(messages)
         if getattr(self.tokenizer, "chat_template", None):
             try:
-                return self.tokenizer.apply_chat_template(
+                return cast(str, self.tokenizer.apply_chat_template(
                     messages, tokenize=False, add_generation_prompt=True
-                )
+                ))
             except Exception:  # noqa: BLE001 - broken template in the model repo
                 pass
         return messages_to_text(messages)
 
     # -- generation --------------------------------------------------------
-    def prepare(self, messages: list, max_new_tokens: int, temperature: float, top_p: float, streamer=None):
+    def prepare(self, messages: list[dict[str, Any]], max_new_tokens: int, temperature: float, top_p: float, streamer: Any = None) -> tuple[Any, dict[str, Any]]:
         prompt = self.render(messages)
-        kwargs = {
+        kwargs: dict[str, Any] = {
             "max_new_tokens": max_new_tokens,
             "do_sample": temperature is not None and temperature > 0,
             "pad_token_id": self.tokenizer.pad_token_id,
@@ -110,7 +112,7 @@ class LocalModel:
         inputs = self.tokenizer(prompt, return_tensors="pt")
         return inputs, kwargs
 
-    def complete(self, messages: list, max_new_tokens: int, temperature: float, top_p: float) -> str:
+    def complete(self, messages: list[dict[str, Any]], max_new_tokens: int, temperature: float, top_p: float) -> str:
         if self.pipe is not None:
             result = self.pipe(
                 messages_to_text(messages),
@@ -129,7 +131,7 @@ class LocalModel:
         return _finalize(self.tokenizer.decode(outputs[0][input_len:], skip_special_tokens=True))
 
 
-def offline_kwargs() -> dict:
+def offline_kwargs() -> dict[str, Any]:
     """Transformers flags that forbid reaching the network when AI_OFFLINE is set."""
     return (
         {"local_files_only": True}
@@ -172,12 +174,12 @@ def load_model(model_id: str, progress: bool = True) -> LocalModel:
     return LocalModel(model=model, tokenizer=tokenizer)
 
 
-def load_pipeline(model_id: str):
+def load_pipeline(model_id: str) -> LocalModel:
     """Backwards-compatible alias: returns a LocalModel."""
     return load_model(model_id)
 
 
-def messages_to_text(messages: list) -> str:
+def messages_to_text(messages: list[dict[str, Any]]) -> str:
     """Flat rendering for tokenizers without a chat template or for pipelines."""
     parts = []
     for msg in messages:
@@ -208,7 +210,7 @@ def _finalize(text: str) -> str:
 # ---------------------------------------------------------------------------
 
 def generate_reply(
-    model,
+    model: LocalModel,
     prompt: str,
     system: str = "",
     history: str = "",
@@ -216,7 +218,7 @@ def generate_reply(
     temperature: float = DEFAULT_TEMPERATURE,
     top_p: float = 0.95,
     command_only: bool = False,
-    stream=None,
+    stream: Callable[[str], None] | None = None,
 ) -> str:
     """Generate a reply for `prompt`, optionally streaming chunks via `stream`.
 
@@ -263,7 +265,7 @@ def generate_reply(
 # Compatibility helpers (older modules and tests import these)
 # ---------------------------------------------------------------------------
 
-def make_streamer(tokenizer):
+def make_streamer(tokenizer: Any) -> Any:
     """Create a streamer compatible with both transformers 4.x and 5.x.
     
     Lazy import to avoid transformers import at module level.
@@ -274,7 +276,7 @@ def make_streamer(tokenizer):
 
 
 def generate_with_pipe(
-    gen_pipe,
+    gen_pipe: Any,
     full_prompt: str,
     max_new_tokens: int,
     temperature: float,
@@ -289,7 +291,7 @@ def generate_with_pipe(
         temperature=max(temperature, 0.01),
         top_p=top_p,
     )
-    generated = result[0]["generated_text"]
+    generated = cast(str, result[0]["generated_text"])
     if strip_prompt and full_prompt and generated.startswith(full_prompt):
         generated = generated[len(full_prompt):]
     return generated
@@ -326,7 +328,7 @@ def batch_generate_with_timeout(
     daemon thread — a ``ThreadPoolExecutor`` would join it at interpreter exit
     and hang the process anyway.
     """
-    answers: queue.Queue = queue.Queue(maxsize=1)
+    answers: queue.Queue[tuple[bool, Any]] = queue.Queue(maxsize=1)
 
     def worker() -> None:
         try:
@@ -346,14 +348,14 @@ def batch_generate_with_timeout(
         ) from None
     if not ok:
         raise value
-    return value
+    return cast(str, value)
 
 
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
-def parse_args(argv=None) -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="ai-engine",
         description="Generate text using a Hugging Face model.",
@@ -371,7 +373,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     started = time.time()
     model = load_model(args.model)

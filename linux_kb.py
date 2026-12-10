@@ -7,9 +7,12 @@ knowledge of Linux tools.
 """
 
 from collections import OrderedDict
+from typing import cast
 
 # name, category, purpose, common flags, example, tags
-COMMANDS = [
+CommandEntry = tuple[str, str, str, str, str, str]
+
+COMMANDS: list[CommandEntry] = [
     # --- files & directories ---
     ("ls", "files", "list directory contents", "-la, -lh, -R, -t", "ls -lah /var/log", "list dir folder files"),
     ("cd", "files", "change working directory", "- , ~", "cd /etc", "navigate folder directory"),
@@ -175,7 +178,7 @@ CATEGORY_LABELS = {
 }
 
 
-def _score(entry, tokens):
+def _score(entry: CommandEntry, tokens: list[str]) -> int:
     name, category, purpose, _flags, _example, tags = entry
     haystack = f"{name} {category} {purpose} {tags}".lower()
     score = 0
@@ -191,7 +194,7 @@ def _score(entry, tokens):
     return score
 
 
-def retrieve_relevant(task: str, top_n: int = 10):
+def retrieve_relevant(task: str, top_n: int = 10) -> list[CommandEntry]:
     """Return the most relevant command entries for a task."""
     import re
     tokens = re.findall(r"[a-z0-9_.-]+", task.lower())
@@ -206,7 +209,7 @@ def format_kb_context(task: str, top_n: int = 10) -> str:
     entries = retrieve_relevant(task, top_n)
     if not entries:
         return ""
-    groups = OrderedDict()
+    groups: OrderedDict[str, list[str]] = OrderedDict()
     for name, category, purpose, flags, example, _tags in entries:
         groups.setdefault(category, []).append(
             f"- {name}: {purpose}; flags: {flags}; e.g. {example}"
@@ -292,7 +295,7 @@ def build_help_index(path: str, workers: int = 8) -> str:
     return str(target)
 
 
-def index_counts(index: dict) -> tuple[int, int]:
+def index_counts(index: dict[str, dict[str, object]]) -> tuple[int, int]:
     """(installed here, catalogued) for a built index.
 
     The index lists every catalogued command, but only the ones present in PATH
@@ -303,13 +306,13 @@ def index_counts(index: dict) -> tuple[int, int]:
     return installed, len(index)
 
 
-def load_help_index(path: str) -> dict:
+def load_help_index(path: str) -> dict[str, dict[str, object]]:
     import json
     from pathlib import Path
     target = Path(path).expanduser()
     if not target.exists():
         return {}
     try:
-        return json.loads(target.read_text(encoding="utf-8"))
+        return cast("dict[str, dict[str, object]]", json.loads(target.read_text(encoding="utf-8")))
     except (OSError, ValueError):
         return {}

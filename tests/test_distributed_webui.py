@@ -6,6 +6,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+
+# Optional test deps (distributed_ai's own requirements): skip cleanly in
+# lite environments instead of breaking collection of the whole suite.
+pytest.importorskip("aiohttp", reason="aiohttp is an optional test dep")
+pytest.importorskip("pytest_asyncio", reason="pytest-asyncio is an optional test dep")
+
 from aiohttp import test_utils
 
 from distributed_ai.web_ui import WebUI
@@ -81,6 +87,33 @@ async def test_api_infer_alias(ui):
         assert resp.status == 200
         data = await resp.json()
         assert data["success"] is True
+
+
+@pytest.mark.asyncio
+async def test_cors_preflight_and_headers(ui):
+    """Browser pages on other origins (GitHub Pages chat) must be able to call the node."""
+    ui._register_routes()
+    async with test_utils.TestClient(test_utils.TestServer(ui.app)) as client:
+        resp = await client.options(
+            "/api/inference",
+            headers={
+                "Origin": "https://legolasoriginall.github.io",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Private-Network": "true",
+            },
+        )
+        assert resp.status == 204
+        assert resp.headers["Access-Control-Allow-Origin"] == "*"
+        assert "POST" in resp.headers["Access-Control-Allow-Methods"]
+        assert resp.headers["Access-Control-Allow-Private-Network"] == "true"
+        # Plain responses carry the CORS headers too.
+        resp2 = await client.post(
+            "/api/inference",
+            json={"prompt": "hi"},
+            headers={"Origin": "https://legolasoriginall.github.io"},
+        )
+        assert resp2.status == 200
+        assert resp2.headers["Access-Control-Allow-Origin"] == "*"
 
 
 @pytest.mark.asyncio
