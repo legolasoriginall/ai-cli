@@ -13,8 +13,6 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any, AsyncGenerator, Callable
-from pathlib import Path
-from contextlib import asynccontextmanager
 
 import aiohttp
 import websockets
@@ -352,7 +350,7 @@ class DistributedAIClient:
         if not self.session:
             self.session = aiohttp.ClientSession()
         
-        url = f"http://localhost:8080/api/inference"  # Default to local
+        url = "http://localhost:8080/api/inference"  # Default to local
         
         # Try to find a worker peer
         # In production, this would discover from the network
@@ -416,7 +414,7 @@ class DistributedAIClient:
         if not self.session:
             self.session = aiohttp.ClientSession()
         
-        url = f"http://localhost:8080/api/inference/stream"
+        url = "http://localhost:8080/api/inference/stream"
         
         try:
             async with self.session.post(
