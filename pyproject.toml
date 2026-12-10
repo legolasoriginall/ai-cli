@@ -54,17 +54,7 @@ addopts = "-q"
 strict = true
 ignore_missing_imports = true
 
-# distributed_ai is ratcheted module-by-module (673 strict findings at
-# first measurement, including possible real bugs such as await-not-async).
-# web_ui, __init__, sharding, node, pwa, encryption, coordinator, main
-# and __main__ are
-# strict-enforced now; the remaining
-# modules stay out of the error gate until cleaned — extend the second
-# list (and trim the first) as each module passes strict.
-[[tool.mypy.overrides]]
-module = ["distributed_ai.*"]
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = ["distributed_ai.web_ui", "distributed_ai.__init__", "distributed_ai.sharding", "distributed_ai.node", "distributed_ai.pwa", "distributed_ai.encryption", "distributed_ai.coordinator", "distributed_ai.main", "distributed_ai.__main__"]
-ignore_errors = false
+# The whole tree — including the distributed_ai package — is
+# strict-clean: every module there was ratcheted in one by one
+# (closing 700+ findings and several latent bugs along the way).
+# Keep it at zero; new modules are checked by the same config.
