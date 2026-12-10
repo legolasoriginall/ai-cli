@@ -67,7 +67,6 @@ GRANDFATHERED_LONG_FUNCTIONS = {
     "ai_helper.py::_handle_generate": 68,
     "ai_launcher.py::main": 58,
     "ai_launcher.py::parse_args": 141,
-    "code_agent.py::slash_extras": 60,
     "distributed_ai/coordinator.py::_execute_pipeline": 52,
     "distributed_ai/federated.py::start_round": 66,
     "distributed_ai/federated.py::train_local": 78,

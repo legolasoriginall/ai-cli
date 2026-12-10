@@ -230,3 +230,13 @@ def test_failed_check_stays_failed_after_mutation():
     ledger.touch()
     assert "[FAILED] ruff check ." in ledger.context_block()
     assert ledger.fresh() == []
+
+
+def test_verify_is_an_alias_of_evidence(tmp_path):
+    state = make_state(tmp_path)
+    state.ledger = evidence.Ledger()
+    state.ledger.record("pytest -q", ok=False)
+    buf = io.StringIO()
+    assert code_agent.slash_extras("/verify", "", state, lambda s: buf.write(s + "\n"))
+    text = buf.getvalue()
+    assert "[FAILED] pytest -q" in text
