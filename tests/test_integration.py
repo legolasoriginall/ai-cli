@@ -32,7 +32,7 @@ from distributed_ai import (
     P2PNetwork, NodeRole, NodeInfo,
     ModelSharder, ModelRegistry, ModelShard,
     InferenceCoordinator, InferenceRequest,
-    ShardInferenceEngine, ShardConfig, InferenceResult,
+    ShardInferenceEngine, ShardConfig,
     KeyManager, ModelEncryptor, SecureInferenceChannel, EncryptedModelStore,
     TokenEconomy, IncentiveManager, Transaction, TransactionType,
     WebRTCSignalingServer, WebRTCSignal, WebRTCPeer, SignalingMessageType,
@@ -43,7 +43,7 @@ from distributed_ai import (
     DistributedAI
 )
 from distributed_ai.incentives import generate_keypair
-from distributed_ai.inference import PipelineParallelModel
+from distributed_ai.inference import InferenceResult, PipelineParallelModel
 from distributed_ai.pwa import generate_icon_svg
 
 logger = logging.getLogger(__name__)
@@ -57,6 +57,23 @@ logger = logging.getLogger(__name__)
 def temp_dir():
     with tempfile.TemporaryDirectory() as tmpdir:
         yield Path(tmpdir)
+
+
+@pytest.fixture
+def key_manager(temp_dir):
+    return KeyManager(str(temp_dir / "keys"))
+
+
+@pytest.fixture
+def fed_config():
+    return FederatedConfig(
+        algorithm=FederatedAlgorithm.FEDAVG,
+        aggregation=AggregationStrategy.WEIGHTED_AVERAGE,
+        num_clients=10,
+        clients_per_round=5,
+        local_epochs=2,
+        num_rounds=5
+    )
 
 @pytest.fixture
 def mock_network():
@@ -74,6 +91,8 @@ def simple_model():
         def __init__(self):
             super().__init__()
             self.linear = nn.Linear(10, 5)
+            self.transformer = nn.Module()
+            self.transformer.h = nn.ModuleList([nn.Linear(10, 5), nn.Linear(5, 5)])
         
         def forward(self, x):
             return self.linear(x)
@@ -214,7 +233,7 @@ class TestInferenceCoordinator:
         
         response = await coordinator.coordinate_inference(request)
         assert not response.success
-        assert "not available" in response.error
+        assert "No free backend available" in response.error
 
     @pytest.mark.asyncio
     async def test_coordinate_inference_success(self, coordinator, mock_network):
@@ -258,9 +277,6 @@ class TestInferenceCoordinator:
 # ============================================================================
 
 class TestEncryption:
-    @pytest.fixture
-    def key_manager(self, temp_dir):
-        return KeyManager(str(temp_dir / "keys"))
 
     def test_generate_symmetric_key(self, key_manager):
         key = key_manager.generate_symmetric_key("test-key")
@@ -348,18 +364,18 @@ class TestTokenEconomy:
     def test_stake_unstake(self, economy):
         private_key, public_key = generate_keypair()
         address = economy.create_account(public_key)
-        economy.accounts[address].balance = 10000
+        economy.accounts[address].balance = 10_000_000
         
         # Stake
-        economy.stake(address, 5000)
-        assert economy.get_stake(address) == 5000
-        assert economy.get_balance(address) == 5000
+        economy.stake(address, 5_000_000)
+        assert economy.get_stake(address) == 5_000_000
+        assert economy.get_balance(address) == 5_000_000
         assert address in economy.validators
         
         # Unstake
-        economy.unstake(address, 2000)
-        assert economy.get_stake(address) == 3000
-        assert economy.get_balance(address) == 7000
+        economy.unstake(address, 2_000_000)
+        assert economy.get_stake(address) == 3_000_000
+        assert economy.get_balance(address) == 7_000_000
 
     def test_compute_reward(self, economy):
         private_key, public_key = generate_keypair()
@@ -374,8 +390,8 @@ class TestTokenEconomy:
         # Create validator
         private_key, public_key = generate_keypair()
         address = economy.create_account(public_key)
-        economy.accounts[address].balance = 10000
-        economy.stake(address, 5000)
+        economy.accounts[address].balance = 10_000_000
+        economy.stake(address, 5_000_000)
         
         # Create transactions
         txs = [
@@ -527,16 +543,6 @@ class TestPWA:
 # ============================================================================
 
 class TestFederatedLearning:
-    @pytest.fixture
-    def fed_config(self):
-        return FederatedConfig(
-            algorithm=FederatedAlgorithm.FEDAVG,
-            aggregation=AggregationStrategy.WEIGHTED_AVERAGE,
-            num_clients=10,
-            clients_per_round=5,
-            local_epochs=2,
-            num_rounds=5
-        )
 
     @pytest.fixture
     def fed_server(self, fed_config, simple_model):
@@ -559,10 +565,11 @@ class TestFederatedLearning:
             ModelShard("model1", 0, 2, (0, 16), 100, "hash1", 512),
             ModelShard("model1", 1, 2, (16, 32), 100, "hash2", 512),
         ]
-        fed_server.registry.register_node_shards("worker1", shards[:1])
-        fed_server.registry.register_node_shards("worker2", shards[1:])
-        
-        locations = fed_server.registry.get_shard_locations("model1")
+        registry = ModelRegistry()
+        registry.register_node_shards("worker1", shards[:1])
+        registry.register_node_shards("worker2", shards[1:])
+
+        locations = registry.get_shard_locations("model1")
         assert len(locations) == 2
 
     def test_select_clients(self, fed_server):
@@ -574,7 +581,7 @@ class TestFederatedLearning:
         assert all(c in fed_server.client_registry for c in selected)
 
     @pytest.mark.asyncio
-    async def test_fedavg_aggregation(self, fed_server):
+    async def test_fedavg_aggregation(self, fed_config):
         from distributed_ai import ClientUpdate
         
         updates = [
@@ -600,7 +607,15 @@ class TestFederatedLearning:
             )
         ]
         
-        result = await fed_server._weighted_average_aggregation(updates)
+        class _LayerModel(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.layer1 = nn.Linear(2, 2, bias=False)
+                with torch.no_grad():
+                    self.layer1.weight.zero_()
+
+        local_server = FederatedServer(_LayerModel(), fed_config)
+        result = await local_server._weighted_average_aggregation(updates)
         
         # Weighted average: (1*100 + 3*100)/200 = 2, (2*100 + 4*100)/200 = 3
         expected = torch.tensor([2.0, 3.0])
@@ -661,7 +676,7 @@ class TestFullStackIntegration:
         # Mock worker response
         async def mock_send(peer_id, msg_type, payload):
             if msg_type == "inference_request":
-                mock_network.pending_requests[payload["request_id"]].set_result({
+                coordinator.pending_requests[payload["request_id"]].set_result({
                     "success": True,
                     "output": "Hello world",
                     "tokens": 2
@@ -684,7 +699,7 @@ class TestFullStackIntegration:
         
         assert response.success
         assert response.text == "Hello world"
-        assert response.tokens == 2
+        assert response.tokens_generated == 2
 
     @pytest.mark.asyncio
     async def test_encryption_inference_pipeline(self, temp_dir):
@@ -791,8 +806,8 @@ class TestPerformance:
 
 class TestCLI:
     def test_version_output(self):
-        from distributed_ai.main import main
-        _ = main  # verifies distributed_ai.main imports cleanly
+        import distributed_ai.main as _main_module
+        _ = _main_module  # verifies distributed_ai.main imports cleanly
         from distributed_ai import __version__
         assert __version__ == "0.1.0"
 

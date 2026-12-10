@@ -5,6 +5,7 @@ Enables direct browser-to-browser connections for distributed AI inference
 without going through a central server.
 """
 
+import asyncio
 import json
 import logging
 import time
@@ -62,6 +63,10 @@ class WebRTCSignalingServer:
         self.message_handlers: dict[str, Callable[..., Any]] = {}
         self.running = False
 
+    def on(self, msg_type: str, handler: Callable[..., Any]) -> None:
+        """Register a handler for a signaling message type"""
+        self.message_handlers[msg_type] = handler
+
     async def start(self) -> None:
         """Start the signaling server"""
         import websockets
@@ -82,7 +87,7 @@ class WebRTCSignalingServer:
             self._server.close()
             await self._server.wait_closed()
 
-    async def _handle_connection(self, websocket: Any, path: Any) -> None:
+    async def _handle_connection(self, websocket: Any) -> None:
         """Handle new WebSocket connection"""
         peer_id = str(uuid.uuid4())[:8]
         peer_info = {
@@ -115,6 +120,13 @@ class WebRTCSignalingServer:
     async def _handle_message(self, peer_id: str, data: dict[str, Any]) -> None:
         """Handle incoming signaling message"""
         msg_type = data.get("type")
+
+        handler = self.message_handlers.get(msg_type) if isinstance(msg_type, str) else None
+        if handler is not None:
+            result = handler(data, peer_id)
+            if asyncio.iscoroutine(result):
+                await result
+            return
 
         if msg_type == "join":
             await self._handle_join(peer_id, data)
