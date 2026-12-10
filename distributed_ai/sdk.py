@@ -115,7 +115,7 @@ class DistributedAIClient:
     def __init__(self, config: DistributedAIConfig | None = None, **kwargs: Any):
         self.config = config or DistributedAIConfig(**kwargs)
         self.session: aiohttp.ClientSession | None = None
-        self.ws: websockets.WebSocketClientProtocol | None = None
+        self.ws: Any = None
         self.node_id: str | None = None
         self.connected = False
         
