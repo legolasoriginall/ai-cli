@@ -8,7 +8,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, AsyncGenerator
+from typing import Any, AsyncGenerator, cast
 from contextlib import asynccontextmanager
 
 try:
@@ -17,8 +17,8 @@ try:
 
     HAS_TORCH = True
 except ImportError:  # pragma: no cover - optional runtime dep
-    torch: Any = None
-    nn: Any = None
+    torch = cast(Any, None)
+    nn = cast(Any, None)
     HAS_TORCH = False
 
 try:
@@ -228,9 +228,7 @@ class ShardInferenceEngine:
         generation_config: dict[str, Any] | None = None
     ) -> InferenceResult:
         """Run inference on this shard"""
-        if not self.loaded:
-            raise RuntimeError("Model not loaded")
-        if self.model is None or self.tokenizer is None:
+        if not self.loaded or self.model is None or self.tokenizer is None:
             raise RuntimeError("Model not loaded")
 
         start_time = time.time()
@@ -318,9 +316,7 @@ class ShardInferenceEngine:
         generation_config: dict[str, Any] | None = None
     ) -> AsyncGenerator[str, None]:
         """Stream inference tokens"""
-        if not self.loaded:
-            raise RuntimeError("Model not loaded")
-        if self.model is None or self.tokenizer is None:
+        if not self.loaded or self.model is None or self.tokenizer is None:
             raise RuntimeError("Model not loaded")
 
         if not is_last:
