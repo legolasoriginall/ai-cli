@@ -753,26 +753,34 @@ def tool_edit(state: State, body: str) -> str:
 
 
 def tool_apply_patch(state: State, body: str) -> str:
-    """Apply a unified apply_patch block, backing up each file before writing."""
+    """Apply a unified apply_patch block, backing up every file it touches."""
     import patcher
     ops = patcher.parse_patch(body)
+    staged: dict[Path, str] = {}
     reports = []
     for op in ops:
         path = resolve_path(state, op.path, "write")
         if op.kind == "delete":
-            if not path.exists():
+            if not path.exists() and path not in staged:
                 raise ValueError(f"cannot delete missing file: {op.path}")
+            staged.pop(path, None)
             recover.protect(str(path))
-            path.unlink()
+            path.unlink(missing_ok=True)
             reports.append(f"Deleted {path}")
             continue
         if op.kind == "add":
-            if path.exists():
+            if path.exists() or path in staged:
                 raise ValueError(f"cannot add existing file: {op.path}")
             content = patcher.apply_add(op.lines)
         else:  # update
-            original = path.read_text(encoding="utf-8", errors="replace")
-            content = patcher.apply_update(original, op.lines)
+            if path in staged:
+                original = staged[path]
+            elif path.exists():
+                original = path.read_text(encoding="utf-8", errors="replace")
+            else:
+                raise ValueError(f"cannot update missing file: {op.path}")
+            content = patcher.apply_update(original, op.hunks)
+        staged[path] = content
         if path.exists():
             recover.protect(str(path))
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1080,12 +1088,33 @@ def run_one_call(state: State, call: ToolCall, output: Callable[[str], None],
     return result
 
 
+EXIT_MARK = re.compile(r"\[exit (-?\d+)\]\s*$")
+
+
+def result_ok(result: str) -> bool:
+    """Decide whether a tool result represents success.
+
+    Tool results are plain text, so success has to be inferred: explicit
+    ``error:``/``blocked:`` prefixes fail, and ``bash`` appends ``[exit N]``
+    which is the authoritative signal for a shell command.
+    """
+    text = (result or "").strip()
+    if not text:
+        return True
+    if text.startswith("error:") or text.startswith("blocked:"):
+        return False
+    match = EXIT_MARK.search(text)
+    if match:
+        return int(match.group(1)) == 0
+    return True
+
+
 def track_outcome(state: State, call: ToolCall, result: str) -> None:
     """Feed one tool result into the evidence ledger and failure guard."""
     import evidence
     ledger = state.ledger if state.ledger is not None else evidence.Ledger()
     state.ledger = ledger
-    ok = not result.lstrip().startswith("error")
+    ok = result_ok(result)
     if call.kind in MUTATING_TOOLS and ok:
         ledger.touch()
     if call.kind == "bash":
