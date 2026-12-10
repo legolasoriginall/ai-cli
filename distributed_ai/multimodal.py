@@ -325,11 +325,7 @@ class MediaProcessor:
         if not cap.isOpened():
             raise ValueError(f"Could not open video: {source}")
 
-        fps = cap.get(cv2.CAP_PROP_FPS)
-        frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        duration = frame_count / fps if fps > 0 else 0
+        fps, frame_count, width, height, duration = self._read_video_properties(cap, cv2)
 
         frames = self._extract_video_frames(cap, cv2, frame_count, fps, max_frames, target_fps)
 
@@ -355,6 +351,15 @@ class MediaProcessor:
                 "original_fps": fps
             }
         )
+
+    @staticmethod
+    def _read_video_properties(cap: Any, cv2: Any) -> tuple[float, int, int, int, float]:
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        duration = frame_count / fps if fps > 0 else 0
+        return fps, frame_count, width, height, duration
 
     async def _download_video_if_url(
         self,
