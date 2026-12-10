@@ -60,35 +60,67 @@ def test_parse_rejects_missing_path():
 
 def test_apply_update_replaces_first_match():
     original = "alpha\nbeta\ngamma\n"
-    out = patcher.apply_update(original, [" beta", "-gamma", "+delta"])
+    out = patcher.apply_update(original, [[" beta", "-gamma", "+delta"]])
     assert out == "alpha\nbeta\ndelta\n"
 
 
 def test_apply_update_inserts_before_context():
     original = "one\ntwo\n"
-    out = patcher.apply_update(original, ["+zero", " one", " two"])
+    out = patcher.apply_update(original, [["+zero", " one", " two"]])
     assert out == "zero\none\ntwo\n"
 
 
-def test_apply_update_ignores_crlf_differences():
+def test_apply_update_preserves_crlf_files():
     original = "one\r\ntwo\r\n"
-    out = patcher.apply_update(original, ["-two", "+three"])
-    assert out == "one\r\nthree\n"
+    out = patcher.apply_update(original, [["-two", "+three"]])
+    assert out == "one\r\nthree\r\n"
 
 
 def test_apply_update_rejects_missing_old_lines():
     with pytest.raises(ValueError, match="not found"):
-        patcher.apply_update("a\nb\n", ["-zzz", "+yyy"])
+        patcher.apply_update("a\nb\n", [["-zzz", "+yyy"]])
 
 
 def test_apply_update_rejects_unknown_prefix():
     with pytest.raises(ValueError, match="invalid patch line"):
-        patcher.apply_update("a\n", ["?weird"])
+        patcher.apply_update("a\n", [["?weird"]])
 
 
 def test_apply_update_requires_old_or_context():
     with pytest.raises(ValueError, match="no old/context"):
-        patcher.apply_update("a\n", ["+only new"])
+        patcher.apply_update("a\n", [["+only new"]])
+
+
+def test_apply_update_applies_several_hunks_in_order():
+    original = "alpha\nbeta\ngamma\ndelta\nepsilon\n"
+    hunks = [[" alpha", "-beta", "+BETA"], [" delta", "-epsilon", "+EPSILON"]]
+    out = patcher.apply_update(original, hunks)
+    assert out == "alpha\nBETA\ngamma\ndelta\nEPSILON\n"
+
+
+def test_apply_update_names_the_failing_hunk():
+    with pytest.raises(ValueError, match="hunk 2:"):
+        patcher.apply_update("a\n", [["-a", "+b"], ["-zzz", "+yyy"]])
+
+
+def test_parse_splits_hunks_per_file():
+    ops = patcher.parse_patch(_patch(
+        "*** Update File: f.py",
+        "@@",
+        "-a",
+        "+b",
+        "@@",
+        "-c",
+        "+d",
+    ))
+    assert len(ops) == 1
+    assert ops[0].hunks == [["-a", "+b"], ["-c", "+d"]]
+    assert ops[0].lines == ["-a", "+b", "-c", "+d"]
+
+
+def test_parse_rejects_update_without_hunks():
+    with pytest.raises(ValueError, match="no hunk lines"):
+        patcher.parse_patch(_patch("*** Update File: f.py"))
 
 
 def test_apply_add_builds_content():
@@ -175,3 +207,44 @@ def test_apply_patch_is_a_known_tool():
     buf = io.StringIO()
     code_agent.show_call(buf.write, code_agent.ToolCall("apply_patch", "*** Begin Patch"))
     assert "ApplyPatch" in buf.getvalue()
+
+
+def test_tool_apply_patch_add_then_update_same_file(tmp_path):
+    """One patch may create a file and then refine it in the same block."""
+    report = code_agent.tool_apply_patch(_state(tmp_path), _patch(
+        "*** Add File: app.py",
+        "+def f():",
+        "+    return 1",
+        "*** Update File: app.py",
+        "@@",
+        " def f():",
+        "-    return 1",
+        "+    return 2",
+    ))
+    assert "Added" in report and "Updated" in report
+    assert (tmp_path / "app.py").read_text(encoding="utf-8") == "def f():\n    return 2\n"
+
+
+def test_tool_apply_patch_refuses_to_update_missing_file(tmp_path):
+    with pytest.raises(ValueError, match="cannot update missing"):
+        code_agent.tool_apply_patch(_state(tmp_path), _patch(
+            "*** Update File: nope.py", "-a", "+b"))
+
+
+def test_tool_apply_patch_multi_hunk_end_to_end(tmp_path):
+    (tmp_path / "m.py").write_text("a\nb\nc\nd\n", encoding="utf-8")
+    code_agent.tool_apply_patch(_state(tmp_path), _patch(
+        "*** Update File: m.py", "@@", "-a", "+A", "@@", "-d", "+D"))
+    assert (tmp_path / "m.py").read_text(encoding="utf-8") == "A\nb\nc\nD\n"
+
+
+def test_parse_tolerates_blank_padding():
+    ops = patcher.parse_patch("\n\n*** Begin Patch\n*** Add File: x.py\n+a\n*** End Patch\n\n")
+    assert ops[0].path == "x.py"
+
+
+def test_tool_apply_patch_add_then_delete_same_file(tmp_path):
+    report = code_agent.tool_apply_patch(_state(tmp_path), _patch(
+        "*** Add File: t.py", "+1", "*** Delete File: t.py"))
+    assert "Added" in report and "Deleted" in report
+    assert not (tmp_path / "t.py").exists()

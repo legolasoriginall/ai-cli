@@ -193,3 +193,50 @@ def test_slash_evidence_without_ledger(tmp_path):
     buf = io.StringIO()
     assert code_agent.slash_extras("/evidence", "", state, lambda s: buf.write(s + "\n"))
     assert "No verification" in buf.getvalue()
+
+
+# --- regression: shell exit codes must drive success/failure ---------------
+
+def test_result_ok_reads_shell_exit_code():
+    assert code_agent.result_ok("[exit 0]")
+    assert code_agent.result_ok("1 passed\n[exit 0]")
+    assert not code_agent.result_ok("[exit 1]")
+    assert not code_agent.result_ok("boom\n[exit 2]")
+    assert not code_agent.result_ok("error: nope")
+    assert not code_agent.result_ok("blocked: needs grant")
+    assert code_agent.result_ok("")
+
+
+def test_failing_check_is_not_recorded_as_fresh_evidence():
+    ledger = evidence.Ledger()
+    ledger.record("pytest -q", ok=code_agent.result_ok("1 failed\n[exit 1]"))
+    assert ledger.fresh() == []
+    assert len(ledger.failed()) == 1
+
+
+def test_failing_bash_counts_towards_failure_guard(tmp_path):
+    state = make_state(tmp_path)
+    state.guard = evidence.FailureGuard(limit=2)
+    call = code_agent.ToolCall("bash", "make build")
+    code_agent.track_outcome(state, call, "boom\n[exit 2]")
+    assert not state.guard.tripped
+    code_agent.track_outcome(state, call, "boom\n[exit 2]")
+    assert state.guard.tripped
+
+
+def test_failed_check_stays_failed_after_mutation():
+    ledger = evidence.Ledger()
+    ledger.record("ruff check .", ok=False)
+    ledger.touch()
+    assert "[FAILED] ruff check ." in ledger.context_block()
+    assert ledger.fresh() == []
+
+
+def test_verify_is_an_alias_of_evidence(tmp_path):
+    state = make_state(tmp_path)
+    state.ledger = evidence.Ledger()
+    state.ledger.record("pytest -q", ok=False)
+    buf = io.StringIO()
+    assert code_agent.slash_extras("/verify", "", state, lambda s: buf.write(s + "\n"))
+    text = buf.getvalue()
+    assert "[FAILED] pytest -q" in text

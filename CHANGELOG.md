@@ -169,11 +169,14 @@ All notable changes to this project are documented here.
 ### AlphaCode parity: apply_patch, evidence ledger and failure guard
 
 - `apply_patch` tool (`patcher.py`): applies a `*** Begin Patch` block with
-  `Update File` / `Add File` / `Delete File` operations in one step. Every file
-  is backed up through `recover.protect` before it is written, adding over an
-  existing file and deleting a missing one are refused, and all paths go
-  through `resolve_path` (so `../` escapes still need `ai grant`). Unlike
-  `edit`/`multiedit` it can create and remove files, not just swap text.
+  `Update File` / `Add File` / `Delete File` operations in one step. A single
+  file may carry several `@@` hunks, each matched independently like a real
+  unified diff, and CRLF files keep their line endings. Every file is backed up
+  through `recover.protect` before it is written, adding over an existing file
+  and deleting or updating a missing one are refused, and all paths go through
+  `resolve_path` (so `../` escapes still need `ai grant`). Blank padding around
+  the block is tolerated. Unlike `edit`/`multiedit` it can create and remove
+  files, not just swap text.
 - Verification evidence ledger (`evidence.py`): every check command the agent
   runs (`pytest`, `pyflakes`, `ruff`, `cargo test`, `bash -n`,
   `review_gate.py`, …) is recorded against a fingerprint of the working tree.
@@ -183,7 +186,10 @@ All notable changes to this project are documented here.
 - Repeated-failure guard: the same failing command three times in a row stops
   the loop with a "change approach" note instead of burning the remaining
   iterations. One success clears the streak.
-- 43 new tests (900 total); all review gates and `pyflakes` pass.
+- Success is now read from the shell exit marker (`[exit N]`) instead of a
+  prefix guess, so a failing `pytest` is recorded as failed evidence and counts
+  towards the guard rather than passing as a healthy run.
+- 54 new tests (911 total); all review gates and `pyflakes` pass.
 
 ### Install: 39 MB archive and an unconditional 230 MB model download
 

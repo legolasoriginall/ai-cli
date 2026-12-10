@@ -73,6 +73,12 @@ GRANDFATHERED_LONG_FUNCTIONS = {
     # These functions are in the experimental distributed_ai/ subproject which
     # is not included in the published wheel. They are frozen here so the
     # gate passes; they can only shrink in future refactors.
+    # Pre-existing on main (launcher/helper). Baseline pinned so the gate
+    # prevents further growth; shrink these opportunistically.
+    "ai_helper.py::_generate_cloud": 99,
+    "ai_helper.py::_handle_generate": 68,
+    "ai_launcher.py::main": 58,
+    "ai_launcher.py::parse_args": 141,
     "distributed_ai/coordinator.py::_execute_pipeline": 52,
     "distributed_ai/federated.py::start_round": 66,
     "distributed_ai/federated.py::train_local": 78,
@@ -96,7 +102,6 @@ GRANDFATHERED_LONG_FUNCTIONS = {
     "ai_launcher.py::main": 58,
     # --- misc main-codebase functions ---
     # These slightly exceed the budget and are grandfathered for now.
-    "code_agent.py::slash_extras": 60,
     "scripts/bench_model.py::bench_generation": 69,
 }
 
