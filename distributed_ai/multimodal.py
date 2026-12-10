@@ -12,7 +12,7 @@ import logging
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Dict, List, Optional, Any, AsyncGenerator, Union
+from typing import Any, AsyncGenerator, Union
 from typing import BinaryIO
 import hashlib
 import time
@@ -65,34 +65,34 @@ class MediaFile:
     file_path: str
     file_size: int
     mime_type: str
-    metadata: Dict = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
     
     # Image specific
-    width: Optional[int] = None
-    height: Optional[int] = None
+    width: int | None = None
+    height: int | None = None
     channels: int = 3
     
     # Audio specific
-    duration_seconds: Optional[float] = None
-    sample_rate: Optional[int] = None
-    channels_audio: Optional[int] = None
+    duration_seconds: float | None = None
+    sample_rate: int | None = None
+    channels_audio: int | None = None
     
     # Video specific
-    duration_video: Optional[float] = None
-    fps: Optional[float] = None
-    codec: Optional[str] = None
+    duration_video: float | None = None
+    fps: float | None = None
+    codec: str | None = None
 
 
 @dataclass
 class MultiModalInput:
     """Input for multi-modal inference"""
-    text: Optional[str] = None
-    images: List[Union[str, bytes, Path, "MediaFile"]] = field(default_factory=list)
-    audio: List[Union[str, bytes, Path, "MediaFile"]] = field(default_factory=list)
-    videos: List[Union[str, bytes, Path, "MediaFile"]] = field(default_factory=list)
-    documents: List[Union[str, bytes, Path, "MediaFile"]] = field(default_factory=list)
-    metadata: Dict = field(default_factory=dict)
+    text: str | None = None
+    images: list[str | bytes | Path | MediaFile] = field(default_factory=list)
+    audio: list[str | bytes | Path | MediaFile] = field(default_factory=list)
+    videos: list[str | bytes | Path | MediaFile] = field(default_factory=list)
+    documents: list[str | bytes | Path | MediaFile] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -101,9 +101,9 @@ class MultiModalResult:
     text: str
     tokens: int
     latency_ms: float
-    modality_outputs: Dict[ModalityType, Any] = field(default_factory=dict)
-    generated_media: List[MediaFile] = field(default_factory=list)
-    metadata: Dict = field(default_factory=dict)
+    modality_outputs: dict[ModalityType, Any] = field(default_factory=dict)
+    generated_media: list[MediaFile] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 class MediaProcessor:
@@ -127,8 +127,8 @@ class MediaProcessor:
     async def load_image(
         self,
         source: Union[str, bytes, Path, BinaryIO],
-        max_size: tuple = None,
-        convert_format: ImageFormat = None
+        max_size: tuple[int, int] | None = None,
+        convert_format: ImageFormat | None = None
     ) -> MediaFile:
         """Load and preprocess an image"""
         try:
@@ -175,14 +175,14 @@ class MediaProcessor:
             format = convert_format.value.upper()
         
         # Save to cache if needed
-        file_id = hashlib.sha256(f"{time.time()}{source}".encode()).hexdigest()[:16]
+        file_id = hashlib.sha256(f"{time.time()}{str(source)}".encode()).hexdigest()[:16]
         cache_path = self.cache_dir / f"{file_id}.{format.lower()}"
         img.save(cache_path, format=format)
         
         file_size = cache_path.stat().st_size
         
         return MediaFile(
-            file_id=hashlib.sha256(f"{time.time()}{source}".encode()).hexdigest()[:16],
+            file_id=hashlib.sha256(f"{time.time()}{str(source)}".encode()).hexdigest()[:16],
             modality=ModalityType.IMAGE,
             format=format.lower(),
             file_path=str(cache_path),
@@ -210,16 +210,15 @@ class MediaProcessor:
             raise ImportError("librosa required for audio processing: pip install librosa")
         
         # Load audio
-        if isinstance(source, (str, Path)):
-            if source.startswith(("http://", "https://")):
-                async with aiohttp.ClientSession() as session:
-                    async with session.get(source) as resp:
-                        data = await resp.read()
-                        audio_data, sr = librosa.load(io.BytesIO(data), sr=target_sr, mono=mono)
-                file_path = None
-            else:
-                file_path = str(source)
-                audio_data, sr = librosa.load(file_path, sr=target_sr, mono=mono)
+        if isinstance(source, str) and source.startswith(("http://", "https://")):
+            async with aiohttp.ClientSession() as session:
+                async with session.get(source) as resp:
+                    data = await resp.read()
+                    audio_data, sr = librosa.load(io.BytesIO(data), sr=target_sr, mono=mono)
+            file_path = None
+        elif isinstance(source, (str, Path)):
+            file_path = str(source)
+            audio_data, sr = librosa.load(file_path, sr=target_sr, mono=mono)
         elif isinstance(source, bytes):
             audio_data, sr = librosa.load(io.BytesIO(source), sr=target_sr, mono=mono)
             file_path = None
@@ -238,7 +237,7 @@ class MediaProcessor:
         channels = 1 if mono else (2 if audio_data.ndim > 1 else 1)
         
         # Save to cache
-        file_id = hashlib.sha256(f"{time.time()}{source}".encode()).hexdigest()[:16]
+        file_id = hashlib.sha256(f"{time.time()}{str(source)}".encode()).hexdigest()[:16]
         cache_path = self.cache_dir / f"{file_id}.wav"
         
         import soundfile as sf
@@ -279,7 +278,7 @@ class MediaProcessor:
                 async with session.get(source) as resp:
                     data = await resp.read()
             
-            file_id = hashlib.sha256(f"{time.time()}{source}".encode()).hexdigest()[:16]
+            file_id = hashlib.sha256(f"{time.time()}{str(source)}".encode()).hexdigest()[:16]
             temp_path = self.cache_dir / f"temp_{hashlib.sha256(source.encode()).hexdigest()[:16]}.mp4"
             async with aiofiles.open(temp_path, "wb") as f:
                 await f.write(data)
@@ -313,7 +312,7 @@ class MediaProcessor:
         cap.release()
         
         # Save frames as individual images
-        file_id = hashlib.sha256(f"{time.time()}{source}".encode()).hexdigest()[:16]
+        file_id = hashlib.sha256(f"{time.time()}{str(source)}".encode()).hexdigest()[:16]
         frames_dir = self.cache_dir / f"video_{file_id}_frames"
         frames_dir.mkdir(parents=True, exist_ok=True)
         
@@ -354,7 +353,7 @@ class MultiModalInferenceEngine:
         self,
         model_id: str = "llava:7b",  # Default multi-modal model
         device: str = "auto",
-        media_processor: MediaProcessor = None
+        media_processor: MediaProcessor | None = None
     ):
         self.model_id = model_id
         self.device = device
@@ -447,30 +446,34 @@ class MultiModalInferenceEngine:
             }
         )
     
-    async def _process_image(self, image: Union[str, bytes, Path, MediaFile]) -> Optional[MediaFile]:
+    async def _process_image(self, image: Union[str, bytes, Path, MediaFile]) -> MediaFile | None:
         """Process image input"""
         if isinstance(image, MediaFile):
             return image
         return await self.media_processor.load_image(image)
     
-    async def _process_audio(self, audio: Union[str, bytes, Path, MediaFile]) -> Optional[MediaFile]:
+    async def _process_audio(self, audio: Union[str, bytes, Path, MediaFile]) -> MediaFile | None:
         """Process audio input"""
         if isinstance(audio, MediaFile):
             return audio
         return await self.media_processor.load_audio(audio)
     
-    async def _process_video(self, video: Union[str, Path, MediaFile]) -> Optional[MediaFile]:
+    async def _process_video(self, video: Union[str, bytes, Path, MediaFile]) -> MediaFile | None:
         """Process video input"""
         if isinstance(video, MediaFile):
             return video
+        if isinstance(video, bytes):
+            temp_path = self.media_processor.cache_dir / f"video_{hashlib.sha256(video).hexdigest()[:16]}.mp4"
+            temp_path.write_bytes(video)
+            return await self.media_processor.load_video(temp_path)
         return await self.media_processor.load_video(video)
     
     def _build_prompt(
         self,
-        text: Optional[str],
-        images: List[MediaFile],
-        audio: List[MediaFile],
-        videos: List[MediaFile]
+        text: str | None,
+        images: list[MediaFile],
+        audio: list[MediaFile],
+        videos: list[MediaFile]
     ) -> str:
         """Build prompt for multi-modal model"""
         parts = []
@@ -511,27 +514,27 @@ class MultiModalClient:
         self,
         model_id: str = "llava:7b",
         device: str = "auto",
-        config: Dict = None
+        config: dict[str, Any] | None = None
     ):
         self.config = config or {}
         self.engine = MultiModalInferenceEngine(model_id, device)
-        self.session: Optional[aiohttp.ClientSession] = None
+        self.session: aiohttp.ClientSession | None = None
     
-    async def __aenter__(self):
+    async def __aenter__(self) -> "MultiModalClient":
         self.session = aiohttp.ClientSession()
         return self
     
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
+    async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         if self.session:
             await self.session.close()
     
     async def infer(
         self,
-        text: str = None,
-        images: List[Union[str, bytes, Path]] = None,
-        audio: List[Union[str, bytes, Path]] = None,
-        videos: List[Union[str, Path]] = None,
-        **kwargs
+        text: str | None = None,
+        images: list[str | bytes | Path | MediaFile] | None = None,
+        audio: list[str | bytes | Path | MediaFile] | None = None,
+        videos: list[str | bytes | Path | MediaFile] | None = None,
+        **kwargs: Any
     ) -> MultiModalResult:
         """Run multi-modal inference"""
         input_data = MultiModalInput(
@@ -547,7 +550,7 @@ class MultiModalClient:
         self,
         image: Union[str, bytes, Path],
         prompt: str,
-        **kwargs
+        **kwargs: Any
     ) -> MultiModalResult:
         """Chat with an image"""
         return await self.infer(text=prompt, images=[image], **kwargs)
@@ -556,7 +559,7 @@ class MultiModalClient:
         self,
         audio: Union[str, bytes, Path],
         prompt: str,
-        **kwargs
+        **kwargs: Any
     ) -> MultiModalResult:
         """Chat with audio"""
         return await self.infer(text=prompt, audio=[audio], **kwargs)
@@ -565,7 +568,7 @@ class MultiModalClient:
         self,
         video: Union[str, Path],
         prompt: str = "Describe this video",
-        **kwargs
+        **kwargs: Any
     ) -> MultiModalResult:
         """Analyze a video"""
         return await self.infer(text=prompt, videos=[video], **kwargs)
@@ -574,11 +577,11 @@ class MultiModalClient:
 # Utility functions
 async def quick_multimodal_infer(
     prompt: str,
-    images: List[Union[str, bytes, Path]] = None,
-    audio: List[Union[str, bytes, Path]] = None,
-    videos: List[Union[str, Path]] = None,
+    images: list[str | bytes | Path | MediaFile] | None = None,
+    audio: list[str | bytes | Path | MediaFile] | None = None,
+    videos: list[str | bytes | Path | MediaFile] | None = None,
     model: str = "llava:7b",
-    **kwargs
+    **kwargs: Any
 ) -> MultiModalResult:
     """Quick one-off multi-modal inference"""
     async with MultiModalClient(model) as client:
@@ -593,11 +596,11 @@ async def quick_multimodal_infer(
 
 def infer_multimodal_sync(
     prompt: str,
-    images: List[Union[str, bytes, Path]] = None,
-    audio: List[Union[str, bytes, Path]] = None,
-    videos: List[Union[str, Path]] = None,
+    images: list[str | bytes | Path | MediaFile] | None = None,
+    audio: list[str | bytes | Path | MediaFile] | None = None,
+    videos: list[str | bytes | Path | MediaFile] | None = None,
     model: str = "llava:7b",
-    **kwargs
+    **kwargs: Any
 ) -> MultiModalResult:
     """Synchronous multi-modal inference"""
     return asyncio.run(quick_multimodal_infer(prompt, images, audio, videos, model, **kwargs))
@@ -605,11 +608,11 @@ def infer_multimodal_sync(
 
 async def stream_infer_multimodal(
     prompt: str,
-    images: List[Union[str, bytes, Path]] = None,
-    audio: List[Union[str, bytes, Path]] = None,
-    videos: List[Union[str, Path]] = None,
+    images: list[str | bytes | Path | MediaFile] | None = None,
+    audio: list[str | bytes | Path | MediaFile] | None = None,
+    videos: list[str | bytes | Path | MediaFile] | None = None,
     model: str = "llava:7b",
-    **kwargs
+    **kwargs: Any
 ) -> AsyncGenerator[MultiModalResult, None]:
     """Streaming variant: yields the completed result once it is ready.
 
@@ -622,7 +625,7 @@ async def stream_infer_multimodal(
 
 
 # Image utilities
-async def download_image(url: str, save_path: str = None) -> str:
+async def download_image(url: str, save_path: str | None = None) -> str:
     """Download image from URL"""
     async with aiohttp.ClientSession() as session:
         async with session.get(url) as resp:
@@ -643,7 +646,7 @@ def encode_image_base64(image_path: str) -> str:
         return base64.b64encode(f.read()).decode()
 
 
-def decode_image_base64(base64_str: str, save_path: str = None) -> Union[bytes, str]:
+def decode_image_base64(base64_str: str, save_path: str | None = None) -> bytes | str:
     """Decode base64 image"""
     data = base64.b64decode(base64_str)
     if save_path:
@@ -659,7 +662,7 @@ async def transcribe_audio(audio_path: str, model: str = "whisper") -> str:
     return f"[Transcription of {audio_path}]"
 
 
-async def generate_speech(text: str, voice: str = "default", output_path: str = None) -> str:
+async def generate_speech(text: str, voice: str = "default", output_path: str | None = None) -> str:
     """Generate speech from text (placeholder)"""
     # Would integrate with TTS
     if output_path:
@@ -673,7 +676,7 @@ async def generate_image(
     model: str = "stable-diffusion",
     width: int = 512,
     height: int = 512,
-    output_path: str = None
+    output_path: str | None = None
 ) -> str:
     """Generate image from text (placeholder)"""
     # Would integrate with Stable Diffusion or similar
