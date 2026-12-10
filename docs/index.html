@@ -49,6 +49,11 @@
   .pill { display:inline-block; font-size:.75rem; padding:.15rem .55rem; border-radius:999px; background:#1f2a3a; color:var(--accent); border:1px solid #263248; margin-left:.35rem; vertical-align:middle; }
   footer { border-top:1px solid var(--border); color:var(--muted); padding:2rem 1.25rem 3rem; text-align:center; font-size:.88rem; }
   .note { color:var(--muted); font-size:.9rem; border-right:3px solid var(--border); padding-right:.9rem; margin-top:.8rem; }
+  .term { background:#0d1117; border:1px solid var(--border); border-radius:12px; overflow:hidden; margin:1rem 0; }
+  .term-head { display:flex; align-items:center; gap:.45rem; padding:.6rem .9rem; background:#161b22; border-bottom:1px solid var(--border); }
+  .dot { width:11px; height:11px; border-radius:50%; display:inline-block; }
+  .term-head .ttl { color:var(--muted); font-size:.8rem; margin-inline-start:.5rem; direction:ltr; }
+  .term pre { margin:0; border:0; border-radius:0; }
 </style>
 </head>
 <body>
@@ -91,6 +96,20 @@ ai --execute --dry-run <span class="s">"نمایش مصرف دیسک /var"</span
 
   <span class="c">...خلاصهٔ مدل بر اساس خروجی واقعی</span></code></pre>
       <p class="note">هر ویرایش قبل از نوشتن بکاپ می‌گیرد. دستور خطرناک تأیید می‌خواهد.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>در عمل</h2>
+    <p class="lead">بدون منوی شماره‌دار و بدون پرامپت گیج‌کننده — کار را به زبان ساده بنویسید:</p>
+    <div class="term">
+      <div class="term-head"><span class="dot" style="background:#f85149"></span><span class="dot" style="background:#d29922"></span><span class="dot" style="background:#3fb950"></span><span class="ttl">~/project — ai code</span></div>
+<pre><code><span class="g">❯</span> تست‌های مربوط به wifi را پیدا کن و خلاصه بده
+
+  <span class="k">Read</span>(tests/test_wifi_pentest.py)
+  <span class="k">Bash</span>(python3 -m pytest -q tests/test_wifi_pentest.py)  <span class="c">[exit 0]</span>
+
+<span class="c">تست‌های مرتبط اجرا شدند و سبزند؛ خلاصه بر اساس خروجی واقعی بالا.</span></code></pre>
     </div>
   </section>
 

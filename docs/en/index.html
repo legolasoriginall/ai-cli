@@ -48,6 +48,11 @@
   ul.clean li { margin:.35rem 0; }
   footer { border-top:1px solid var(--border); color:var(--muted); padding:2rem 1.25rem 3rem; text-align:center; font-size:.88rem; }
   .note { color:var(--muted); font-size:.9rem; border-left:3px solid var(--border); padding-left:.9rem; margin-top:.8rem; }
+  .term { background:#0d1117; border:1px solid var(--border); border-radius:12px; overflow:hidden; margin:1rem 0; }
+  .term-head { display:flex; align-items:center; gap:.45rem; padding:.6rem .9rem; background:#161b22; border-bottom:1px solid var(--border); }
+  .dot { width:11px; height:11px; border-radius:50%; display:inline-block; }
+  .term-head .ttl { color:var(--muted); font-size:.8rem; margin-inline-start:.5rem; direction:ltr; }
+  .term pre { margin:0; border:0; border-radius:0; }
 </style>
 </head>
 <body>
@@ -90,6 +95,20 @@ ai --execute --dry-run <span class="s">"show disk usage of /var"</span></code></
 
   <span class="c">...model summary based on real output</span></code></pre>
       <p class="note">Every edit is backed up before it is written. Dangerous commands ask for confirmation.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>In action</h2>
+    <p class="lead">No numbered menus, no confusing prompts — just describe the task:</p>
+    <div class="term">
+      <div class="term-head"><span class="dot" style="background:#f85149"></span><span class="dot" style="background:#d29922"></span><span class="dot" style="background:#3fb950"></span><span class="ttl">~/project — ai code</span></div>
+<pre><code><span class="g">❯</span> find the wifi-related tests and summarize them
+
+  <span class="k">Read</span>(tests/test_wifi_pentest.py)
+  <span class="k">Bash</span>(python3 -m pytest -q tests/test_wifi_pentest.py)  <span class="c">[exit 0]</span>
+
+<span class="c">Related tests ran green; summary based on the real output above.</span></code></pre>
     </div>
   </section>
 
