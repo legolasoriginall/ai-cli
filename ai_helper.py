@@ -1101,16 +1101,9 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = list(sys.argv[1:] if argv is None else argv)
-    if not args:
-        print("Usage: ai_helper.py <command> [args]", file=sys.stderr)
-        return 2
-
-    command, rest = args[0], args[1:]
-
     # Shared safety gate for `ai agent` and `ai linux`: the same permission
     # policy, dangerous-command confirmation and audit trail as autopilot.
+def _dispatch_guard(command: str) -> int | None:
     if command == "guard":
         import audit
         from autopilot import evaluate
@@ -1146,7 +1139,10 @@ def main(argv: list[str] | None = None) -> int:
             meta={"exit": code, "output": output[:500], "source": source},
         )
         return 0
+    return None
 
+
+def _dispatch_generate(command: str, rest: list[str]) -> int | None:
     if command == "running":
         return 0 if is_running() else 1
 
@@ -1175,7 +1171,10 @@ def main(argv: list[str] | None = None) -> int:
             **({"command": text} if payload.get("command_only") else {}),
         }, ensure_ascii=False))
         return 0
+    return None
 
+
+def _dispatch_session(command: str, rest: list[str]) -> int | None:
     if command == "extract":
         print(extract_bash_command(sys.stdin.read()))
         return 0
@@ -1216,7 +1215,10 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         return 0
+    return None
 
+
+def _dispatch_tools(command: str, rest: list[str]) -> int | None:
     if command == "wifi":
         return cmd_wifi(rest)
     if command == "tools":
@@ -1236,7 +1238,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if command == "memory":
         return cmd_memory(rest)
+    return None
 
+
+def _dispatch_route(command: str, rest: list[str]) -> int | None:
     if command == "route":
         import router
 
@@ -1262,7 +1267,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if command == "perms":
         return cmd_perms(rest)
+    return None
 
+
+def _dispatch_recover(command: str, rest: list[str]) -> int | None:
     if command in (
         "protect", "backup", "recover", "verify", "salvage", "backups",
         "verify-all", "recover-all", "protect-smart", "backups-prune",
@@ -1282,9 +1290,39 @@ def main(argv: list[str] | None = None) -> int:
         result = rec.recover_audit_verify(rest[0] if rest else None)
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0 if result.get("ok") else 1
+    return None
 
+
+def _dispatch(args: list[str]) -> int:
+    command, rest = args[0], args[1:]
+    result: int | None = _dispatch_guard(command)
+    if result is not None:
+        return result
+    helper_result = _dispatch_generate(command, rest)
+    if helper_result is not None:
+        return helper_result
+    helper_result = _dispatch_session(command, rest)
+    if helper_result is not None:
+        return helper_result
+    helper_result = _dispatch_tools(command, rest)
+    if helper_result is not None:
+        return helper_result
+    helper_result = _dispatch_route(command, rest)
+    if helper_result is not None:
+        return helper_result
+    helper_result = _dispatch_recover(command, rest)
+    if helper_result is not None:
+        return helper_result
     print(f"Unknown command: {command}", file=sys.stderr)
     return 2
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
+        print("Usage: ai_helper.py <command> [args]", file=sys.stderr)
+        return 2
+    return _dispatch(args)
 
 
 # ---------------------------------------------------------------------------

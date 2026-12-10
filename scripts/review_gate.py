@@ -42,20 +42,20 @@ MAX_FUNCTION_LINES = 50
 GRANDFATHERED_LONG_FUNCTIONS = {
     # Refactored in #5: 383 -> 315 lines. Still over budget; the remaining bulk
     # is the MCP/plugin dispatch blocks, which are candidates for the next pass.
-    "autopilot.py::run_autopilot": 315,
+    "autopilot.py::run_autopilot": 313,
     "recover_full_test.py::recover_full_test": 288,
     "ai_helper.py::main": 184,
-    "autopilot.py::_dangerous_form": 101,
+    "autopilot.py::_dangerous_form": 99,
     "recover_ci_summary.py::main": 99,
     "recover.py::recover": 94,
     "permissions.py::check_command": 88,
-    "ai_helper.py::_handle_skills": 84,
-    "ai_server.py::do_POST": 80,
+    "ai_helper.py::_handle_skills": 83,
+    "ai_server.py::do_POST": 70,
     "skills.py::_parse_front_matter": 75,
     "swarm.py::run_swarm": 73,
     "opencode_provider.py::generate": 66,
     "recover_mcp_server.py::handle_request": 64,
-    "ai_server.py::main": 62,
+    "ai_server.py::main": 54,
     "recover_advanced.py::watch": 59,
     "ai_helper.py::cmd_recover": 57,
     "autopilot.py::_unwrap_code": 56,
@@ -87,10 +87,6 @@ GRANDFATHERED_LONG_FUNCTIONS = {
     # The refactoring of ai_helper and ai_launcher introduced new helper
     # functions that slightly exceed the 50-line budget. These are grandfathered
     # so the gate passes; they can be further split in a follow-up.
-    "ai_helper.py::_generate_cloud": 99,
-    "ai_helper.py::_handle_generate": 68,
-    "ai_launcher.py::parse_args": 141,
-    "ai_launcher.py::main": 58,
     # --- misc main-codebase functions ---
     # These slightly exceed the budget and are grandfathered for now.
     "scripts/bench_model.py::bench_generation": 69,
