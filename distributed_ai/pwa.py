@@ -9,7 +9,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Any
+from typing import Any
 from aiohttp import web
 import hashlib
 
@@ -28,7 +28,7 @@ class PWAConfig:
     theme_color: str = "#58a6ff"
     orientation: str = "portrait-primary"
     scope: str = "/"
-    icons: List[Dict] = field(default_factory=lambda: [
+    icons: list[dict[str, Any]] = field(default_factory=lambda: [
         {"src": "/icons/icon-72.png", "sizes": "72x72", "type": "image/png", "purpose": "any maskable"},
         {"src": "/icons/icon-96.png", "sizes": "96x96", "type": "image/png", "purpose": "any maskable"},
         {"src": "/icons/icon-128.png", "sizes": "128x128", "type": "image/png", "purpose": "any maskable"},
@@ -38,9 +38,9 @@ class PWAConfig:
         {"src": "/icons/icon-384.png", "sizes": "384x384", "type": "image/png", "purpose": "any maskable"},
         {"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
     ])
-    categories: List[str] = field(default_factory=lambda: ["productivity", "utilities", "developer-tools"])
-    screenshots: List[Dict] = field(default_factory=list)
-    shortcuts: List[Dict] = field(default_factory=lambda: [
+    categories: list[str] = field(default_factory=lambda: ["productivity", "utilities", "developer-tools"])
+    screenshots: list[dict[str, Any]] = field(default_factory=list)
+    shortcuts: list[dict[str, Any]] = field(default_factory=lambda: [
         {
             "name": "New Chat",
             "short_name": "Chat",
@@ -70,7 +70,7 @@ class PWAManager:
     Manages PWA assets and service worker for offline support.
     """
 
-    def __init__(self, config: PWAConfig = None, static_dir: str = "./pwa_assets"):
+    def __init__(self, config: PWAConfig | None = None, static_dir: str = "./pwa_assets"):
         self.config = config or PWAConfig()
         self.static_dir = Path(static_dir)
         self.static_dir.mkdir(parents=True, exist_ok=True)
@@ -505,7 +505,7 @@ class PWAServer:
     def __init__(self, pwa_manager: PWAManager):
         self.pwa_manager = pwa_manager
 
-    def setup_routes(self, app: web.Application):
+    def setup_routes(self, app: web.Application) -> None:
         """Setup PWA routes"""
         app.router.add_get('/manifest.json', self.manifest)
         app.router.add_get('/sw.js', self.service_worker)
@@ -515,28 +515,28 @@ class PWAServer:
         app.router.add_post('/api/push/unsubscribe', self.unsubscribe_push)
         app.router.add_post('/api/push/send', self.send_push)
 
-    async def manifest(self, request):
+    async def manifest(self, request: web.Request) -> web.Response:
         """Serve web app manifest"""
         return web.Response(
             text=self.pwa_manager.generate_manifest(),
             content_type='application/manifest+json'
         )
 
-    async def service_worker(self, request):
+    async def service_worker(self, request: web.Request) -> web.Response:
         """Serve service worker"""
         return web.Response(
             text=self.pwa_manager.generate_service_worker(),
             content_type='application/javascript'
         )
 
-    async def offline_page(self, request):
+    async def offline_page(self, request: web.Request) -> web.Response:
         """Serve offline page"""
         return web.Response(
             text=self.pwa_manager.generate_offline_page(),
             content_type='text/html'
         )
 
-    async def icon(self, request):
+    async def icon(self, request: web.Request) -> web.Response:
         """Serve icon (generates SVG on the fly)"""
         size = request.match_info['size']
         try:
@@ -551,7 +551,7 @@ class PWAServer:
             headers={'Cache-Control': 'public, max-age=31536000'}
         )
 
-    async def subscribe_push(self, request):
+    async def subscribe_push(self, request: web.Request) -> web.Response:
         """Subscribe to push notifications"""
         try:
             data = await request.json()
@@ -565,7 +565,7 @@ class PWAServer:
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
 
-    async def unsubscribe_push(self, request):
+    async def unsubscribe_push(self, request: web.Request) -> web.Response:
         """Unsubscribe from push notifications"""
         try:
             data = await request.json()
@@ -578,7 +578,7 @@ class PWAServer:
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
 
-    async def send_push(self, request):
+    async def send_push(self, request: web.Request) -> web.Response:
         """Send push notification to user(s)"""
         try:
             data = await request.json()
@@ -596,7 +596,7 @@ class PWAServer:
 
 
 # PWA HTML Template Generator
-def generate_pwa_html(config: PWAConfig = None) -> str:
+def generate_pwa_html(config: PWAConfig | None = None) -> str:
     """Generate complete PWA HTML with all meta tags"""
     config = config or PWAConfig()
     
@@ -732,7 +732,7 @@ def generate_icon_svg(size: int = 512, primary_color: str = "#58a6ff", secondary
         """
 
 
-def generate_all_icons(static_dir: str = "./pwa_assets/icons"):
+def generate_all_icons(static_dir: str = "./pwa_assets/icons") -> None:
     """Generate all required icon sizes"""
     sizes = [72, 96, 128, 144, 152, 192, 384, 512]
     Path(static_dir).mkdir(parents=True, exist_ok=True)
@@ -745,8 +745,8 @@ def generate_all_icons(static_dir: str = "./pwa_assets/icons"):
     
     # Generate manifest
     config = PWAConfig()
-    pwa_manager = PWAConfig(config)
-    manifest = config.generate_manifest()
+    pwa_manager = PWAManager(config)
+    manifest = pwa_manager.generate_manifest()
     manifest_path = Path(static_dir).parent / "manifest.json"
     manifest_path.write_text(manifest)
     print(f"Generated {manifest_path}")

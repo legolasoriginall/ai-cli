@@ -10,8 +10,9 @@ import json
 import base64
 import hashlib
 import secrets
+import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Any, Tuple
+from typing import Any, cast
 from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
@@ -19,7 +20,6 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa, padding
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 import logging
 
 logger = logging.getLogger(__name__)
@@ -30,11 +30,11 @@ class EncryptionKey:
     """Encryption key with metadata"""
     key_id: str
     algorithm: str  # "AES-256-GCM", "X25519", "RSA-OAEP"
-    public_key: Optional[bytes] = None
-    private_key: Optional[bytes] = None
-    created_at: float = field(default_factory=lambda: __import__('time').time())
-    expires_at: Optional[float] = None
-    metadata: Dict = field(default_factory=dict)
+    public_key: bytes | None = None
+    private_key: bytes | None = None
+    created_at: float = field(default_factory=time.time)
+    expires_at: float | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -44,8 +44,8 @@ class EncryptedData:
     nonce: bytes
     key_id: str
     algorithm: str
-    associated_data: Optional[bytes] = None
-    tag: Optional[bytes] = None  # For AES-GCM
+    associated_data: bytes | None = None
+    tag: bytes | None = None  # For AES-GCM
 
 
 class KeyManager:
@@ -57,10 +57,10 @@ class KeyManager:
     def __init__(self, key_dir: str = "./keys"):
         self.key_dir = Path(key_dir)
         self.key_dir.mkdir(parents=True, exist_ok=True)
-        self.keys: Dict[str, EncryptionKey] = {}
+        self.keys: dict[str, EncryptionKey] = {}
         self._load_keys()
 
-    def _load_keys(self):
+    def _load_keys(self) -> None:
         """Load keys from disk"""
         for key_file in self.key_dir.glob("*.key"):
             try:
@@ -71,7 +71,7 @@ class KeyManager:
             except Exception as e:
                 logger.warning(f"Failed to load key {key_file}: {e}")
 
-    def _save_key(self, key: EncryptionKey):
+    def _save_key(self, key: EncryptionKey) -> None:
         """Save key to disk"""
         key_file = self.key_dir / f"{key.key_id}.key"
         with open(key_file, "w") as f:
@@ -86,7 +86,7 @@ class KeyManager:
             }, f, indent=2)
         os.chmod(key_file, 0o600)  # Restrict permissions
 
-    def generate_symmetric_key(self, key_id: str = None) -> EncryptionKey:
+    def generate_symmetric_key(self, key_id: str | None = None) -> EncryptionKey:
         """Generate a new AES-256-GCM symmetric key"""
         key_id = key_id or f"sym-{secrets.token_hex(16)}"
         key = AESGCM.generate_key(bit_length=256)
@@ -104,7 +104,7 @@ class KeyManager:
         self._save_key(self.keys[key_id])
         return self.keys[key_id]
 
-    def generate_x25519_keypair(self, key_id: str = None) -> EncryptionKey:
+    def generate_x25519_keypair(self, key_id: str | None = None) -> EncryptionKey:
         """Generate X25519 key pair for ECDH"""
         key_id = key_id or f"x25519-{secrets.token_hex(16)}"
         private_key = X25519PrivateKey.generate()
@@ -127,7 +127,7 @@ class KeyManager:
         self._save_key(enc_key)
         return enc_key
 
-    def generate_rsa_keypair(self, key_id: str = None, key_size: int = 4096) -> EncryptionKey:
+    def generate_rsa_keypair(self, key_id: str | None = None, key_size: int = 4096) -> EncryptionKey:
         """Generate RSA key pair"""
         key_id = key_id or f"rsa-{secrets.token_hex(16)}"
         private_key = rsa.generate_private_key(
@@ -153,7 +153,7 @@ class KeyManager:
         self._save_key(enc_key)
         return enc_key
 
-    def get_key(self, key_id: str) -> Optional[EncryptionKey]:
+    def get_key(self, key_id: str) -> EncryptionKey | None:
         """Get key by ID"""
         return self.keys.get(key_id)
 
@@ -167,7 +167,7 @@ class KeyManager:
             salt=None,
             info=b"distributed-ai-shared-key"
         )
-        return hkdf.derive(shared_key)
+        return bytes(hkdf.derive(shared_key))
 
 
 class ModelEncryptor:
@@ -178,7 +178,7 @@ class ModelEncryptor:
     def __init__(self, key_manager: KeyManager):
         self.key_manager = key_manager
 
-    def encrypt_model_weights(self, weights: Dict[str, Any], key_id: str) -> EncryptedData:
+    def encrypt_model_weights(self, weights: dict[str, Any], key_id: str) -> EncryptedData:
         """Encrypt model weights using AES-GCM"""
         key_info = self.key_manager.get_key(key_id)
         if not key_info or key_info.algorithm != "AES-256-GCM":
@@ -201,7 +201,7 @@ class ModelEncryptor:
             algorithm="AES-256-GCM"
         )
 
-    def decrypt_model_weights(self, encrypted: EncryptedData) -> Dict[str, Any]:
+    def decrypt_model_weights(self, encrypted: EncryptedData) -> dict[str, Any]:
         """Decrypt model weights"""
         key_info = self.key_manager.get_key(encrypted.key_id)
         if not key_info or key_info.algorithm != "AES-256-GCM":
@@ -211,7 +211,7 @@ class ModelEncryptor:
         plaintext = aesgcm.decrypt(encrypted.nonce, encrypted.ciphertext, None)
 
         import pickle
-        return pickle.loads(plaintext)
+        return cast(dict[str, Any], pickle.loads(plaintext))
 
     def encrypt_with_public_key(self, data: bytes, key_id: str) -> EncryptedData:
         """Encrypt data using RSA public key"""
@@ -222,7 +222,7 @@ class ModelEncryptor:
         public_key = serialization.load_pem_public_key(key_info.public_key)
         
         # Encrypt with RSA-OAEP
-        ciphertext = key_info.public_key.encrypt(
+        ciphertext = public_key.encrypt(
             data,
             padding.OAEP(
                 mgf=padding.MGF1(algorithm=hashes.SHA256()),
@@ -257,7 +257,7 @@ class ModelEncryptor:
                 label=None
             )
         )
-        return plaintext
+        return bytes(plaintext)
 
 
 class SecureInferenceChannel:
@@ -273,10 +273,10 @@ class SecureInferenceChannel:
         if not self.local_key or self.local_key.algorithm != "X25519":
             raise ValueError("Local key must be X25519 for secure channel")
 
-        self.peer_public_keys: Dict[str, X25519PublicKey] = {}
-        self.shared_keys: Dict[str, bytes] = {}
+        self.peer_public_keys: dict[str, X25519PublicKey] = {}
+        self.shared_keys: dict[str, bytes] = {}
 
-    def add_peer(self, peer_id: str, peer_public_key_bytes: bytes):
+    def add_peer(self, peer_id: str, peer_public_key_bytes: bytes) -> None:
         """Add peer's public key"""
         peer_public_key = X25519PublicKey.from_public_bytes(peer_public_key_bytes)
         self.peer_public_keys[peer_id] = peer_public_key
@@ -320,7 +320,7 @@ class SecureInferenceChannel:
 
         aad = peer_id.encode() if encrypted.associated_data else None
 
-        return aesgcm.decrypt(encrypted.nonce, encrypted.ciphertext, aad)
+        return bytes(aesgcm.decrypt(encrypted.nonce, encrypted.ciphertext, aad))
 
 
 class EncryptedModelStore:
@@ -334,8 +334,8 @@ class EncryptedModelStore:
         self.storage_dir.mkdir(parents=True, exist_ok=True)
         self.model_encryptor = ModelEncryptor(key_manager)
 
-    def store_model(self, model_id: str, weights: Dict, encryption_key_id: str,
-                    access_control: List[str] = None) -> str:
+    def store_model(self, model_id: str, weights: dict[str, Any], encryption_key_id: str,
+                    access_control: list[str] | None = None) -> str:
         """Store encrypted model"""
         # Encrypt weights
         encrypted = self.model_encryptor.encrypt_model_weights(weights, encryption_key_id)
@@ -363,7 +363,7 @@ class EncryptedModelStore:
         logger.info(f"Stored encrypted model: {model_id}")
         return str(model_file)
 
-    def load_model(self, model_id: str, user_id: str = None) -> Dict:
+    def load_model(self, model_id: str, user_id: str | None = None) -> dict[str, Any]:
         """Load and decrypt model"""
         meta_file = self.storage_dir / f"{model_id}.meta"
         if not meta_file.exists():
@@ -401,7 +401,7 @@ def generate_secure_token(length: int = 32) -> str:
     return secrets.token_urlsafe(length)
 
 
-def hash_password(password: str, salt: bytes = None) -> Tuple[str, bytes]:
+def hash_password(password: str, salt: bytes | None = None) -> tuple[str, bytes]:
     """Hash password using PBKDF2"""
     if salt is None:
         salt = secrets.token_bytes(16)
@@ -422,16 +422,3 @@ def verify_password(password: str, hashed: str, salt: bytes) -> bool:
     return secrets.compare_digest(key, hashed)
 
 
-import time
-import json
-import base64
-import pickle
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Any, Tuple
-from pathlib import Path
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from cryptography.hazmat.primitives.asymmetric import rsa, padding
-from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM

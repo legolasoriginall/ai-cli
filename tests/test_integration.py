@@ -11,8 +11,8 @@ Tests the complete distributed AI network including:
 - Federated learning coordination
 """
 
-import asyncio
 import json
+import time
 import logging
 import tempfile
 import pytest
@@ -20,8 +20,10 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import sys
-from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
+
+pytest.importorskip("torch", reason="integration tests need torch (absent in CI by design)")
+pytest.importorskip("cryptography", reason="integration tests need cryptography (absent in CI)")
 
 import torch
 import torch.nn as nn
@@ -29,17 +31,20 @@ import torch.nn as nn
 from distributed_ai import (
     P2PNetwork, NodeRole, NodeInfo,
     ModelSharder, ModelRegistry, ModelShard,
-    InferenceCoordinator, InferenceRequest, InferenceResponse,
-    ShardInferenceEngine, ModelManager, ShardConfig, InferenceResult,
+    InferenceCoordinator, InferenceRequest,
+    ShardInferenceEngine, ShardConfig, InferenceResult,
     KeyManager, ModelEncryptor, SecureInferenceChannel, EncryptedModelStore,
-    TokenEconomy, IncentiveManager, Transaction, TransactionType, Block, Account,
+    TokenEconomy, IncentiveManager, Transaction, TransactionType,
     WebRTCSignalingServer, WebRTCSignal, WebRTCPeer, SignalingMessageType,
-    PWAConfig, PWAManager, PWAServer,
-    FederatedServer, FederatedClient, FederatedLearningManager,
+    PWAConfig, PWAManager,
+    FederatedServer, FederatedLearningManager,
     FederatedConfig, FederatedAlgorithm, AggregationStrategy,
-    ClientUpdate, FederatedRound, FedAvg, FedProx, SCAFFOLD,
+    ClientUpdate, FedAvg, FedProx, SCAFFOLD,
     DistributedAI
 )
+from distributed_ai.incentives import generate_keypair
+from distributed_ai.inference import PipelineParallelModel
+from distributed_ai.pwa import generate_icon_svg
 
 logger = logging.getLogger(__name__)
 
@@ -223,7 +228,6 @@ class TestInferenceCoordinator:
         coordinator.registry.register_node_shards("worker2", shards[1:])
 
         # Mock network send
-        request_data = {}
         async def mock_send(peer_id, msg_type, payload):
             if msg_type == "inference_request":
                 coordinator.pending_requests[payload["request_id"]].set_result({
@@ -304,7 +308,7 @@ class TestEncryption:
         key = key_manager.generate_symmetric_key("model-key")
         
         weights = {"layer1.weight": torch.randn(5, 5)}
-        path = store.store_model("test-model", weights, key.key_id)
+        store.store_model("test-model", weights, key.key_id)
         
         loaded = store.load_model("test-model")
         assert torch.allclose(weights["layer1.weight"], loaded["layer1.weight"])
@@ -347,13 +351,13 @@ class TestTokenEconomy:
         economy.accounts[address].balance = 10000
         
         # Stake
-        tx = economy.stake(address, 5000)
+        economy.stake(address, 5000)
         assert economy.get_stake(address) == 5000
         assert economy.get_balance(address) == 5000
         assert address in economy.validators
         
         # Unstake
-        tx = economy.unstake(address, 2000)
+        economy.unstake(address, 2000)
         assert economy.get_stake(address) == 3000
         assert economy.get_balance(address) == 7000
 
@@ -596,7 +600,6 @@ class TestFederatedLearning:
             )
         ]
         
-        global_weights = {"layer1.weight": torch.tensor([0.0, 0.0])}
         result = await fed_server._weighted_average_aggregation(updates)
         
         # Weighted average: (1*100 + 3*100)/200 = 2, (2*100 + 4*100)/200 = 3
@@ -750,9 +753,6 @@ class TestPerformance:
     @pytest.mark.asyncio
     async def test_model_loading_time(self, simple_model, temp_dir):
         """Benchmark model loading"""
-        import time
-        
-        start = time.time()
         engine = ShardInferenceEngine(ShardConfig(
             model_id="test",
             shard_index=0,
@@ -773,11 +773,11 @@ class TestPerformance:
         weights = {f"layer{i}.weight": torch.randn(100, 100) for i in range(10)}
         
         start = time.time()
-        encrypted = key_manager.encrypt_model_weights(weights, key.key_id)
+        encrypted = encryptor.encrypt_model_weights(weights, key.key_id)
         encrypt_time = time.time() - start
         
         start = time.time()
-        decrypted = key_manager.decrypt_model_weights(encrypted)
+        encryptor.decrypt_model_weights(encrypted)
         decrypt_time = time.time() - start
         
         # Should complete in reasonable time
@@ -792,12 +792,13 @@ class TestPerformance:
 class TestCLI:
     def test_version_output(self):
         from distributed_ai.main import main
-        # Just verify module imports work
+        _ = main  # verifies distributed_ai.main imports cleanly
         from distributed_ai import __version__
         assert __version__ == "0.1.0"
 
     def test_argparse_parsing(self):
-        from distributed_ai.node import main
+        from distributed_ai.node import main as _node_main
+        _ = _node_main  # verifies distributed_ai.node imports cleanly
         import argparse
         
         parser = argparse.ArgumentParser()

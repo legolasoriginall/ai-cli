@@ -4,7 +4,7 @@ Inference Coordinator for Distributed AI
 
 import asyncio
 import time
-from typing import Dict, List
+from typing import Any, Callable, cast
 
 from .network import P2PNetwork
 from .sharding import ModelRegistry
@@ -26,12 +26,12 @@ class InferenceCoordinator:
         self.network = network
         self.registry = registry
         self.node_id = node_id
-        self.pending_requests: Dict[str, asyncio.Future] = {}
-        self.active_inferences: Dict[str, InferenceRequest] = {}
+        self.pending_requests: dict[str, asyncio.Future[Any]] = {}
+        self.active_inferences: dict[str, InferenceRequest] = {}
 
         # Local inference engine for shards this node runs
         self.model_manager = ModelManager()
-        self.local_engines: Dict[str, ShardInferenceEngine] = {}
+        self.local_engines: dict[str, ShardInferenceEngine] = {}
 
         # Register handlers
         network.on("inference_request", self._handle_inference_request)
@@ -83,6 +83,7 @@ class InferenceCoordinator:
     def _try_local_backend(self, provider: str, model: str, prompt: str, system: str,
                            history: str, max_tokens: int, temperature: float, top_p: float) -> str:
         name = model.split("/", 1)[-1] if model.startswith(f"{provider}/") else model
+        gen: Callable[..., str]
         if provider == "ollama":
             from ollama_provider import generate as gen
             return gen(prompt, model=name, system=system, history=history,
@@ -109,7 +110,7 @@ class InferenceCoordinator:
             "top_p": float(params.get("top_p", request.top_p or 0.9)),
         }
 
-        def _call():
+        def _call() -> tuple[str, list[str]]:
             errors = []
             for provider, m in self._fallback_candidates(model):
                 try:
@@ -136,9 +137,9 @@ class InferenceCoordinator:
             )
 
     def _build_pipeline(self, request: "InferenceRequest",
-                        locations: Dict[int, List[str]]) -> List[Dict]:
+                        locations: dict[int, list[str]]) -> list[dict[str, Any]]:
         """Build execution pipeline for distributed inference"""
-        pipeline = []
+        pipeline: list[dict[str, Any]] = []
 
         for shard_idx in sorted(locations.keys()):
             nodes = locations[shard_idx]
@@ -160,10 +161,10 @@ class InferenceCoordinator:
         return pipeline
 
     async def _execute_pipeline(self, request: InferenceRequest,
-                                 pipeline: List[Dict]) -> dict:
+                                 pipeline: list[dict[str, Any]]) -> dict[str, Any]:
         """Execute inference pipeline across nodes"""
         current_input = request.prompt
-        nodes_involved = []
+        nodes_involved: list[str] = []
         total_tokens = 0
 
         for i, step in enumerate(pipeline):
@@ -180,7 +181,7 @@ class InferenceCoordinator:
                 "is_last": step["is_last"]
             }
 
-            future = asyncio.Future()
+            future: asyncio.Future[Any] = asyncio.Future()
             self.pending_requests[request.request_id] = future
 
             await self.network.send(node_id, "inference_request", shard_request)
@@ -212,7 +213,7 @@ class InferenceCoordinator:
             "nodes": nodes_involved
         }
 
-    async def _handle_inference_request(self, data: dict, sender):
+    async def _handle_inference_request(self, data: dict[str, Any], sender: Any) -> None:
         """Handle incoming inference request (this node is a worker)"""
         payload = data.get("payload", {})
         request_id = payload.get("request_id")
@@ -232,7 +233,7 @@ class InferenceCoordinator:
                 "error": str(e)
             })
 
-    async def _execute_local_shard(self, payload: dict) -> dict:
+    async def _execute_local_shard(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Execute a shard locally using actual model inference"""
         model_id = payload.get("model_id")
         shard_index = payload.get("shard_index")
@@ -243,8 +244,8 @@ class InferenceCoordinator:
         engine_key = f"{model_id}:{shard_index}"
         if engine_key not in self.local_engines:
             config = ShardConfig(
-                model_id=model_id,
-                shard_index=shard_index,
+                model_id=cast(str, model_id),
+                shard_index=cast(int, shard_index),
                 total_shards=payload.get("total_shards", 1),
                 layer_range=(0, 0)  # Will be calculated
             )
@@ -274,7 +275,7 @@ class InferenceCoordinator:
             "error": result.error
         }
 
-    async def _handle_inference_response(self, data: dict, sender):
+    async def _handle_inference_response(self, data: dict[str, Any], sender: Any) -> None:
         """Handle response from shard node"""
         payload = data.get("payload", {})
         request_id = payload.get("request_id")
@@ -283,6 +284,6 @@ class InferenceCoordinator:
             future = self.pending_requests.pop(request_id)
             future.set_result(payload)
 
-    async def _handle_shard_assignment(self, data: dict, sender):
+    async def _handle_shard_assignment(self, data: dict[str, Any], sender: Any) -> None:
         """Handle shard assignment from coordinator"""
         pass

@@ -56,7 +56,9 @@ ignore_missing_imports = true
 
 # distributed_ai is ratcheted module-by-module (673 strict findings at
 # first measurement, including possible real bugs such as await-not-async).
-# web_ui, __init__ and sharding are strict-enforced now; the remaining
+# web_ui, __init__, sharding, node, pwa, encryption, coordinator, main
+# and __main__ are
+# strict-enforced now; the remaining
 # modules stay out of the error gate until cleaned — extend the second
 # list (and trim the first) as each module passes strict.
 [[tool.mypy.overrides]]
@@ -64,5 +66,5 @@ module = ["distributed_ai.*"]
 ignore_errors = true
 
 [[tool.mypy.overrides]]
-module = ["distributed_ai.web_ui", "distributed_ai.__init__", "distributed_ai.sharding"]
+module = ["distributed_ai.web_ui", "distributed_ai.__init__", "distributed_ai.sharding", "distributed_ai.node", "distributed_ai.pwa", "distributed_ai.encryption", "distributed_ai.coordinator", "distributed_ai.main", "distributed_ai.__main__"]
 ignore_errors = false
