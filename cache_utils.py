@@ -85,7 +85,7 @@ class TokenCache(LRUCache[str, Any]):
     def __init__(self, max_size: int = 64) -> None:
         super().__init__(max_size)
 
-    def get_or_encode(self, key: str, tokenizer, text: str) -> Any:
+    def get_or_encode(self, key: str, tokenizer: Any, text: str) -> Any:
         """Get cached encoding or encode and cache."""
         cached = self.get(key)
         if cached is not None:

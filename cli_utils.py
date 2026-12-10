@@ -5,7 +5,7 @@ Consolidates common flag parsing patterns used across modules.
 
 from __future__ import annotations
 
-from typing import Sequence
+from typing import Any, Sequence
 
 
 def flag_value(args: Sequence[str], flag: str, default: str = "") -> str:
@@ -58,7 +58,7 @@ class FlagParser:
 
     def __init__(self, args: Sequence[str]) -> None:
         self.args = list(args)
-        self._consumed = set()
+        self._consumed: set[Any] = set()
 
     def value(self, flag: str, default: str = "") -> str:
         """Get single flag value, mark as consumed."""

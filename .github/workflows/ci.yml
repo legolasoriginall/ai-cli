@@ -62,7 +62,7 @@ jobs:
         # --strict invocation never passed (500+ legacy findings) and was
         # reported as skipped behind the pyflakes failure, so it gated
         # nothing; the config is now enforced at zero errors instead.
-        run: python3 -m mypy *.py distributed_ai/web_ui.py distributed_ai/__init__.py --exclude "distributed_ai/(?!web_ui.py|__init__.py).*"
+        run: python3 -m mypy *.py distributed_ai/web_ui.py distributed_ai/__init__.py
       - name: Review gates
         # The countable parts of CODE_REVIEW.md: function-length budget, the
         # shell-execution allow-list, the safety-gate regression tests, and
@@ -127,7 +127,7 @@ jobs:
         run: |
           python3 -m pip install -q --upgrade pip
           python3 -m pip install -q --no-deps -e . || python3 -m pip install -q --no-deps .
-          python3 -m pip install -q pytest pytest-timeout pytest-asyncio aiohttp
+          python3 -m pip install -q pytest pytest-timeout pytest-asyncio aiohttp hypothesis
       - name: Unit tests
         # No network, no model, no torch: a test that needs any of them is a
         # portability bug, because CI has none of them.
@@ -157,7 +157,7 @@ jobs:
         run: |
           python3 -m pip install -q --upgrade pip
           python3 -m pip install -q --no-deps -e . || python3 -m pip install -q --no-deps .
-          python3 -m pip install -q pytest pytest-timeout pytest-asyncio aiohttp
+          python3 -m pip install -q pytest pytest-timeout pytest-asyncio aiohttp hypothesis
       - name: Unit tests
         run: python3 -m pytest -q tests --timeout=120 -p no:randomly
 

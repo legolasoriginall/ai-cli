@@ -12,6 +12,12 @@ Two small, complementary guards inspired by AlphaCode's goal-evidence docs:
 
 Everything here is pure in-memory bookkeeping: no filesystem writes, no
 subprocesses. The agent decides what to do with the answers.
+
+Known limitation: only the structured write tools (`write`, `edit`,
+`multiedit`, `apply_patch`) revoke evidence. A ``bash`` command that mutates
+files behind the agent's back (``sed -i``, ``git checkout``, ``mv``) cannot be
+detected without inspecting the tree, so evidence survives it. This errs on the
+side of not crying wolf; the ``Changed:`` report still names what moved.
 """
 
 from __future__ import annotations
@@ -41,7 +47,6 @@ class Evidence:
 
     command: str
     ok: bool
-    stamp: int          # tree fingerprint at the time of the check
     stale: bool = False
 
 
@@ -50,7 +55,6 @@ class Ledger:
     """Evidence collected during one agent turn."""
 
     entries: list[Evidence] = field(default_factory=list)
-    stamp: int = 0
     mutations: int = 0
 
     # -- tree fingerprint ---------------------------------------------------
@@ -58,22 +62,14 @@ class Ledger:
     def touch(self) -> None:
         """Record that the working tree changed, revoking prior evidence."""
         self.mutations += 1
-        self.stamp += 1
         for entry in self.entries:
             entry.stale = True
 
     # -- recording ----------------------------------------------------------
 
     def record(self, command: str, ok: bool) -> None:
-        """Record a check result against the current tree fingerprint."""
-        self.entries.append(Evidence(command=command, ok=ok, stamp=self.stamp))
-
-    def check(self, command: str) -> bool:
-        """Record ``command`` if it looks like a check; return whether it was."""
-        if not is_check(command):
-            return False
-        self.record(command, ok=True)
-        return True
+        """Record a check result against the current tree state."""
+        self.entries.append(Evidence(command=command, ok=ok))
 
     # -- reporting ----------------------------------------------------------
 
@@ -85,13 +81,16 @@ class Ledger:
         """Checks invalidated by a later mutation."""
         return [e for e in self.entries if e.ok and e.stale]
 
+    def failed(self) -> list[Evidence]:
+        """Checks that did not pass; staleness does not erase a failure."""
+        return [e for e in self.entries if not e.ok]
+
     def summary(self) -> str:
         """Human-readable one-liner for the REPL and the model context."""
         if not self.entries:
             return "No verification recorded this turn."
-        fresh, stale = self.fresh(), self.stale()
-        parts = [f"{len(fresh)} fresh", f"{len(stale)} stale"]
-        failed = [e for e in self.entries if not e.ok]
+        parts = [f"{len(self.fresh())} fresh", f"{len(self.stale())} stale"]
+        failed = self.failed()
         if failed:
             parts.append(f"{len(failed)} failed")
         if self.mutations:
@@ -104,7 +103,10 @@ class Ledger:
             return ""
         lines = ["Verification evidence for this turn:"]
         for entry in self.entries[-6:]:
-            mark = "STALE" if entry.stale else ("ok" if entry.ok else "FAILED")
+            if not entry.ok:
+                mark = "FAILED"
+            else:
+                mark = "STALE" if entry.stale else "ok"
             lines.append(f"- [{mark}] {entry.command[:120]}")
         if self.stale():
             lines.append("Stale checks predate the latest edit: rerun before "

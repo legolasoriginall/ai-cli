@@ -17,46 +17,29 @@ Example ~/.ai-cli.json:
 import json
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from errors import ConfigError, ConfigParseError
 
-Provider = Literal["local", "opencode", "blockrun"]
-
-
-class ConfigDict(dict):
-    """Type-safe config dictionary."""
-
-    provider: Provider
-    model: str
-    temperature: float
-    top_p: float
-    max_tokens: int
-    agent_max_iter: int
-    system: str
-    session: str
-    failover: bool
-    language: str
-
-
-DEFAULTS: ConfigDict = ConfigDict(
-    provider="local",
-    model="Qwen/Qwen2.5-1.5B-Instruct",
-    temperature=0.7,
-    top_p=0.95,
-    max_tokens=300,
-    agent_max_iter=10,
-    system="",
-    session="",
-    failover=True,
-    language="",
+DEFAULT_PATH = Path(
+    os.environ.get("AI_CONFIG_FILE", os.path.expanduser("~/.ai-cli.json"))
 )
 
-# On-disk schema version. Files written by save_config carry "_version";
-# older files without it are migrated by migrate_config() on load.
-CONFIG_VERSION = 2
-VERSION_KEY = "_version"
+DEFAULTS = {
+    "provider": "local",
+    "model": "Qwen/Qwen2.5-1.5B-Instruct",
+    "temperature": 0.7,
+    "top_p": 0.95,
+    "max_tokens": 300,
+    "agent_max_iter": 10,
+    "system": "",
+    "session": "",
+    "failover": True,
+    "language": "",
+    "distributed_url": "http://127.0.0.1:8080",
+}
 
 # Validation rules for config values. Note: bool is a subclass of int in
 # Python, so numeric validators must reject it explicitly (True is not a
@@ -69,8 +52,8 @@ def _is_int(v: Any) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
-VALIDATORS: dict[str, Any] = {
-    "provider": lambda v: v in ("local", "opencode", "blockrun"),
+VALIDATORS: dict[str, Callable[[Any], bool]] = {
+    "provider": lambda v: v in ("local", "opencode", "blockrun", "distributed"),
     "model": lambda v: isinstance(v, str) and len(v) > 0,
     "temperature": lambda v: _is_number(v) and 0 <= v <= 2,
     "top_p": lambda v: _is_number(v) and 0 <= v <= 1,
@@ -80,7 +63,29 @@ VALIDATORS: dict[str, Any] = {
     "session": lambda v: isinstance(v, str),
     "failover": lambda v: isinstance(v, bool),
     "language": lambda v: isinstance(v, str),
+    "distributed_url": lambda v: isinstance(v, str) and len(v) > 0,
 }
+
+ENV_MAP = {
+    "AI_PROVIDER": "provider",
+    "AI_MODEL": "model",
+    "AI_TEMPERATURE": "temperature",
+    "AI_TOP_P": "top_p",
+    "AI_MAX_TOKENS": "max_tokens",
+    "AI_AGENT_MAX_ITER": "agent_max_iter",
+    "AI_SYSTEM": "system",
+    "AI_SESSION": "session",
+    "AI_LANGUAGE": "language",
+    "AI_DISTRIBUTED_URL": "distributed_url",
+}
+
+_TRUE = {"1", "true", "yes", "on"}
+_FALSE = {"0", "false", "no", "off"}
+
+# On-disk schema version. Files written by save_config carry "_version";
+# older files without it are migrated by migrate_config() on load.
+CONFIG_VERSION = 2
+VERSION_KEY = "_version"
 
 # Legacy (v1) camelCase keys -> current snake_case keys.
 _LEGACY_KEYS: dict[str, str] = {
@@ -100,9 +105,9 @@ def migrate_config(data: dict[str, Any]) -> dict[str, Any]:
     silently. The result always carries ``_version == CONFIG_VERSION``.
     """
     out = dict(data)
-    version = out.get(VERSION_KEY, out.get("version", 1))
+    version_value = out.get(VERSION_KEY, out.get("version", 1))
     try:
-        version = int(version)  # type: ignore[arg-type]
+        version = int(version_value)
     except (TypeError, ValueError):
         version = 1
     if version < 2:
@@ -113,25 +118,6 @@ def migrate_config(data: dict[str, Any]) -> dict[str, Any]:
     out.pop("version", None)
     out[VERSION_KEY] = CONFIG_VERSION
     return out
-
-ENV_MAP: dict[str, str] = {
-    "AI_PROVIDER": "provider",
-    "AI_MODEL": "model",
-    "AI_TEMPERATURE": "temperature",
-    "AI_TOP_P": "top_p",
-    "AI_MAX_TOKENS": "max_tokens",
-    "AI_AGENT_MAX_ITER": "agent_max_iter",
-    "AI_SYSTEM": "system",
-    "AI_SESSION": "session",
-    "AI_LANGUAGE": "language",
-}
-
-_TRUE = {"1", "true", "yes", "on"}
-_FALSE = {"0", "false", "no", "off"}
-
-DEFAULT_PATH = Path(
-    os.environ.get("AI_CONFIG_FILE", os.path.expanduser("~/.ai-cli.json"))
-)
 
 
 def _coerce(value: Any, default: Any) -> Any:
@@ -160,7 +146,7 @@ def _coerce(value: Any, default: Any) -> Any:
 
 def validate_config(config: dict[str, Any]) -> tuple[bool, list[str]]:
     """Validate config values. Returns (is_valid, list_of_errors)."""
-    errors = []
+    errors: list[str] = []
     for key, validator in VALIDATORS.items():
         if key in config and not validator(config[key]):
             errors.append(f"config '{key}': invalid value {config[key]!r}")
@@ -170,7 +156,7 @@ def validate_config(config: dict[str, Any]) -> tuple[bool, list[str]]:
     return len(errors) == 0, errors
 
 
-def validate_or_raise(config: dict[str, Any]) -> ConfigDict:
+def validate_or_raise(config: dict[str, Any]) -> dict[str, Any]:
     """Validate strictly; raise ConfigError (code=config_invalid) on failure."""
     valid, errors = validate_config(config)
     if not valid:
@@ -179,7 +165,7 @@ def validate_or_raise(config: dict[str, Any]) -> ConfigDict:
             hint="fix the listed keys or delete the config file to reset defaults",
             context={"errors": errors},
         )
-    return ConfigDict(config)
+    return dict(config)
 
 
 def _read_config_file(target: Path, strict: bool) -> dict[str, Any]:
@@ -209,7 +195,7 @@ def _read_config_file(target: Path, strict: bool) -> dict[str, Any]:
     return migrated
 
 
-def _revert_invalid(config: ConfigDict) -> None:
+def _revert_invalid(config: dict[str, Any]) -> None:
     """Warn per invalid key and reset it to its default (as the message promises)."""
     for key, validator in VALIDATORS.items():
         if key in config and not validator(config[key]):
@@ -218,7 +204,7 @@ def _revert_invalid(config: ConfigDict) -> None:
             config[key] = DEFAULTS[key]
 
 
-def load_config(path: Path | None = None, *, strict: bool = False) -> ConfigDict:
+def load_config(path: Path | None = None, *, strict: bool = False) -> dict[str, Any]:
     """Load config: defaults < file (migrated) < environment.
 
     Non-strict (default) never raises for a bad file: unparseable content
@@ -226,7 +212,7 @@ def load_config(path: Path | None = None, *, strict: bool = False) -> ConfigDict
     their default. ``strict=True`` raises ConfigParseError / ConfigError
     instead — for tooling that must not silently invent settings.
     """
-    config = ConfigDict(DEFAULTS)
+    config: dict[str, Any] = dict(DEFAULTS)
     target = Path(path) if path else DEFAULT_PATH
     if target.exists():
         config.update({k: v for k, v in _read_config_file(target, strict).items()
@@ -247,7 +233,7 @@ def load_config(path: Path | None = None, *, strict: bool = False) -> ConfigDict
     return config
 
 
-def save_config(config: ConfigDict, path: Path | None = None, *, strict: bool = False) -> str:
+def save_config(config: dict[str, Any], path: Path | None = None, *, strict: bool = False) -> str:
     """Write only known, valid keys plus the schema version.
 
     Invalid values revert to defaults (or raise ConfigError when strict),
@@ -271,4 +257,4 @@ def save_config(config: ConfigDict, path: Path | None = None, *, strict: bool = 
 
 
 def init_config(path: Path | None = None) -> str:
-    return save_config(ConfigDict(DEFAULTS), path)
+    return save_config(dict(DEFAULTS), path)

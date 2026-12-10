@@ -12,13 +12,14 @@ import os
 import re
 import shlex
 from pathlib import Path
+from typing import TypedDict
 
 from redaction import write_private
 
 PERMS_FILE = Path(
     os.environ.get(
         "AI_PERMS_FILE",
-        os.path.join(os.environ.get("HOME", os.path.expanduser("~")), ".ai-cli", "permissions.json"),
+        os.path.expanduser("~/.ai-cli/permissions.json"),
     )
 )
 
@@ -43,30 +44,58 @@ def _save(data: dict[str, list[str] | bool]) -> None:
     write_private(PERMS_FILE, json.dumps(data, indent=2), mode=0o600)
 
 
-def grant(path: str, kind: str = "read") -> dict[str, list[str] | bool]:
+def _paths(data: dict[str, list[str] | bool], kind: str) -> list[str]:
+    """Normalised path list for `kind`, written back so appends persist.
+
+    A hand-edited or corrupt permissions file may hold a non-list (or
+    non-string entries) under a kind; treat that as "no paths" instead of
+    crashing on `in`/append against a bool.
+    """
+    raw = data.get(kind)
+    # Resolve every entry so grants and checks compare canonical paths:
+    # on systems with symlinked prefixes (macOS /tmp -> /private/tmp,
+    # /etc -> /private/etc) an unresolved grant would never match a
+    # resolved query path.
+    paths = [str(Path(p).expanduser().resolve()) for p in raw if isinstance(p, str)] if isinstance(raw, list) else []
+    data[kind] = paths
+    return paths
+
+
+def _summary(path: str) -> dict[str, str | bool]:
+    resolved = str(Path(path).expanduser().resolve())
+    return {
+        "path": resolved,
+        "read": is_granted(resolved, "read"),
+        "write": is_granted(resolved, "write"),
+    }
+
+
+def grant(path: str, kind: str = "read") -> dict[str, str | bool]:
     data = _load()
     resolved = str(Path(path).expanduser().resolve())
-    read_granted = False
-    write_granted = False
     if kind in ("read", "rw", "all"):
-        if resolved not in data["read"]:
-            data["read"].append(resolved)
-        read_granted = True
+        read_paths = _paths(data, "read")
+        if resolved not in read_paths:
+            read_paths.append(resolved)
     if kind in ("write", "rw", "all"):
-        if resolved not in data["write"]:
-            data["write"].append(resolved)
-        write_granted = True
+        write_paths = _paths(data, "write")
+        if resolved not in write_paths:
+            write_paths.append(resolved)
     _save(data)
-    return {"path": resolved, "read": read_granted, "write": write_granted}
+    return _summary(resolved)
 
 
-def revoke(path: str) -> dict[str, list[str] | bool]:
+def revoke(path: str) -> dict[str, str | bool]:
     data = _load()
     resolved = str(Path(path).expanduser().resolve())
-    data["read"] = [p for p in data["read"] if p != resolved]
-    data["write"] = [p for p in data["write"] if p != resolved]
+    data["read"] = [p for p in _paths(data, "read") if p != resolved]
+    data["write"] = [p for p in _paths(data, "write") if p != resolved]
     _save(data)
-    return {"path": resolved, "read": False, "write": False}
+    return {
+        "path": resolved,
+        "read": False,
+        "write": False,
+    }
 
 
 def grant_system() -> dict[str, list[str] | bool]:
@@ -77,13 +106,15 @@ def grant_system() -> dict[str, list[str] | bool]:
     """
     data = _load()
     data["system"] = True
+    read_paths = _paths(data, "read")
+    write_paths = _paths(data, "write")
     for p in ("/etc", "/usr", "/var", "/root", "/opt", "/srv"):
-        if p not in data["read"]:
-            data["read"].append(p)
-        if p not in data["write"]:
-            data["write"].append(p)
-    if "/home" not in data["read"]:
-        data["read"].append("/home")
+        if p not in read_paths:
+            read_paths.append(p)
+        if p not in write_paths:
+            write_paths.append(p)
+    if "/home" not in read_paths:
+        read_paths.append("/home")
     _save(data)
     return data
 
@@ -93,7 +124,7 @@ def is_granted(path: str, kind: str = "read") -> bool:
     # `system` is only a marker set by grant_system(); the explicit paths it
     # adds are what grant access. A bare flag must not grant every path.
     resolved = str(Path(path).expanduser().resolve())
-    target = data["write"] if kind == "write" else data["read"]
+    target = _paths(data, "write" if kind == "write" else "read")
     # grant covers the path itself or any descendant
     for granted in target:
         if resolved == granted or resolved.startswith(granted.rstrip("/") + "/"):
@@ -101,8 +132,19 @@ def is_granted(path: str, kind: str = "read") -> bool:
     return False
 
 
-def list_permissions() -> dict[str, list[str] | bool]:
-    return _load()
+def list_permissions() -> dict[str, object]:
+    data = _load()
+    read_paths = _paths(data, "read")
+    write_paths = _paths(data, "write")
+    paths = set(read_paths) | set(write_paths)
+    out: dict[str, object] = {}
+    for p in paths:
+        out[p] = {
+            "read": p in read_paths,
+            "write": p in write_paths,
+        }
+    out["system"] = bool(data.get("system", False))
+    return out
 
 
 def os_access(path: str, mode: int = os.R_OK) -> bool:
@@ -222,7 +264,9 @@ def _expand_path(token: str) -> str:
     value = os.path.expandvars(os.path.expanduser(token.strip("\"'")))
     if not os.path.isabs(value):
         value = os.path.abspath(value)
-    return value
+    # Resolve symlinks so command paths compare equal to resolved grants
+    # (and a symlinked path cannot smuggle an ungranted target past).
+    return str(Path(value).resolve())
 
 
 def _path_candidate(token: str, *, allow_bare: bool) -> str | None:
@@ -293,7 +337,13 @@ def _interpreter_paths(segment: str) -> list[tuple[str, str]]:
     return checks
 
 
-def check_command(command: str) -> dict[str, bool | list[dict[str, str]]]:
+class CommandPolicy(TypedDict):
+    ok: bool
+    enforced: bool
+    violations: list[dict[str, str]]
+
+
+def check_command(command: str) -> CommandPolicy:
     """Check a shell command against the user's granted paths.
 
     Enforcement is opt-in: when no permissions file exists, nothing is

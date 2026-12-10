@@ -90,12 +90,12 @@ def generate(payload: dict[str, Any]) -> str:
     return cast(str, data.get("generated_text", ""))
 
 
-async def generate_async(payload: dict) -> str:
+async def generate_async(payload: dict[str, Any]) -> str:
     """Async wrapper: the blocking HTTP call runs in a worker thread."""
     return await asyncio.to_thread(generate, payload)
 
 
-async def health_async(timeout: float = 2.0) -> dict | None:
+async def health_async(timeout: float = 2.0) -> dict[str, Any] | None:
     return await asyncio.to_thread(health, timeout)
 
 

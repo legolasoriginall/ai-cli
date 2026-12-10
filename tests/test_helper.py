@@ -10,7 +10,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import ai_helper as ah
-from ai_helper import _SEVERITY_RANK
 import ai_config
 import permissions as perms
 import memory as mem
@@ -59,7 +58,6 @@ def test_payload_from_args_failover_false():
 # --- _postprocess -----------------------------------------------------------
 
 def test_postprocess_command_only_extracts_bash():
-    # from ai_utils import extract_bash_command
     text = "Here is a command:\n```bash\necho hello\n```\nDone."
     payload = {"command_only": True}
     result = ah._postprocess(text, payload)
@@ -202,10 +200,11 @@ def test_memory_search(tmp_path, monkeypatch):
 def test_perms_grant_revoke_list(tmp_path, monkeypatch):
     perms_file = tmp_path / "perms.json"
     monkeypatch.setattr(perms, "PERMS_FILE", perms_file)
+    resolved = str(Path("/tmp/test").resolve())
 
     # Grant read
     result = perms.grant("/tmp/test", "read")
-    assert result["path"] == "/tmp/test"
+    assert result["path"] == resolved
     assert result["read"] is True
 
     # Grant write
@@ -214,19 +213,19 @@ def test_perms_grant_revoke_list(tmp_path, monkeypatch):
 
     # List
     listed = perms.list_permissions()
-    assert "/tmp/test" in listed["read"]
-    assert "/tmp/test" in listed["write"]
+    assert resolved in listed
+    assert listed[resolved]["read"] is True
+    assert listed[resolved]["write"] is True
 
     # Revoke
     result = perms.revoke("/tmp/test")
-    assert result["path"] == "/tmp/test"
+    assert result["path"] == resolved
     assert result["read"] is False
     assert result["write"] is False
 
     # List again
     listed = perms.list_permissions()
-    assert "/tmp/test" not in listed["read"]
-    assert "/tmp/test" not in listed["write"]
+    assert resolved not in listed
 
 
 def test_perms_is_granted(tmp_path, monkeypatch):
@@ -296,7 +295,7 @@ def test_skills_match_report():
 # --- _worst_rank / severity ranking -----------------------------------------
 
 def test_worst_rank():
-    # from ai_helper import _worst_rank, _SEVERITY_RANK
+    from ai_helper import _SEVERITY_RANK
 
     class FakeFinding:
         def __init__(self, severity):
@@ -366,8 +365,6 @@ def test_report_path_special_chars_in_target():
 # --- cmd_pentest helpers ----------------------------------------------------
 
 def test_target_from_args():
-    # from ai_helper import _target_from_args, _PENTEST_VALUE_FLAGS
-
     # Basic
     args = ["10.0.0.1"]
     assert ah._target_from_args(args) == "10.0.0.1"

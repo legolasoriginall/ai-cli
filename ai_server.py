@@ -90,6 +90,8 @@ _rate_limit_buckets: dict[str, list[float]] = defaultdict(list)
 _rate_limit_lock = threading.Lock()
 
 
+
+
 _last_rate_limit_sweep = 0.0
 
 
@@ -133,9 +135,8 @@ def _model_ready_error() -> AiCliError:
         return ModelLoadError(STARTUP_ERROR or "model failed to load")
     return ModelNotReadyError("model still loading", hint="retry once /health reports ok")
 
-
-def cached_encode(tokenizer, text: str):
-    key = hash(text)
+def cached_encode(tokenizer: Any, text: str) -> Any:
+    key = str(hash(text))
     return TOKEN_CACHE.get_or_encode(key, tokenizer, text)
 
 
@@ -153,7 +154,7 @@ def _safe_float(value: Any, default: float) -> float:
         return default
 
 
-def make_cache_key(data: dict) -> str:
+def make_cache_key(data: dict[str, Any]) -> str:
     """Stable key for a generation request. Never raises on bad types:
     garbage numbers fall back to the defaults (instead of dropping the
     connection thread before any 400 could be sent)."""
@@ -170,11 +171,12 @@ def make_cache_key(data: dict) -> str:
     return json.dumps(relevant, sort_keys=True, ensure_ascii=False)
 
 
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ai-cli-server"
     timeout = 600  # don't drop long generations on slow CPUs
 
-    def log_message(self, fmt, *args):
+    def log_message(self, fmt: str, *args: Any) -> None:
         # Keep logs quiet on mobile; only errors matter.
         if "POST" in fmt and "404" in (args[1] if len(args) > 1 else ""):
             print("[server] " + (fmt % args), file=sys.stderr)
@@ -204,7 +206,7 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def _send(self, code, payload):
+    def _send(self, code: int, payload: Any) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         try:
             self.send_response(code)
@@ -216,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
             # Client closed the connection early (e.g. piping to `head`).
             pass
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         if not self._check_rate_limit():
             return
         if not self._authorized():
@@ -239,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send_error(NotFoundError("not found"))
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         if not self._check_rate_limit():
             return
         if not self._authorized():
@@ -300,7 +302,7 @@ class Handler(BaseHTTPRequestHandler):
 
         self._send(200, {"model": MODEL_ID, "generated_text": answer, "cached": False})
 
-    def _handle_batch_generate(self, data: dict) -> None:
+    def _handle_batch_generate(self, data: dict[str, Any]) -> None:
         """Handle batch generation request."""
         if MODEL is None:
             self._send_error(_model_ready_error(), detail=STARTUP_ERROR)
@@ -330,7 +332,7 @@ class Handler(BaseHTTPRequestHandler):
         })
 
 
-def _generate_one(model, data: dict, *, max_new_tokens: int = 150,
+def _generate_one(model: Any, data: dict[str, Any], *, max_new_tokens: int = 150,
                   temperature: float = DEFAULT_TEMPERATURE, top_p: float = 0.95) -> str:
     """One generation under the lock, with command extraction. Raises on failure."""
     with GENERATION_LOCK:
@@ -349,9 +351,9 @@ def _generate_one(model, data: dict, *, max_new_tokens: int = 150,
     return answer
 
 
-def generate_batch(model, prompts: list[dict], max_new_tokens: int, temperature: float, top_p: float) -> list[dict]:
+def generate_batch(model: Any, prompts: list[dict[str, Any]], max_new_tokens: int, temperature: float, top_p: float) -> list[dict[str, Any]]:
     """Generate multiple prompts sequentially. One failure never sinks the batch."""
-    results: list[dict] = []
+    results: list[dict[str, Any]] = []
     for prompt_data in prompts:
         if not isinstance(prompt_data, dict):
             results.append({"generated_text": "", "error": "prompt must be an object",
@@ -368,15 +370,15 @@ def generate_batch(model, prompts: list[dict], max_new_tokens: int, temperature:
     return results
 
 
-async def generate_async(model, data: dict, **defaults: Any) -> str:
+async def generate_async(model: Any, data: dict[str, Any], **defaults: Any) -> str:
     """Async one-shot generation: the blocking model call runs in a worker
     thread, so the event loop stays responsive for /health while generating."""
     return await asyncio.to_thread(_generate_one, model, data, **defaults)
 
 
-async def generate_batch_async(model, prompts: list[dict], max_new_tokens: int = 150,
+async def generate_batch_async(model: Any, prompts: list[dict[str, Any]], max_new_tokens: int = 150,
                                temperature: float = DEFAULT_TEMPERATURE,
-                               top_p: float = 0.95) -> list[dict]:
+                               top_p: float = 0.95) -> list[dict[str, Any]]:
     """Async batch generation (worker thread; model calls stay serialized)."""
     return await asyncio.to_thread(
         generate_batch, model, prompts, max_new_tokens, temperature, top_p)
@@ -402,7 +404,7 @@ _REASONS = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden"
             500: "Internal Server Error", 502: "Bad Gateway", 503: "Service Unavailable"}
 
 
-def _async_write(writer: asyncio.StreamWriter, status: int, payload: dict) -> None:
+def _async_write(writer: asyncio.StreamWriter, status: int, payload: dict[str, Any]) -> None:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     reason = _REASONS.get(status, "OK")
     writer.write(
@@ -424,7 +426,7 @@ def _async_authorized(headers: dict[str, str]) -> AiCliError | None:
 _ASYNC_SERVER: asyncio.Server | None = None
 
 
-async def _read_request_head(reader):
+async def _read_request_head(reader: asyncio.StreamReader) -> tuple[str, str, dict[str, str]] | None:
     """Return (method, path, headers) or None on EOF; raise AiCliError on junk."""
     request_line = await asyncio.wait_for(reader.readline(), timeout=10)
     if not request_line:
@@ -442,7 +444,7 @@ async def _read_request_head(reader):
     return parts[0].upper(), parts[1].split("?", 1)[0], headers
 
 
-async def _read_json_body(reader, headers) -> dict:
+async def _read_json_body(reader: asyncio.StreamReader, headers: dict[str, str]) -> dict[str, Any]:
     try:
         length = int(headers.get("content-length", "0"))
     except ValueError:
@@ -460,7 +462,7 @@ async def _read_json_body(reader, headers) -> dict:
     return data
 
 
-async def _async_generate(path: str, data: dict, writer) -> None:
+async def _async_generate(path: str, data: dict[str, Any], writer: asyncio.StreamWriter) -> None:
     if MODEL is None:
         err = _model_ready_error()
         _async_write(writer, err.http_status, {**err.to_dict(), "detail": STARTUP_ERROR})
@@ -493,7 +495,7 @@ async def _async_generate(path: str, data: dict, writer) -> None:
     _async_write(writer, 200, {"model": MODEL_ID, "generated_text": answer, "cached": False})
 
 
-async def _async_dispatch(method, path, headers, reader, writer) -> None:
+async def _async_dispatch(method: str, path: str, headers: dict[str, str], reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
     peer = writer.get_extra_info("peername") or ("unknown", 0)
     if not rate_limit_allows(str(peer[0])):
         _async_write(writer, 429, RateLimitError("rate limit exceeded").to_dict())
@@ -575,7 +577,7 @@ async def serve_async(host: str, port: int) -> asyncio.Server:
     return _ASYNC_SERVER
 
 
-def warmup(model, max_new_tokens: int = 1) -> None:
+def warmup(model: Any, max_new_tokens: int = 1) -> None:
     """Run a tiny generation so the first real request is fast."""
     try:
         with GENERATION_LOCK:
@@ -591,7 +593,7 @@ def warmup(model, max_new_tokens: int = 1) -> None:
 
 def load_model_async(model_id: str) -> None:
     """Load the model in a background thread so /health responds immediately."""
-    def worker():
+    def worker() -> None:
         global MODEL, STARTUP_ERROR
         try:
             MODEL = load_model(model_id)
@@ -624,8 +626,7 @@ def remove_pid() -> None:
         pass
 
 
-
-async def _async_entry(args) -> None:
+async def _async_entry(args: argparse.Namespace) -> None:
     if args.blocking_load:
         await load_model_asyncio(MODEL_ID)
     else:
@@ -638,7 +639,7 @@ async def _async_entry(args) -> None:
     await serve_async(args.host, args.port)
 
 
-def _run_async_mode(args) -> int:
+def _run_async_mode(args: argparse.Namespace) -> int:
     write_pid()
     print(f"AI server (async) listening at http://{args.host}:{args.port}", file=sys.stderr)
     try:
@@ -648,7 +649,6 @@ def _run_async_mode(args) -> int:
     finally:
         remove_pid()
     return 0
-
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -702,7 +702,7 @@ def main() -> int:
     print(f"AI server listening at http://{args.host}:{args.port}", file=sys.stderr)
     print("POST /generate | GET /health | GET /cache | POST /cache/clear", file=sys.stderr)
 
-    def handle_signal(signum, frame):
+    def handle_signal(signum: int, frame: Any) -> None:
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     for sig in (signal.SIGTERM, signal.SIGINT):

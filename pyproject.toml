@@ -46,3 +46,23 @@ py-modules = ["code_agent", "ai_engine", "ai_utils", "ai_server", "ai_client", "
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.mypy]
+# The whole tree is strict-clean (517 findings closed module by module);
+# CI enforces it via `mypy *.py` reading this config. Keep it at zero:
+# annotate new functions fully instead of adding ignores.
+strict = true
+ignore_missing_imports = true
+
+# distributed_ai is ratcheted module-by-module (673 strict findings at
+# first measurement, including possible real bugs such as await-not-async).
+# web_ui and __init__ are strict-enforced now; the remaining modules stay
+# out of the error gate until cleaned — extend the second list (and trim
+# the first) as each module passes strict.
+[[tool.mypy.overrides]]
+module = ["distributed_ai.*"]
+ignore_errors = true
+
+[[tool.mypy.overrides]]
+module = ["distributed_ai.web_ui", "distributed_ai.__init__"]
+ignore_errors = false
