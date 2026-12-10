@@ -165,8 +165,99 @@ async def health_async(timeout: float = 2.0) -> dict[str, Any] | None:
     return await asyncio.to_thread(health, timeout)
 
 
-async def generate_stream_async(payload: dict[str, Any]) -> AsyncIterator[str]:
-    """Async token stream: bridges the blocking generator via a queue."""
+def _async_http_error(status: int, detail: str) -> AiCliError:
+    """Map an aiohttp error response to AiCliError (mirrors _http_error_to_ai)."""
+    message: Any = detail
+    code: Any = ""
+    try:
+        payload: Any = json.loads(detail)
+    except ValueError:
+        payload = None
+    if isinstance(payload, dict):
+        message = payload.get("error", detail)
+        code = payload.get("code", "")
+    err = AiCliError(f"server error {status}: {str(message)[:300]}",
+                     http_status=status)
+    if isinstance(code, str) and code:
+        try:
+            err.code = ErrorCode(code)
+        except ValueError:
+            pass
+    return err
+
+
+def _token_from_stream_line(line: str) -> str | None:
+    """Parse one NDJSON stream line; raise AiCliError on an error line."""
+    stripped = line.strip()
+    if not stripped:
+        return None
+    try:
+        obj: Any = json.loads(stripped)
+    except ValueError:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    if "error" in obj:
+        err = AiCliError(str(obj["error"]))
+        code = obj.get("code")
+        if isinstance(code, str):
+            try:
+                err.code = ErrorCode(code)
+            except ValueError:
+                pass
+        raise err
+    token = obj.get("token")
+    return token if isinstance(token, str) and token else None
+
+
+async def _generate_stream_async_aiohttp(payload: dict[str, Any]) -> AsyncIterator[str]:
+    """Stream tokens from POST /generate/stream using native aiohttp."""
+    import aiohttp
+
+    url = f"{server_url()}/generate/stream"
+    async with aiohttp.ClientSession() as session:
+        async with session.post(url, json=payload, headers=_auth_headers(),
+                                timeout=aiohttp.ClientTimeout(total=TIMEOUT)) as resp:
+            if resp.status != 200:
+                raise _async_http_error(resp.status, await resp.text())
+            buffer = b""
+            async for chunk in resp.content:
+                buffer += chunk
+                while b"\n" in buffer:
+                    raw, buffer = buffer.split(b"\n", 1)
+                    token = _token_from_stream_line(raw.decode("utf-8", "ignore"))
+                    if token is not None:
+                        yield token
+            token = _token_from_stream_line(buffer.decode("utf-8", "ignore"))
+            if token is not None:
+                yield token
+
+
+async def _embeddings_async_aiohttp(texts: list[str]) -> list[list[float]]:
+    """Embed texts via POST /embeddings using native aiohttp."""
+    import aiohttp
+
+    url = f"{server_url()}/embeddings"
+    async with aiohttp.ClientSession() as session:
+        async with session.post(url, json={"texts": texts}, headers=_auth_headers(),
+                                timeout=aiohttp.ClientTimeout(total=TIMEOUT)) as resp:
+            if resp.status != 200:
+                raise _async_http_error(resp.status, await resp.text())
+            data = cast(dict[str, Any], await resp.json())
+    if "error" in data:
+        err = AiCliError(str(data["error"]))
+        code = data.get("code")
+        if isinstance(code, str):
+            try:
+                err.code = ErrorCode(code)
+            except ValueError:
+                pass
+        raise err
+    return cast(list[list[float]], data.get("embeddings", []))
+
+
+async def _generate_stream_async_thread(payload: dict[str, Any]) -> AsyncIterator[str]:
+    """Fallback token stream: bridges the blocking generator via a queue."""
     queue: asyncio.Queue[tuple[bool, Any]] = asyncio.Queue()
     loop = asyncio.get_running_loop()
 
@@ -188,8 +279,26 @@ async def generate_stream_async(payload: dict[str, Any]) -> AsyncIterator[str]:
         yield value
 
 
+async def generate_stream_async(payload: dict[str, Any]) -> AsyncIterator[str]:
+    """Async token stream: native aiohttp when available, else thread bridge."""
+    try:
+        import aiohttp
+    except ImportError:
+        async for token in _generate_stream_async_thread(payload):
+            yield token
+        return
+    _ = aiohttp
+    async for token in _generate_stream_async_aiohttp(payload):
+        yield token
+
+
 async def embeddings_async(texts: list[str]) -> list[list[float]]:
-    return await asyncio.to_thread(embeddings, texts)
+    try:
+        import aiohttp
+    except ImportError:
+        return await asyncio.to_thread(embeddings, texts)
+    _ = aiohttp
+    return await _embeddings_async_aiohttp(texts)
 
 
 def shutdown() -> bool:
