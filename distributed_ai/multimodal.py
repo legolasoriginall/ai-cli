@@ -135,52 +135,23 @@ class MediaProcessor:
             from PIL import Image
         except ImportError:
             raise ImportError("Pillow required for image processing: pip install Pillow")
-        
-        # Load image
-        if isinstance(source, str) and source.startswith(("http://", "https://")):
-            # Download from URL
-            async with aiohttp.ClientSession() as session:
-                async with session.get(source) as resp:
-                    data = await resp.read()
-            img = Image.open(io.BytesIO(data))
-            file_path = None
-        elif isinstance(source, (str, Path)):
-            file_path = str(source)
-            img = Image.open(file_path)
-        elif isinstance(source, bytes):
-            img = Image.open(io.BytesIO(source))
-            file_path = None
-        elif isinstance(source, BinaryIO):
-            img = Image.open(source)
-            file_path = None
-        else:
-            raise ValueError(f"Unsupported image source type: {type(source)}")
-        
+
+        img, file_path = await self._open_image_source(source, Image)
+
         # Get image info
         width, height = img.size
         format = img.format or "PNG"
         mode = img.mode
-        
-        # Resize if needed
-        if max_size:
-            img.thumbnail(max_size, Image.Resampling.LANCZOS)
-        
-        # Convert format if requested
-        if convert_format and format.upper() != convert_format.value.upper():
-            # Save to buffer and reload
-            buffer = io.BytesIO()
-            img.save(buffer, format=convert_format.value.upper())
-            buffer.seek(0)
-            img = Image.open(buffer)
-            format = convert_format.value.upper()
-        
+
+        img, format = self._prepare_image(img, format, max_size, convert_format, Image)
+
         # Save to cache if needed
         file_id = hashlib.sha256(f"{time.time()}{str(source)}".encode()).hexdigest()[:16]
         cache_path = self.cache_dir / f"{file_id}.{format.lower()}"
         img.save(cache_path, format=format)
-        
+
         file_size = cache_path.stat().st_size
-        
+
         return MediaFile(
             file_id=hashlib.sha256(f"{time.time()}{str(source)}".encode()).hexdigest()[:16],
             modality=ModalityType.IMAGE,
@@ -196,6 +167,54 @@ class MediaProcessor:
                 "mode": mode
             }
         )
+
+    @staticmethod
+    async def _open_image_source(
+        source: Union[str, bytes, Path, BinaryIO],
+        image_cls: Any
+    ) -> tuple[Any, str | None]:
+        # Load image
+        if isinstance(source, str) and source.startswith(("http://", "https://")):
+            # Download from URL
+            async with aiohttp.ClientSession() as session:
+                async with session.get(source) as resp:
+                    data = await resp.read()
+            img = image_cls.open(io.BytesIO(data))
+            file_path = None
+        elif isinstance(source, (str, Path)):
+            file_path = str(source)
+            img = image_cls.open(file_path)
+        elif isinstance(source, bytes):
+            img = image_cls.open(io.BytesIO(source))
+            file_path = None
+        elif isinstance(source, BinaryIO):
+            img = image_cls.open(source)
+            file_path = None
+        else:
+            raise ValueError(f"Unsupported image source type: {type(source)}")
+        return img, file_path
+
+    @staticmethod
+    def _prepare_image(
+        img: Any,
+        format: str,
+        max_size: tuple[int, int] | None,
+        convert_format: ImageFormat | None,
+        image_cls: Any
+    ) -> tuple[Any, str]:
+        # Resize if needed
+        if max_size:
+            img.thumbnail(max_size, image_cls.Resampling.LANCZOS)
+
+        # Convert format if requested
+        if convert_format and format.upper() != convert_format.value.upper():
+            # Save to buffer and reload
+            buffer = io.BytesIO()
+            img.save(buffer, format=convert_format.value.upper())
+            buffer.seek(0)
+            img = image_cls.open(buffer)
+            format = convert_format.value.upper()
+        return img, format
     
     async def load_audio(
         self,
@@ -208,7 +227,33 @@ class MediaProcessor:
             import librosa
         except ImportError:
             raise ImportError("librosa required for audio processing: pip install librosa")
-        
+
+        audio_data, sr, file_path = await self._load_audio_source(source, librosa, target_sr, mono)
+        audio_data, duration, channels = self._preprocess_audio(audio_data, sr, librosa, target_sr, mono)
+        file_id, cache_path, file_size = self._write_audio_cache(source, audio_data, target_sr)
+
+        return MediaFile(
+            file_id=file_id,
+            modality=ModalityType.AUDIO,
+            format="wav",
+            file_path=str(cache_path),
+            file_size=file_size,
+            mime_type="audio/wav",
+            duration_seconds=duration,
+            sample_rate=target_sr,
+            channels_audio=channels,
+            metadata={
+                "original_sr": sr if 'sr' in locals() else target_sr
+            }
+        )
+
+    @staticmethod
+    async def _load_audio_source(
+        source: Union[str, bytes, Path, BinaryIO],
+        librosa: Any,
+        target_sr: int,
+        mono: bool
+    ) -> tuple[Any, Any, str | None]:
         # Load audio
         if isinstance(source, str) and source.startswith(("http://", "https://")):
             async with aiohttp.ClientSession() as session:
@@ -224,41 +269,43 @@ class MediaProcessor:
             file_path = None
         else:
             raise ValueError(f"Unsupported audio source type: {type(source)}")
-        
+        return audio_data, sr, file_path
+
+    @staticmethod
+    def _preprocess_audio(
+        audio_data: Any,
+        sr: Any,
+        librosa: Any,
+        target_sr: int,
+        mono: bool
+    ) -> tuple[Any, float, int]:
         # Resample if needed
         if sr != target_sr:
             audio_data = librosa.resample(audio_data, orig_sr=sr, target_sr=target_sr)
-        
+
         # Convert to mono if requested
         if mono and audio_data.ndim > 1:
             audio_data = audio_data.mean(axis=0)
-        
+
         duration = len(audio_data) / target_sr
         channels = 1 if mono else (2 if audio_data.ndim > 1 else 1)
-        
+        return audio_data, duration, channels
+
+    def _write_audio_cache(
+        self,
+        source: Union[str, bytes, Path, BinaryIO],
+        audio_data: Any,
+        target_sr: int
+    ) -> tuple[str, Path, int]:
         # Save to cache
         file_id = hashlib.sha256(f"{time.time()}{str(source)}".encode()).hexdigest()[:16]
         cache_path = self.cache_dir / f"{file_id}.wav"
-        
+
         import soundfile as sf
         sf.write(cache_path, audio_data, target_sr)
-        
+
         file_size = cache_path.stat().st_size
-        
-        return MediaFile(
-            file_id=file_id,
-            modality=ModalityType.AUDIO,
-            format="wav",
-            file_path=str(cache_path),
-            file_size=file_size,
-            mime_type="audio/wav",
-            duration_seconds=duration,
-            sample_rate=target_sr,
-            channels_audio=channels,
-            metadata={
-                "original_sr": sr if 'sr' in locals() else target_sr
-            }
-        )
+        return file_id, cache_path, file_size
     
     async def load_video(
         self,
@@ -271,59 +318,25 @@ class MediaProcessor:
             import cv2
         except ImportError:
             raise ImportError("opencv-python required for video processing: pip install opencv-python")
-        
-        if isinstance(source, str) and source.startswith(("http://", "https://")):
-            # Download video
-            async with aiohttp.ClientSession() as session:
-                async with session.get(source) as resp:
-                    data = await resp.read()
-            
-            file_id = hashlib.sha256(f"{time.time()}{str(source)}".encode()).hexdigest()[:16]
-            temp_path = self.cache_dir / f"temp_{hashlib.sha256(source.encode()).hexdigest()[:16]}.mp4"
-            async with aiofiles.open(temp_path, "wb") as f:
-                await f.write(data)
-            source = temp_path
-        
+
+        source, file_id = await self._download_video_if_url(source)
         cap = cv2.VideoCapture(str(source))
-        
+
         if not cap.isOpened():
             raise ValueError(f"Could not open video: {source}")
-        
+
         fps = cap.get(cv2.CAP_PROP_FPS)
         frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         duration = frame_count / fps if fps > 0 else 0
-        
-        # Extract frames
-        frames = []
-        frame_interval = max(1, int(fps / target_fps)) if fps > 0 else 30
-        
-        for i in range(0, min(frame_count, max_frames * frame_interval), frame_interval):
-            cap.set(cv2.CAP_PROP_POS_FRAMES, i)
-            ret, frame = cap.read()
-            if not ret:
-                break
-            
-            # Convert BGR to RGB
-            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            frames.append(frame_rgb)
-        
+
+        frames = self._extract_video_frames(cap, cv2, frame_count, fps, max_frames, target_fps)
+
         cap.release()
-        
-        # Save frames as individual images
-        file_id = hashlib.sha256(f"{time.time()}{str(source)}".encode()).hexdigest()[:16]
-        frames_dir = self.cache_dir / f"video_{file_id}_frames"
-        frames_dir.mkdir(parents=True, exist_ok=True)
-        
-        frame_paths = []
-        for i, frame in enumerate(frames):
-            frame_path = frames_dir / f"frame_{i:04d}.jpg"
-            cv2.imwrite(str(frame_path), cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
-            frame_paths.append(str(frame_path))
-        
-        file_size = sum(Path(p).stat().st_size for p in frame_paths)
-        
+
+        file_id, frame_paths, file_size = self._save_video_frames(source, frames, cv2)
+
         return MediaFile(
             file_id=file_id,
             modality=ModalityType.VIDEO,
@@ -342,6 +355,68 @@ class MediaProcessor:
                 "original_fps": fps
             }
         )
+
+    async def _download_video_if_url(
+        self,
+        source: Union[str, Path]
+    ) -> tuple[Union[str, Path], str | None]:
+        file_id: str | None = None
+        if isinstance(source, str) and source.startswith(("http://", "https://")):
+            # Download video
+            async with aiohttp.ClientSession() as session:
+                async with session.get(source) as resp:
+                    data = await resp.read()
+
+            file_id = hashlib.sha256(f"{time.time()}{str(source)}".encode()).hexdigest()[:16]
+            temp_path = self.cache_dir / f"temp_{hashlib.sha256(source.encode()).hexdigest()[:16]}.mp4"
+            async with aiofiles.open(temp_path, "wb") as f:
+                await f.write(data)
+            source = temp_path
+        return source, file_id
+
+    @staticmethod
+    def _extract_video_frames(
+        cap: Any,
+        cv2: Any,
+        frame_count: int,
+        fps: float,
+        max_frames: int,
+        target_fps: float
+    ) -> list[Any]:
+        # Extract frames
+        frames: list[Any] = []
+        frame_interval = max(1, int(fps / target_fps)) if fps > 0 else 30
+
+        for i in range(0, min(frame_count, max_frames * frame_interval), frame_interval):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, i)
+            ret, frame = cap.read()
+            if not ret:
+                break
+
+            # Convert BGR to RGB
+            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            frames.append(frame_rgb)
+        return frames
+
+    def _save_video_frames(
+        self,
+        source: Union[str, Path],
+        frames: list[Any],
+        cv2: Any
+    ) -> tuple[str, list[str], int]:
+        # Save frames as individual images
+        file_id = hashlib.sha256(f"{time.time()}{str(source)}".encode()).hexdigest()[:16]
+        frames_dir = self.cache_dir / f"video_{file_id}_frames"
+        frames_dir.mkdir(parents=True, exist_ok=True)
+
+        frame_paths: list[str] = []
+        for i, frame in enumerate(frames):
+            frame_path = frames_dir / f"frame_{i:04d}.jpg"
+            cv2.imwrite(str(frame_path), cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
+            frame_paths.append(str(frame_path))
+
+        file_size = sum(Path(p).stat().st_size for p in frame_paths)
+        return file_id, frame_paths, file_size
 
 
 class MultiModalInferenceEngine:
@@ -386,30 +461,9 @@ class MultiModalInferenceEngine:
             MultiModalResult with generated text and any generated media
         """
         start_time = time.time()
-        
-        # Process all media inputs
-        processed_images = []
-        processed_audio = []
-        processed_videos = []
-        
-        # Process images
-        for img in input_data.images:
-            media_file = await self._process_image(img)
-            if media_file:
-                processed_images.append(media_file)
-        
-        # Process audio
-        for aud in input_data.audio:
-            media_file = await self._process_audio(aud)
-            if media_file:
-                processed_audio.append(media_file)
-        
-        # Process videos
-        for vid in input_data.videos:
-            media_file = await self._process_video(vid)
-            if media_file:
-                processed_videos.append(media_file)
-        
+
+        processed_images, processed_audio, processed_videos = await self._process_media_inputs(input_data)
+
         # Build prompt for model
         prompt = self._build_prompt(
             input_data.text,
@@ -417,7 +471,7 @@ class MultiModalInferenceEngine:
             processed_audio,
             processed_videos
         )
-        
+
         # Run inference (placeholder - would use actual model)
         generated_text = await self._generate_text(
             prompt,
@@ -425,9 +479,49 @@ class MultiModalInferenceEngine:
             temperature=temperature,
             top_p=0.9
         )
-        
+
         latency_ms = (time.time() - start_time) * 1000
-        
+
+        return self._build_infer_result(
+            generated_text, latency_ms, processed_images, processed_audio, processed_videos
+        )
+
+    async def _process_media_inputs(
+        self,
+        input_data: MultiModalInput
+    ) -> tuple[list[MediaFile], list[MediaFile], list[MediaFile]]:
+        # Process all media inputs
+        processed_images: list[MediaFile] = []
+        processed_audio: list[MediaFile] = []
+        processed_videos: list[MediaFile] = []
+
+        # Process images
+        for img in input_data.images:
+            media_file = await self._process_image(img)
+            if media_file:
+                processed_images.append(media_file)
+
+        # Process audio
+        for aud in input_data.audio:
+            media_file = await self._process_audio(aud)
+            if media_file:
+                processed_audio.append(media_file)
+
+        # Process videos
+        for vid in input_data.videos:
+            media_file = await self._process_video(vid)
+            if media_file:
+                processed_videos.append(media_file)
+        return processed_images, processed_audio, processed_videos
+
+    @staticmethod
+    def _build_infer_result(
+        generated_text: str,
+        latency_ms: float,
+        processed_images: list[MediaFile],
+        processed_audio: list[MediaFile],
+        processed_videos: list[MediaFile]
+    ) -> MultiModalResult:
         return MultiModalResult(
             text=generated_text,
             tokens=len(generated_text.split()),
