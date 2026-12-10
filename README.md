@@ -35,7 +35,10 @@ ai --execute --dry-run "نمایش مصرف دیسک /var"
 ابزارها: `read`، `list`، `grep` (جستجوی regex درونپروژه)، `bash`، `batch`، `webfetch`، `websearch`، `session_search`، `mcp`، `discover_tools`، `bg`، `jobs`، `write`، `edit`، `multiedit`، `todo`. هر تغییر فایل قبل از نوشتن
 backup میگیرد (`ai recover <path>`). دستورات خطرناک قبل از اجرا تأیید میخواهند
 (`/yes` آنها را تأیید خودکار میکند). مسیرهای خارج از پوشهٔ پروژه نیاز به
-`ai grant <path> [read|write]` دارند.
+`ai grant <path> [read|write]` دارند. بلوک‌های JSON ساخت‌یافته هم در کنار
+بلوک‌های fenced قدیمی پذیرفته می‌شوند؛ مثلاً `{"tool": "read", "path": "x.py"}`
+(برای `write` فیلد `content`، برای `edit` فیلدهای `old`/`new` و برای `bash`
+فیلد `command`).
 
 دستورات داخلی: `/help`، `/model <id>`، `/provider <name>`، `/cwd <path>`،
 `/yes`، `/grant <path>`، `/diff`، `/compact`، `/skills [name]`، `/memory [query|add text]`، `/short`، `/clear`، `/resume <name>`، `/exit`.
@@ -514,6 +517,24 @@ ai cache clear
 `ai serve` سرور را بلافاصله بالا می‌آورد و مدل را در پس‌زمینه لود می‌کند؛ `/health` تا آماده
 شدن مدل وضعیت `loading` برمی‌گرداند. `ai chat/agent/linux` خودشان در صورت نبود سرور آن را
 استارت می‌زنند.
+
+مسیرهای HTTP سرور: `POST /generate`، `POST /generate/batch` (حداکثر ۳۲ prompt)،
+`POST /generate/stream` و `POST /embeddings`. استریم توکنی خروجی را به‌صورت NDJSON
+برمی‌گرداند — خط‌های `{"token": ...}` و در پایان `{"done": true}` — و embeddingها
+بردارهای L2-نرمال‌شده می‌دهند (حداکثر ۲۵۶ متن در هر درخواست):
+
+```bash
+curl -N -H "Authorization: Bearer $(cat ~/.cache/ai-cli/server.token)" -H 'Content-Type: application/json' -d '{"prompt":"سلام"}' http://127.0.0.1:8787/generate/stream
+curl -H "Authorization: Bearer $(cat ~/.cache/ai-cli/server.token)" -H 'Content-Type: application/json' -d '{"texts":["متن اول","متن دوم"]}' http://127.0.0.1:8787/embeddings
+```
+
+```python
+from ai_client import generate_stream, embeddings  # نسخه‌های async: generate_stream_async / embeddings_async
+
+for tok in generate_stream({"prompt": "سلام"}):
+    print(tok, end="")
+vectors = embeddings(["متن اول", "متن دوم"])  # -> {"embeddings": [[...]], "count": 2} از سرور
+```
 
 ### تنظیمات پایدار
 

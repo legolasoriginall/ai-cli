@@ -49,7 +49,23 @@ if TYPE_CHECKING:
 CODE_SYSTEM = """You are an AI coding assistant working inside a terminal project.
 Answer briefly and use tools when you need to inspect or change files.
 
-A tool call is a fenced block whose language tag is the tool name:
+A tool call is a fenced block whose language tag is the tool name,
+or a ```json block with a structured payload:
+```json
+{"tool": "read", "path": "relative/path/to/file.py"}
+```
+```json
+{"tool": "write", "path": "x.py", "content": "print('hi')"}
+```
+```json
+{"tool": "edit", "path": "x.py", "old": "foo", "new": "bar"}
+```
+```json
+{"tool": "bash", "command": "python3 -m pytest -q"}
+```
+```json
+{"tool": "grep", "pattern": "TODO", "path": "src"}
+```
 ```read
 relative/path/to/file.py
 ```
@@ -329,6 +345,105 @@ class Emitter:
             self.output(json.dumps({"events": self.events}, ensure_ascii=False))
 
 
+def _json_tool_body(kind: str, payload: dict[str, Any]) -> str | None:
+    """Map a structured JSON tool payload to the legacy text body format.
+
+    Returns None when the payload cannot be mapped to a known tool
+    body (the block then stays prose, like an unrecognised fence).
+    A nested ``args`` object merges over top-level fields (its keys win),
+    so payloads split between the two levels still map to one body.
+    """
+    nested = payload.get("args")
+    args: dict[str, Any] = (
+        {**payload, **nested} if isinstance(nested, dict) else payload
+    )
+
+    def _str(*keys: str) -> str:
+        for key in keys:
+            value = args.get(key)
+            if isinstance(value, str) and value:
+                return value
+        return ""
+
+    if kind == "write":
+        path = _str("path", "file", "target")
+        return f"{path}\n---\n{_str('content', 'text', 'body')}" if path else None
+    if kind == "edit":
+        path, old = _str("path", "file", "target"), _str("old", "old_text", "find")
+        return f"{path}\n---\n{old}\n---\n{_str('new', 'new_text', 'replace')}" if path and old else None
+    if kind in ("apply_patch", "multiedit"):
+        return _str("patch", "diff", "content", "body") or None
+    if kind == "mcp":
+        server = _str("server")
+        tool = _str("tool_name") or (_str("name") if _str("name") != kind else "")
+        if not server or not tool:
+            return None
+        arguments = args.get("arguments", args.get("args", {}))
+        return f"{server} {tool} {json.dumps(arguments)}"
+    if kind == "batch":
+        commands = args.get("commands")
+        if isinstance(commands, list) and all(isinstance(c, str) for c in commands):
+            return "\n".join(commands)
+        return _str("command", "cmd", "text", "body") or None
+    if kind in ("bash", "bg"):
+        return _str("command", "cmd", "text", "body") or None
+    if kind == "grep":
+        pattern = _str("pattern", "query", "regex", "text")
+        if not pattern:
+            return None
+        path = _str("path", "target", "dir")
+        return f"{pattern}\n---\n{path}" if path else pattern
+    return _json_tool_body_rest(kind, args, _str)
+
+
+def _json_tool_body_rest(
+    kind: str, args: dict[str, Any], _str: Callable[..., str]
+) -> str | None:
+    """Second half of _json_tool_body: the remaining tool kinds."""
+    if kind == "schedule":
+        direct = _str("command", "text", "body")
+        if direct:
+            return direct
+        action = _str("action")
+        if action == "create":
+            return f"create {args.get('minutes', '')} {_str('prompt')}"
+        if action == "cancel":
+            return f"cancel {_str('id', 'job_id')}"
+        return "list" if action == "list" else None
+    if kind == "todo":
+        items = args.get("items") or args.get("steps")
+        if isinstance(items, list) and all(isinstance(i, str) for i in items):
+            return "\n".join(items)
+        return _str("text", "body", "todo")
+    if kind in ("read", "list"):
+        return _str("path", "target", "file", "dir")
+    if kind == "webfetch":
+        return _str("url", "target") or None
+    if kind in ("websearch", "session_search"):
+        return _str("query", "q", "text") or None
+    if kind in ("jobs", "discover_tools"):
+        return _str("filter", "text", "body")
+    return _str("body", "text", "input", "command") or None
+
+
+def _json_tool_call(body: str) -> ToolCall | None:
+    """Parse a ```json tool-call block; None if not a known tool call."""
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    kind_value = payload.get("tool", payload.get("name"))
+    if not isinstance(kind_value, str) or kind_value.lower() not in TOOL_KINDS:
+        return None
+    kind = kind_value.lower()
+    converted = _json_tool_body(kind, payload)
+    if converted is None:
+        return None
+    return ToolCall(kind, converted)
+
+
 def parse_tool_calls(text: str) -> tuple[str, list[ToolCall]]:
     """Split model text into prose and recognised tool blocks."""
     calls: list[ToolCall] = []
@@ -339,6 +454,12 @@ def parse_tool_calls(text: str) -> tuple[str, list[ToolCall]]:
         kind = match.group(1).lower()
         if kind in TOOL_KINDS:
             calls.append(ToolCall(kind, match.group(2).strip("\n")))
+        elif kind == "json":
+            call = _json_tool_call(match.group(2))
+            if call is not None:
+                calls.append(call)
+            else:
+                prose.append(match.group(0))
         else:
             prose.append(match.group(0))
         pos = match.end()

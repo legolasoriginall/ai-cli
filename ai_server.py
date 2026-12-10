@@ -23,6 +23,8 @@ Endpoints:
   POST /cache/clear  -> clear the response cache
   POST /generate     -> {"prompt": ..., "max_new_tokens": ..., ...}
   POST /generate/batch -> {"prompts": [...], ...} (max 32)
+  POST /generate/stream -> NDJSON token stream: {"token": ...} lines, then {"done": true}
+  POST /embeddings   -> {"texts": [...]} returns L2-normalized vectors
   POST /shutdown     -> stop the server
 """
 
@@ -37,10 +39,10 @@ import time
 from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import server_auth
-from ai_engine import DEFAULT_MODEL, DEFAULT_TEMPERATURE, generate_reply, load_model
+from ai_engine import DEFAULT_MODEL, DEFAULT_TEMPERATURE, embed_texts, generate_reply, load_model
 from ai_utils import extract_bash_command
 from cache_utils import LRUCache, TokenCache
 from errors import (
@@ -279,6 +281,14 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_batch_generate(data)
             return
 
+        if self.path == "/generate/stream":
+            self._handle_stream_generate(data)
+            return
+
+        if self.path == "/embeddings":
+            self._handle_embeddings(data)
+            return
+
         if self.path != "/generate":
             self._send_error(NotFoundError("not found"))
             return
@@ -331,12 +341,94 @@ class Handler(BaseHTTPRequestHandler):
             "results": results,
         })
 
+    def _send_stream_headers(self) -> None:
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _send_stream_line(self, payload: dict[str, Any]) -> None:
+        body = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+        try:
+            self.wfile.write(body)
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _handle_stream_generate(self, data: dict[str, Any]) -> None:
+        """Stream generation as NDJSON: {"token": ...} lines, then a done line.
+
+        Failures before generation use the normal JSON error shape (they
+        happen in do_POST before this runs); a failure mid-generation is
+        reported as a final {"error": ..., "code": ...} line because the
+        200 headers are already sent. command_only streams the extracted
+        command as a single chunk (see _generate_one).
+        """
+        key = make_cache_key(data)
+        cached = CACHE.get(key)
+        self._send_stream_headers()
+        if cached is not None:
+            self._send_stream_line({"token": cached})
+            self._send_stream_line({"done": True, "cached": True, "model": MODEL_ID})
+            return
+
+        def _cb(token: str) -> None:
+            self._send_stream_line({"token": token})
+
+        try:
+            answer = _generate_one(MODEL, data, stream=_cb)
+        except Exception as exc:  # noqa: BLE001
+            classified = classify(exc)
+            self._send_stream_line({"error": classified.message, "code": classified.code.value})
+            return
+        CACHE.set(key, answer)
+        self._send_stream_line({"done": True, "cached": False, "model": MODEL_ID})
+
+    def _handle_embeddings(self, data: dict[str, Any]) -> None:
+        texts, err = _validate_embedding_texts(data)
+        if err is not None:
+            self._send_error(err)
+            return
+        try:
+            vectors = _embed_texts_locked(MODEL, texts)
+        except Exception as exc:  # noqa: BLE001
+            classified = classify(exc)
+            self._send_error(GenerationError(
+                f"embeddings failed: {classified.message}",
+                context={"cause_code": classified.code.value}))
+            return
+        self._send(200, {"model": MODEL_ID, "embeddings": vectors, "count": len(vectors)})
+
 
 def _generate_one(model: Any, data: dict[str, Any], *, max_new_tokens: int = 150,
-                  temperature: float = DEFAULT_TEMPERATURE, top_p: float = 0.95) -> str:
-    """One generation under the lock, with command extraction. Raises on failure."""
+                  temperature: float = DEFAULT_TEMPERATURE, top_p: float = 0.95,
+                  stream: Callable[[str], None] | None = None) -> str:
+    """One generation under the lock, with command extraction. Raises on failure.
+
+    With ``stream``, chunks are reported as produced; for
+    ``command_only`` the extracted command is reported as a single
+    chunk after generation (raw model text is never streamed).
+    """
     with GENERATION_LOCK:
-        answer = generate_reply(
+        if data.get("command_only"):
+            answer = generate_reply(
+                model,
+                data.get("prompt", ""),
+                system=data.get("system", ""),
+                history=data.get("history", ""),
+                max_new_tokens=_safe_int(data.get("max_new_tokens", max_new_tokens), max_new_tokens),
+                temperature=_safe_float(data.get("temperature", temperature), temperature),
+                top_p=_safe_float(data.get("top_p", top_p), top_p),
+                command_only=True,
+            )
+            answer = extract_bash_command(answer)
+            if stream is not None:
+                stream(answer)
+            return answer
+        return generate_reply(
             model,
             data.get("prompt", ""),
             system=data.get("system", ""),
@@ -344,11 +436,28 @@ def _generate_one(model: Any, data: dict[str, Any], *, max_new_tokens: int = 150
             max_new_tokens=_safe_int(data.get("max_new_tokens", max_new_tokens), max_new_tokens),
             temperature=_safe_float(data.get("temperature", temperature), temperature),
             top_p=_safe_float(data.get("top_p", top_p), top_p),
-            command_only=bool(data.get("command_only")),
+            command_only=False,
+            stream=stream,
         )
-    if data.get("command_only"):
-        answer = extract_bash_command(answer)
-    return answer
+
+
+def _validate_embedding_texts(data: dict[str, Any]) -> tuple[list[str], AiCliError | None]:
+    """Validate an /embeddings payload. Returns (texts, None) or ([], error)."""
+    texts = data.get("texts")
+    if not isinstance(texts, list) or not texts:
+        return [], BadRequestError("texts must be a non-empty list of strings")
+    if len(texts) > 256:
+        return [], BadRequestError("maximum 256 texts per embeddings request",
+                                   context={"max": 256, "got": len(texts)})
+    if not all(isinstance(t, str) for t in texts):
+        return [], BadRequestError("every text must be a string")
+    return texts, None
+
+
+def _embed_texts_locked(model: Any, texts: list[str]) -> list[list[float]]:
+    """Embed under the generation lock (single model instance)."""
+    with GENERATION_LOCK:
+        return embed_texts(model, texts)
 
 
 def generate_batch(model: Any, prompts: list[dict[str, Any]], max_new_tokens: int, temperature: float, top_p: float) -> list[dict[str, Any]]:
@@ -462,6 +571,55 @@ async def _read_json_body(reader: asyncio.StreamReader, headers: dict[str, str])
     return data
 
 
+def _async_write_stream_headers(writer: asyncio.StreamWriter) -> None:
+    writer.write(
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson; charset=utf-8\r\n"
+        b"Cache-Control: no-cache\r\nConnection: close\r\n\r\n")
+
+
+def _async_write_line(writer: asyncio.StreamWriter, payload: dict[str, Any]) -> None:
+    writer.write((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+
+
+async def _async_stream_generate(model: Any, data: dict[str, Any], writer: asyncio.StreamWriter) -> None:
+    """Async NDJSON streaming mirror of Handler._handle_stream_generate."""
+    key = make_cache_key(data)
+    cached = CACHE.get(key)
+    _async_write_stream_headers(writer)
+    if cached is not None:
+        _async_write_line(writer, {"token": cached})
+        _async_write_line(writer, {"done": True, "cached": True, "model": MODEL_ID})
+        await writer.drain()
+        return
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[str | None] = asyncio.Queue()
+
+    def _cb(token: str) -> None:
+        loop.call_soon_threadsafe(queue.put_nowait, token)
+
+    async def _run() -> str:
+        return await asyncio.to_thread(_generate_one, model, data, stream=_cb)
+
+    task = asyncio.ensure_future(_run())
+    task.add_done_callback(lambda _t: loop.call_soon_threadsafe(queue.put_nowait, None))
+    try:
+        while True:
+            token = await queue.get()
+            if token is None:
+                break
+            _async_write_line(writer, {"token": token})
+            await writer.drain()
+        answer = task.result()
+    except Exception as exc:  # noqa: BLE001
+        classified = classify(exc)
+        _async_write_line(writer, {"error": classified.message, "code": classified.code.value})
+        await writer.drain()
+        return
+    CACHE.set(key, answer)
+    _async_write_line(writer, {"done": True, "cached": False, "model": MODEL_ID})
+    await writer.drain()
+
+
 async def _async_generate(path: str, data: dict[str, Any], writer: asyncio.StreamWriter) -> None:
     if MODEL is None:
         err = _model_ready_error()
@@ -493,6 +651,25 @@ async def _async_generate(path: str, data: dict[str, Any], writer: asyncio.Strea
         return
     CACHE.set(key, answer)
     _async_write(writer, 200, {"model": MODEL_ID, "generated_text": answer, "cached": False})
+
+
+async def _async_embeddings(data: dict[str, Any], writer: asyncio.StreamWriter) -> None:
+    if MODEL is None:
+        err = _model_ready_error()
+        _async_write(writer, err.http_status, {**err.to_dict(), "detail": STARTUP_ERROR})
+        return
+    texts, emb_err = _validate_embedding_texts(data)
+    if emb_err is not None:
+        _async_write(writer, emb_err.http_status, emb_err.to_dict())
+        return
+    try:
+        vectors = await asyncio.to_thread(_embed_texts_locked, MODEL, texts)
+    except Exception as exc:  # noqa: BLE001
+        classified = classify(exc)
+        _async_write(writer, 500, GenerationError(
+            f"embeddings failed: {classified.message}").to_dict())
+        return
+    _async_write(writer, 200, {"model": MODEL_ID, "embeddings": vectors, "count": len(vectors)})
 
 
 async def _async_dispatch(method: str, path: str, headers: dict[str, str], reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -527,6 +704,14 @@ async def _async_dispatch(method: str, path: str, headers: dict[str, str], reade
         _async_write(writer, 200, {"status": "cache cleared"})
     elif method == "POST" and path in ("/generate", "/generate/batch"):
         await _async_generate(path, data, writer)
+    elif method == "POST" and path == "/generate/stream":
+        if MODEL is None:
+            err = _model_ready_error()
+            _async_write(writer, err.http_status, {**err.to_dict(), "detail": STARTUP_ERROR})
+        else:
+            await _async_stream_generate(MODEL, data, writer)
+    elif method == "POST" and path == "/embeddings":
+        await _async_embeddings(data, writer)
     else:
         _async_write(writer, 404, NotFoundError("not found").to_dict())
 

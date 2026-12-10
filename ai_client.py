@@ -3,8 +3,10 @@
 import asyncio
 import json
 import os
+import threading
 import urllib.error
 import urllib.request
+from collections.abc import AsyncIterator, Iterator
 from typing import Any, cast
 
 import server_auth
@@ -59,6 +61,25 @@ def is_ready(timeout: float = 2.0) -> bool:
     return data is not None and data.get("status") == "ok"
 
 
+def _http_error_to_ai(exc: urllib.error.HTTPError) -> AiCliError:
+    """Map an HTTP error response to a structured AiCliError."""
+    detail = exc.read().decode("utf-8", "ignore")
+    try:
+        payload = json.loads(detail)
+        message = payload.get("error", detail)
+        code = payload.get("code", "")
+    except ValueError:
+        message, code = detail, ""
+    err = AiCliError(f"server error {exc.code}: {str(message)[:300]}",
+                     http_status=exc.code)
+    if code:
+        try:
+            err.code = ErrorCode(code)
+        except ValueError:
+            pass
+    return err
+
+
 def generate(payload: dict[str, Any]) -> str:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     request = _request("/generate", data=body, method="POST")
@@ -66,21 +87,7 @@ def generate(payload: dict[str, Any]) -> str:
         with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "ignore")
-        try:
-            payload = json.loads(detail)
-            message = payload.get("error", detail)
-            code = payload.get("code", "")
-        except ValueError:
-            message, code = detail, ""
-        err = AiCliError(f"server error {exc.code}: {str(message)[:300]}",
-                         http_status=exc.code)
-        if code:
-            try:
-                err.code = ErrorCode(code)
-            except ValueError:
-                pass
-        raise err from None
+        raise _http_error_to_ai(exc) from None
     if "error" in data and data.get("generated_text") is None and "status" not in data:
         # A 200 body with only error text: keep the historical RuntimeError
         # surface for non-structured servers, structured when a code exists.
@@ -90,6 +97,65 @@ def generate(payload: dict[str, Any]) -> str:
     return cast(str, data.get("generated_text", ""))
 
 
+def generate_stream(payload: dict[str, Any]) -> Iterator[str]:
+    """Yield text chunks from POST /generate/stream (NDJSON).
+
+    Chunks arrive as the model produces them. HTTP-level failures
+    (before streaming starts) raise AiCliError via _http_error_to_ai;
+    a mid-stream server error line also raises AiCliError.
+    """
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = _request("/generate/stream", data=body, method="POST")
+    try:
+        resp = urllib.request.urlopen(request, timeout=TIMEOUT)
+    except urllib.error.HTTPError as exc:
+        raise _http_error_to_ai(exc) from None
+    with resp:
+        for raw in resp:
+            line = raw.decode("utf-8", "ignore").strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            if "error" in obj:
+                err = AiCliError(str(obj["error"]))
+                code = obj.get("code")
+                if isinstance(code, str):
+                    try:
+                        err.code = ErrorCode(code)
+                    except ValueError:
+                        pass
+                raise err
+            token = obj.get("token")
+            if isinstance(token, str) and token:
+                yield token
+
+
+def embeddings(texts: list[str]) -> list[list[float]]:
+    """Embed texts via POST /embeddings. Returns L2-normalized vectors."""
+    body = json.dumps({"texts": texts}, ensure_ascii=False).encode("utf-8")
+    request = _request("/embeddings", data=body, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise _http_error_to_ai(exc) from None
+    if "error" in data:
+        err = AiCliError(str(data["error"]))
+        code = data.get("code")
+        if isinstance(code, str):
+            try:
+                err.code = ErrorCode(code)
+            except ValueError:
+                pass
+        raise err
+    return cast(list[list[float]], data.get("embeddings", []))
+
+
 async def generate_async(payload: dict[str, Any]) -> str:
     """Async wrapper: the blocking HTTP call runs in a worker thread."""
     return await asyncio.to_thread(generate, payload)
@@ -97,6 +163,33 @@ async def generate_async(payload: dict[str, Any]) -> str:
 
 async def health_async(timeout: float = 2.0) -> dict[str, Any] | None:
     return await asyncio.to_thread(health, timeout)
+
+
+async def generate_stream_async(payload: dict[str, Any]) -> AsyncIterator[str]:
+    """Async token stream: bridges the blocking generator via a queue."""
+    queue: asyncio.Queue[tuple[bool, Any]] = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+
+    def _run() -> None:
+        try:
+            for tok in generate_stream(payload):
+                loop.call_soon_threadsafe(queue.put_nowait, (True, tok))
+            loop.call_soon_threadsafe(queue.put_nowait, (True, None))
+        except BaseException as exc:  # noqa: BLE001 - forwarded to the consumer
+            loop.call_soon_threadsafe(queue.put_nowait, (False, exc))
+
+    threading.Thread(target=_run, daemon=True).start()
+    while True:
+        ok, value = await queue.get()
+        if not ok:
+            raise value
+        if value is None:
+            return
+        yield value
+
+
+async def embeddings_async(texts: list[str]) -> list[list[float]]:
+    return await asyncio.to_thread(embeddings, texts)
 
 
 def shutdown() -> bool:

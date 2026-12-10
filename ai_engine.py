@@ -261,6 +261,38 @@ def generate_reply(
     return extract_bash_command(text) if command_only else text
 
 
+def embed_texts(model: Any, texts: list[str]) -> list[list[float]]:
+    """Embed texts with a loaded model. Returns L2-normalized vectors.
+
+    Prefers an explicit ``embeddings``/``encode`` method on the model
+    (used by pipeline/remote wrappers and tests); otherwise runs the
+    HF forward pass and mean-pools the last hidden state over the
+    attention mask.
+    """
+    encode = getattr(model, "embeddings", None) or getattr(model, "encode", None)
+    if callable(encode):
+        vectors = encode(texts)
+        return [[float(x) for x in vector] for vector in vectors]
+    tokenizer = getattr(model, "tokenizer", None)
+    base = getattr(model, "model", None)
+    if tokenizer is None or base is None:
+        raise RuntimeError(
+            "model does not support embeddings (no encode method or HF tokenizer/model pair)")
+    import torch
+
+    with torch.no_grad():
+        encoded = tokenizer(
+            texts, padding=True, truncation=True,
+            return_tensors="pt", return_attention_mask=True,
+        )
+        hidden = base(**encoded).last_hidden_state
+        mask = encoded["attention_mask"].unsqueeze(-1).to(hidden.dtype)
+        summed = (hidden * mask).sum(dim=1)
+        counts = mask.sum(dim=1).clamp(min=1e-9)
+        vectors = torch.nn.functional.normalize(summed / counts, p=2, dim=1)
+    return [[float(x) for x in row] for row in vectors.tolist()]
+
+
 # ---------------------------------------------------------------------------
 # Compatibility helpers (older modules and tests import these)
 # ---------------------------------------------------------------------------

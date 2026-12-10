@@ -139,7 +139,7 @@ class P2PNetwork:
         for addr in self.bootstrap_nodes:
             asyncio.create_task(self._connect_ws(addr))
 
-    async def _ws_handler(self, websocket: Any, path: Any) -> None:
+    async def _ws_handler(self, websocket: Any) -> None:
         """Handle incoming WebSocket connections"""
         try:
             async for message in websocket:

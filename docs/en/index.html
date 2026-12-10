@@ -94,7 +94,7 @@ ai --execute --dry-run <span class="s">"show disk usage of /var"</span></code></
   <span class="k">Bash</span>(python3 -m pytest -q tests/test_wifi_pentest.py)
 
   <span class="c">...model summary based on real output</span></code></pre>
-      <p class="note">Every edit is backed up before it is written. Dangerous commands ask for confirmation.</p>
+      <p class="note">Every edit is backed up before it is written. Dangerous commands ask for confirmation. Structured JSON tool blocks (e.g. <code class="inline">{"tool": "read", "path": "x.py"}</code>) are also accepted alongside the legacy fenced blocks.</p>
     </div>
   </section>
 
@@ -188,7 +188,7 @@ ai doctor</code></pre>
       </div>
       <div>
         <h3 style="margin:0 0 .3rem;color:var(--accent)">Engine</h3>
-        <p class="lead" style="margin:0">Local model, local HTTP server, response cache, rate limiting and structured errors.</p>
+        <p class="lead" style="margin:0">Local model, local HTTP server, response cache, rate limiting and structured errors. The server also offers an NDJSON token stream at <code class="inline">POST /generate/stream</code> (<code class="inline">{"token": ...}</code> lines, then <code class="inline">{"done": true}</code>) and L2-normalized embeddings at <code class="inline">POST /embeddings</code> (<code class="inline">{"texts": [...]}</code> body, max 256 texts).</p>
       </div>
       <div>
         <h3 style="margin:0 0 .3rem;color:var(--accent)">Agent</h3>
