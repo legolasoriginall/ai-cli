@@ -175,6 +175,40 @@ def _safe_float(value: Any, default: float) -> float:
 SEMANTIC_CACHE_ENABLED = os.environ.get("AI_SEMANTIC_CACHE", "").lower() in ("1", "true", "yes")
 SEMANTIC_CACHE_THRESHOLD = _safe_float(os.environ.get("AI_SEMANTIC_THRESHOLD"), 0.99)
 SEMANTIC_CACHE = LRUCache[str, tuple[list[float], str]](128)
+# Semantic-cache observability: a lookup counts as a hit only when it
+# returns a stored answer, and as a miss only when embedding succeeded
+# but nothing cleared the threshold. Disabled/empty/embed-failure
+# lookups count as neither.
+_SEMANTIC_STATS_LOCK = threading.Lock()
+_semantic_hits = 0
+_semantic_misses = 0
+
+
+def _record_semantic_hit() -> None:
+    global _semantic_hits
+    with _SEMANTIC_STATS_LOCK:
+        _semantic_hits += 1
+
+
+def _record_semantic_miss() -> None:
+    global _semantic_misses
+    with _SEMANTIC_STATS_LOCK:
+        _semantic_misses += 1
+
+
+def _cache_stats_payload() -> dict[str, Any]:
+    """Exact-cache stats plus semantic-cache and embedding-cache sections."""
+    with _SEMANTIC_STATS_LOCK:
+        hits, misses = _semantic_hits, _semantic_misses
+    payload: dict[str, Any] = dict(CACHE.stats())
+    payload["semantic"] = {
+        "enabled": SEMANTIC_CACHE_ENABLED,
+        "hits": hits,
+        "misses": misses,
+        "size": len(SEMANTIC_CACHE),
+    }
+    payload["embeddings"] = EMBED_CACHE.stats()
+    return payload
 
 
 def make_cache_key(data: dict[str, Any]) -> str:
@@ -259,8 +293,7 @@ class Handler(BaseHTTPRequestHandler):
                 payload["code"] = _model_ready_error().code.value
             self._send(200 if ready else 503, payload)
         elif self.path == "/cache":
-            stats = CACHE.stats()
-            self._send(200, stats)
+            self._send(200, _cache_stats_payload())
         else:
             self._send_error(NotFoundError("not found"))
 
@@ -551,7 +584,9 @@ def _semantic_lookup(model: Any, data: dict[str, Any]) -> str | None:
             best_similarity = similarity
             best_answer = stored_answer
     if best_answer is not None and best_similarity >= SEMANTIC_CACHE_THRESHOLD:
+        _record_semantic_hit()
         return best_answer
+    _record_semantic_miss()
     return None
 
 
@@ -863,7 +898,7 @@ async def _async_dispatch(method: str, path: str, headers: dict[str, str], reade
             payload["code"] = _model_ready_error().code.value
         _async_write(writer, 200 if ready else 503, payload)
     elif method == "GET" and path == "/cache":
-        _async_write(writer, 200, CACHE.stats())
+        _async_write(writer, 200, _cache_stats_payload())
     elif method == "POST" and path == "/shutdown":
         _async_write(writer, 200, {"status": "shutting down"})
         if _ASYNC_SERVER is not None:

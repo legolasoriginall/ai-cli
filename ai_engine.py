@@ -17,11 +17,13 @@ Design notes
 """
 
 import argparse
+import hashlib
 import json
 import os
 import queue
 import re
 import sys
+import threading
 import time
 from collections.abc import Callable
 from threading import Thread
@@ -76,6 +78,11 @@ class LocalModel:
         self.model = model
         self.tokenizer = tokenizer
         self.pipe = pipe
+        # Bounded render cache: identical message lists (common in REPL/server
+        # loops re-sending fixed system+history prefixes) skip re-running the
+        # chat template. Keyed by a digest of the serialized messages.
+        self._render_cache: dict[str, str] = {}
+        self._render_cache_lock = threading.Lock()
         if tokenizer is not None and model is not None:
             if tokenizer.pad_token_id is None:
                 tokenizer.pad_token = tokenizer.eos_token
@@ -84,6 +91,21 @@ class LocalModel:
 
     # -- prompting ---------------------------------------------------------
     def render(self, messages: list[dict[str, Any]]) -> str:
+        key = hashlib.sha256(
+            json.dumps(messages, sort_keys=True, default=str).encode()
+        ).hexdigest()
+        with self._render_cache_lock:
+            cached = self._render_cache.get(key)
+        if cached is not None:
+            return cached
+        rendered = self._render_uncached(messages)
+        with self._render_cache_lock:
+            if len(self._render_cache) >= 32:
+                self._render_cache.pop(next(iter(self._render_cache)))
+            self._render_cache[key] = rendered
+        return rendered
+
+    def _render_uncached(self, messages: list[dict[str, Any]]) -> str:
         if self.tokenizer is None:
             return messages_to_text(messages)
         if getattr(self.tokenizer, "chat_template", None):
