@@ -604,6 +604,21 @@ ai usage                     # آمار موفقیت/شکست هر provider
 ai test                      # اجرای تست‌های همراه پروژه
 ```
 
+### Kilo Code (زیرماژول `kilocode/`)
+
+مخزن رسمی [Kilo Code](https://github.com/Kilo-Org/kilocode) به‌صورت git submodule
+روی شاخهٔ `v2` (خط توسعهٔ فعال آپ‌استریم؛ `main` دیگر فیچر جدید نمی‌پذیرد) با یک
+commit مشخص پین شده و کنار ai-cli زندگی می‌کند — ابزار مکمل است، وابستگی ai-cli نیست:
+
+```bash
+git submodule update --init --depth 1 kilocode   # دریافت نخستین (~۲۰۰MB درخت)
+git submodule update --remote kilocode           # جابه‌جایی پین به تازه‌ترین v2
+cd kilocode && bun install                       # توسعه/اجرای خود Kilo Code
+```
+
+کد Kilo Code جزو wheel پایتون، تست‌ها و گیت‌های ai-cli نیست (مثل `llmfit/` از اسکن
+`scripts/review_gate.py` مستثناست و CI آن را دریافت نمی‌کند). لایسنس آپ‌استریم: MIT.
+
 ### پیش از ویرایش‌های خطرناک
 
 ```bash

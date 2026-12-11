@@ -1,0 +1,4 @@
+[submodule "kilocode"]
+	path = kilocode
+	url = https://github.com/Kilo-Org/kilocode.git
+	branch = v2
