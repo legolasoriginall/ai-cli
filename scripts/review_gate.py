@@ -44,7 +44,6 @@ GRANDFATHERED_LONG_FUNCTIONS = {
     # is the MCP/plugin dispatch blocks, which are candidates for the next pass.
     "autopilot.py::run_autopilot": 313,
     "recover_full_test.py::recover_full_test": 288,
-    "ai_helper.py::main": 184,
     "autopilot.py::_dangerous_form": 99,
     "recover_ci_summary.py::main": 99,
     "recover.py::recover": 94,
