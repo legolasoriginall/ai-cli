@@ -122,6 +122,22 @@
 - **WiFi** (`wifi_pentest.py`): passive only, scope-gated
 - **SSRF protection**: URL validation, no redirects, metadata blocking
 
+### Vendored / companion projects
+- **`llmfit/`**: vendored snapshot of the upstream llmfit Rust CLI + Python
+  wrapper (files copied in-tree). Not part of the Python wheel.
+- **`kilocode/`**: the official [Kilo Code](https://github.com/Kilo-Org/kilocode)
+  repository as a **git submodule**, pinned to a commit on its `v2` branch
+  (upstream's active development line; `main` no longer takes new features).
+  It is a companion codebase, not a dependency of ai-cli: it is excluded from
+  the wheel (`py-modules` lists modules explicitly), from pytest/mypy scope,
+  and from `scripts/review_gate.py` (`SKIP_DIRS`, same as `llmfit/`). CI does
+  not fetch it. Fetch or update it explicitly:
+
+  ```sh
+  git submodule update --init --depth 1 kilocode   # first fetch (~200 MB tree)
+  git submodule update --remote kilocode           # move pin to latest v2
+  ```
+
 ## Data Flow
 
 ```

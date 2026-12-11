@@ -31,7 +31,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # Directories that are not source: build output, vendored upstream, VCS.
-SKIP_DIRS = {"build", "dist", "llmfit", ".git", "__pycache__", ".pytest_cache", ".codebuddy"}
+SKIP_DIRS = {"build", "dist", "llmfit", "kilocode", ".git", "__pycache__", ".pytest_cache", ".codebuddy"}
 
 # --- 1. Function length -----------------------------------------------------
 # CODE_REVIEW.md §3.4 asks for ~50 lines. These already exceed it and predate the
