@@ -653,6 +653,10 @@ ai perms
 | `AI_PYTHON` / `AI_ENGINE` | مفسر و مسیر موتور (توسط `install.sh` تنظیم می‌شود) |
 | `AI_KB_PATH` | مسیر ایندکس آفلاین `ai kb` (پیشفرض `~/.local/share/ai-cli/help_index.json`) |
 | `AI_SERVER_PORT` / `AI_SERVER_URL` | پورت/آدرس سرور محلی |
+| `AI_SERVER_TOKEN` | توکن احراز هویت سرور (خالی = هر کسی مجاز است) |
+| `AI_RATE_LIMIT_ENABLED` | فعال/غیرفعال کردن محدودیت نرخ (پیش‌فرض `1` = فعال) |
+| `AI_RATE_LIMIT_WINDOW` | بازه زمانی س.window (ثانیه، پیش‌فرض `60`) |
+| `AI_RATE_LIMIT_MAX_REQUESTS` | حداکثر درخواست در هر بازه (پیش‌فرض `10`) |
 | `AI_MODEL`, `AI_PROVIDER`, `AI_TEMPERATURE`, `AI_TOP_P`, `AI_MAX_TOKENS`, `AI_SYSTEM`, `AI_LANGUAGE` | پیش‌فرض‌ها |
 | `AI_DTYPE` | `float32` (پیش‌فرض) یا `bfloat16` (فقط با سخت‌افزار پشتیبان) |
 | `AI_CACHE_SIZE` | اندازه‌ی کش پاسخ در سرور (پیش‌فرض ۱۲۸) |

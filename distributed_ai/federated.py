@@ -5,6 +5,11 @@ Enables collaborative model training across nodes without sharing raw data.
 Implements FedAvg, FedProx, and secure aggregation protocols.
 """
 
+# Annotations must stay lazy: this module imports fine without torch (the
+# annotations below reference torch.Tensor/nn.Module, which would otherwise
+# be evaluated at class/def time and crash when torch is set to None).
+from __future__ import annotations
+
 import asyncio
 import logging
 import secrets
