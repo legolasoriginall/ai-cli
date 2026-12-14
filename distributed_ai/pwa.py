@@ -11,7 +11,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from aiohttp import web
-import hashlib
 
 logger = logging.getLogger(__name__)
 
@@ -379,7 +378,7 @@ console.log('[SW] Service worker loaded');
 
     def generate_offline_page(self) -> str:
         """Generate offline fallback page"""
-        return f"""
+        return """
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -554,10 +553,6 @@ class PWAServer:
     async def subscribe_push(self, request: web.Request) -> web.Response:
         """Subscribe to push notifications"""
         try:
-            data = await request.json()
-            subscription = data.get('subscription')
-            user_id = data.get('user_id')
-            
             # Store subscription in database
             # await db.push_subscriptions.insert({user_id, subscription})
             
@@ -568,9 +563,6 @@ class PWAServer:
     async def unsubscribe_push(self, request: web.Request) -> web.Response:
         """Unsubscribe from push notifications"""
         try:
-            data = await request.json()
-            endpoint = data.get('endpoint')
-            
             # Remove subscription from database
             # await db.push_subscriptions.delete({endpoint})
             
@@ -583,9 +575,6 @@ class PWAServer:
         try:
             data = await request.json()
             user_ids = data.get('user_ids', [])
-            title = data.get('title', 'Distributed AI')
-            body = data.get('body', '')
-            data_payload = data.get('data', {})
             
             # Send via Web Push protocol
             # This would use pywebpush or similar

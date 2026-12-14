@@ -16,13 +16,11 @@ from typing import TYPE_CHECKING, Any, Callable
 if TYPE_CHECKING:
     from .network import P2PNetwork
 from collections import defaultdict
-import hashlib
-import json
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.utils.data import DataLoader, TensorDataset
+from torch.utils.data import DataLoader
 
 logger = logging.getLogger(__name__)
 
@@ -227,9 +225,6 @@ class FederatedServer:
         # In real implementation, send via network to client
         # For now, simulate local training
         
-        # Get client info
-        client_info = self.client_registry.get(client_id, {})
-        
         # Simulate local training
         # In real implementation, this would be done on the client
         await asyncio.sleep(0.1)  # Simulate training time
@@ -298,7 +293,6 @@ class FederatedServer:
 
     async def _uniform_average_aggregation(self, updates: list[ClientUpdate]) -> dict[str, torch.Tensor]:
         """Simple uniform average"""
-        n = len(updates)
         aggregated = {}
         
         for name in updates[0].model_delta:
@@ -683,7 +677,6 @@ def compute_gradient_diversity(updates: list[ClientUpdate]) -> float:
     diversities = []
     for i in range(len(updates)):
         for j in range(i + 1, len(updates)):
-            sim = 0
             count = 0
             for name in updates[i].model_delta:
                 if name in updates[j].model_delta:

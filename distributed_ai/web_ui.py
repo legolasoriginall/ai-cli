@@ -14,7 +14,7 @@ from .network import P2PNetwork
 from .sharding import ModelRegistry
 
 
-@web.middleware
+@web.middleware  # type: ignore[untyped-decorator]
 async def _cors_middleware(request: web.Request,
                            handler: Callable[[web.Request], Awaitable[web.StreamResponse]]) -> web.StreamResponse:
     """Allow browser pages on other origins (e.g. the GitHub Pages chat

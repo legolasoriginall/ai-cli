@@ -1,13 +1,14 @@
 """Tests for ai_server module."""
 import contextlib
 import threading
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 
 class TestMakeCacheKey:
-    def test_make_cache_key_consistent(self):
+    def test_make_cache_key_consistent(self) -> None:
         import ai_server
         
         data1 = {"prompt": "hello", "max_new_tokens": 100, "temperature": 0.7}
@@ -21,7 +22,7 @@ class TestMakeCacheKey:
         assert key1 == key2
         assert key1 != key3
 
-    def test_make_cache_key_ignores_extra_fields(self):
+    def test_make_cache_key_ignores_extra_fields(self) -> None:
         import ai_server
         
         data1 = {"prompt": "hello", "max_new_tokens": 100, "temperature": 0.7, "extra": "ignored"}
@@ -34,7 +35,7 @@ class TestMakeCacheKey:
 
 
 class TestRequestHandler:
-    def setup_method(self):
+    def setup_method(self) -> None:
         import ai_server
         ai_server.MODEL = MagicMock()
         ai_server.MODEL_ID = "test-model"
@@ -49,27 +50,27 @@ class TestRequestHandler:
         ai_server._INFLIGHT = {}
         ai_server._INFLIGHT_LOCK = threading.Lock()
 
-    def _make_handler(self, path, method="GET", body=b""):
+    def _make_handler(self, path: str, method: str = "GET", body: bytes = b"") -> Any:
         import io
 
         import ai_server
         
         handler = ai_server.Handler.__new__(ai_server.Handler)
         handler.path = path
-        handler.headers = {"Host": "127.0.0.1", "Content-Length": str(len(body))} if body else {"Host": "127.0.0.1"}
+        handler.headers = cast(Any, {"Host": "127.0.0.1", "Content-Length": str(len(body))} if body else {"Host": "127.0.0.1"})
         handler.rfile = io.BytesIO(body)
         handler.wfile = io.BytesIO()
         handler.client_address = ("127.0.0.1", 12345)
         handler.command = method
         return handler
 
-    def _mock_handler(self, handler, *patches):
+    def _mock_handler(self, handler: Any, *patches: Any) -> Any:
         """Context manager for multiple patches."""
         return contextlib.ExitStack().enter_context(
             contextlib.nested(*patches)
         ) if False else contextlib.ExitStack()  # placeholder
 
-    def test_health_endpoint(self):
+    def test_health_endpoint(self) -> None:
         handler = self._make_handler("/health")
         
         with contextlib.ExitStack() as stack:
@@ -80,7 +81,7 @@ class TestRequestHandler:
         
         mock_send.assert_called_with(200)
 
-    def test_generate_endpoint_basic(self):
+    def test_generate_endpoint_basic(self) -> None:
         handler = self._make_handler("/generate", "POST", b'{"prompt": "hello", "stream": false}')
         
         with contextlib.ExitStack() as stack:
@@ -92,7 +93,7 @@ class TestRequestHandler:
         
         mock_send.assert_called_with(200)
 
-    def test_generate_stream_endpoint(self):
+    def test_generate_stream_endpoint(self) -> None:
         handler = self._make_handler("/generate/stream", "POST", b'{"prompt": "hello", "stream": true}')
         
         mock_streamer = MagicMock()
@@ -107,7 +108,7 @@ class TestRequestHandler:
         
         mock_send.assert_called_with(200)
 
-    def test_embeddings_endpoint(self):
+    def test_embeddings_endpoint(self) -> None:
         handler = self._make_handler("/embeddings", "POST", b'{"texts": ["hello", "world"]}')
         
         with contextlib.ExitStack() as stack:
@@ -119,7 +120,7 @@ class TestRequestHandler:
         
         mock_send.assert_called_with(200)
 
-    def test_cache_endpoint(self):
+    def test_cache_endpoint(self) -> None:
         handler = self._make_handler("/cache")
         
         with contextlib.ExitStack() as stack:
@@ -131,7 +132,7 @@ class TestRequestHandler:
         
         mock_send.assert_called_with(200)
 
-    def test_404_endpoint(self):
+    def test_404_endpoint(self) -> None:
         handler = self._make_handler("/unknown")
         
         with contextlib.ExitStack() as stack:
@@ -144,7 +145,7 @@ class TestRequestHandler:
 
 
 class TestRequestCoalescing:
-    def test_coalescing_same_prompt(self):
+    def test_coalescing_same_prompt(self) -> None:
         import ai_server
         
         ai_server._INFLIGHT = {}

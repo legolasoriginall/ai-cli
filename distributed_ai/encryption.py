@@ -178,6 +178,8 @@ class ModelEncryptor:
         key_info = self.key_manager.get_key(key_id)
         if not key_info or key_info.algorithm != "AES-256-GCM":
             raise ValueError(f"Invalid or missing AES key: {key_id}")
+        if key_info.private_key is None:
+            raise ValueError(f"Missing private key: {key_id}")
 
         aesgcm = AESGCM(key_info.private_key)
         nonce = secrets.token_bytes(12)  # 96-bit nonce for AES-GCM
@@ -200,6 +202,8 @@ class ModelEncryptor:
         key_info = self.key_manager.get_key(encrypted.key_id)
         if not key_info or key_info.algorithm != "AES-256-GCM":
             raise ValueError(f"Invalid or missing AES key: {encrypted.key_id}")
+        if key_info.private_key is None:
+            raise ValueError(f"Missing private key: {encrypted.key_id}")
 
         aesgcm = AESGCM(key_info.private_key)
         plaintext = aesgcm.decrypt(encrypted.nonce, encrypted.ciphertext, None)
@@ -211,8 +215,10 @@ class ModelEncryptor:
         key_info = self.key_manager.get_key(key_id)
         if not key_info or key_info.algorithm != "RSA-OAEP":
             raise ValueError(f"Invalid or missing RSA key: {key_id}")
+        if key_info.public_key is None:
+            raise ValueError(f"Missing public key: {key_id}")
 
-        public_key = serialization.load_pem_public_key(key_info.public_key)
+        public_key = cast("rsa.RSAPublicKey", serialization.load_pem_public_key(key_info.public_key))
         
         # Encrypt with RSA-OAEP
         ciphertext = public_key.encrypt(
@@ -236,10 +242,12 @@ class ModelEncryptor:
         key_info = self.key_manager.get_key(encrypted.key_id)
         if not key_info or key_info.algorithm != "RSA-OAEP":
             raise ValueError(f"Invalid or missing RSA key: {encrypted.key_id}")
+        if key_info.private_key is None:
+            raise ValueError(f"Missing private key: {encrypted.key_id}")
 
-        private_key = serialization.load_pem_private_key(
-            key_info.private_key,
-            password=None
+        private_key = cast(
+            "rsa.RSAPrivateKey",
+            serialization.load_pem_private_key(key_info.private_key, password=None),
         )
 
         plaintext = private_key.decrypt(
@@ -275,9 +283,10 @@ class SecureInferenceChannel:
         self.peer_public_keys[peer_id] = peer_public_key
         
         # Derive shared key
-        private_key = X25519PrivateKey.from_private_bytes(
-            self.key_manager.keys[self.local_key_id].private_key
-        )
+        local_private = self.key_manager.keys[self.local_key_id].private_key
+        if local_private is None:
+            raise ValueError("Missing local private key")
+        private_key = X25519PrivateKey.from_private_bytes(local_private)
         shared_key = self.key_manager.derive_shared_key(private_key, self.peer_public_keys[peer_id])
         self.shared_keys[peer_id] = shared_key
 

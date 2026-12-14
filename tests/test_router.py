@@ -1,16 +1,16 @@
 """Tests for router module."""
+import os
 import sys
 import tempfile
-import os
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
 # Import the router module
 import router
 
 
 class TestRouter:
-    def test_record_and_usage_stats(self):
+    def test_record_and_usage_stats(self) -> None:
         # Use a temp file for testing
         with tempfile.TemporaryDirectory() as tmpdir:
             test_file = Path(tmpdir) / "usage.json"
@@ -28,7 +28,7 @@ class TestRouter:
                 assert stats["opencode"]["fail"] == 0
                 assert stats["opencode"]["calls"] == 1
 
-    def test_auto_order_default(self):
+    def test_auto_order_default(self) -> None:
         # When free_ai discovery fails, returns default
         mock_free_ai = MagicMock()
         mock_free_ai.discover_order.side_effect = ImportError("no module")
@@ -36,12 +36,12 @@ class TestRouter:
             order = router._auto_order(router.DEFAULT_ORDER)
             assert order == router.DEFAULT_ORDER
 
-    def test_auto_order_offline(self):
+    def test_auto_order_offline(self) -> None:
         with patch.dict(os.environ, {"AI_OFFLINE": "1"}):
             order = router._auto_order(router.DEFAULT_ORDER)
             assert order == router.DEFAULT_ORDER
 
-    def test_auto_order_with_discovery(self):
+    def test_auto_order_with_discovery(self) -> None:
         # Mock free_ai to return discovered order
         mock_free_ai = MagicMock()
         mock_free_ai.discover_order.return_value = ["blockrun", "opencode"]
@@ -49,7 +49,7 @@ class TestRouter:
             order = router._auto_order(router.DEFAULT_ORDER)
             assert order == ("local", "blockrun", "opencode")
 
-    def test_route_result_structure(self):
+    def test_route_result_structure(self) -> None:
         # Test that route returns correct structure
         with patch('router._generate_local', return_value="test answer"):
             result = router.route("test prompt", order=("local",))
@@ -59,7 +59,7 @@ class TestRouter:
             assert result["provider"] == "local"
             assert result["answer"] == "test answer"
 
-    def test_route_empty_response(self):
+    def test_route_empty_response(self) -> None:
         with patch('router._generate_local', return_value="   "):
             result = router.route("test prompt", order=("local",))
             assert result["answer"] == ""
@@ -70,7 +70,7 @@ class TestRouter:
 class TestRouterFileLocking:
     """Test that file locking prevents race conditions."""
     
-    def test_concurrent_writes(self):
+    def test_concurrent_writes(self) -> None:
         """Simulate concurrent writes to usage.json."""
         with tempfile.TemporaryDirectory() as tmpdir:
             test_file = Path(tmpdir) / "usage.json"
@@ -78,7 +78,7 @@ class TestRouterFileLocking:
                 import threading
                 import time
                 
-                def write_stats(provider, count):
+                def write_stats(provider: str, count: int) -> None:
                     for _ in range(count):
                         router._record(provider, True)
                         time.sleep(0.001)

@@ -544,7 +544,6 @@ def instrument_sync(observability: ObservabilityManager, operation_name: str | N
     def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
         @wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
-            name = operation_name or f"{func.__module__}.{func.__name__}"
             # For sync functions, we can't use async context manager
             # Just record metrics
             start = time.time()
@@ -563,7 +562,7 @@ def instrument_sync(observability: ObservabilityManager, operation_name: str | N
                     {"function": func.__name__, "status": "success"}
                 )
                 return result
-            except Exception as e:
+            except Exception:
                 observability.record_metric(
                     f"{func.__name__}.total",
                     1,
