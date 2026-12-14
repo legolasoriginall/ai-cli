@@ -5,10 +5,13 @@ This module replaces the complex bash logic in the `ai` launcher with clean Pyth
 The bash wrapper becomes a thin shim that calls `ai_launcher.main()`.
 """
 
+import logging
 import os
 import sys
 from pathlib import Path
 from typing import Any
+
+LOGGER = logging.getLogger(__name__)
 
 VERSION = "6.2.0"
 
@@ -236,7 +239,7 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
         parser.print_help()
         sys.exit(0)
     if args.version:
-        print(f"ai {VERSION}")
+        LOGGER.info("ai %s", VERSION)
         sys.exit(0)
 
     # Determine mode
