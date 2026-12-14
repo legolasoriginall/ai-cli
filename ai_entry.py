@@ -3,10 +3,13 @@
 Delegates to the bundled bash launcher so behaviour stays identical to
 ``./ai`` while giving ``pip``/``uv`` a callable to install.
 """
+import logging
 import os
 import subprocess
 import sys
 from pathlib import Path
+
+LOGGER = logging.getLogger(__name__)
 
 
 def main() -> int:
@@ -19,7 +22,7 @@ def main() -> int:
                 launcher = Path(candidate)
                 break
     if not launcher.is_file():
-        print("ai launcher not found", file=sys.stderr)
+        LOGGER.error("ai launcher not found")
         return 2
     return subprocess.call([str(launcher), *sys.argv[1:]])
 
