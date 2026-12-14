@@ -16,6 +16,11 @@ Design notes
   output stays parseable.
 """
 
+from ai_utils import (
+    command_only_messages,
+    extract_bash_command,
+    history_messages,
+)
 import argparse
 import hashlib
 import json
@@ -31,11 +36,6 @@ from typing import Any, cast
 
 LOGGER = logging.getLogger(__name__)
 
-from ai_utils import (
-    command_only_messages,
-    extract_bash_command,
-    history_messages,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -125,7 +125,7 @@ class LocalModel:
 
     # -- generation --------------------------------------------------------
     def prepare(
-        self, messages: list[dict[str, Any]], max_new_tokens: int, temperature: float, top_p: float, streamer: Any = None
+        self, messages: list[dict[str, Any]], max_new_tokens: int, temperature: float, top_p: float, streamer: Any = None  # noqa: E501
     ) -> tuple[Any, dict[str, Any]]:
         prompt = self.render(messages)
         kwargs: dict[str, Any] = {
@@ -330,7 +330,7 @@ def embed_texts(model: Any, texts: list[str]) -> list[list[float]]:
 
 def make_streamer(tokenizer: Any) -> Any:
     """Create a streamer compatible with both transformers 4.x and 5.x.
-    
+
     Lazy import to avoid transformers import at module level.
     """
     from transformers import TextIteratorStreamer

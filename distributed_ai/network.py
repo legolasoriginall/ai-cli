@@ -207,5 +207,3 @@ class P2PNetwork:
         if self._ws_server:
             self._ws_server.close()
             await self._ws_server.wait_closed()
-
-

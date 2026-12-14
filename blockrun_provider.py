@@ -65,7 +65,7 @@ def is_available(timeout: float = 5.0) -> bool:
     """BlockRun needs no key; just check network reachability cheaply."""
     try:
         req = urllib.request.Request(API_URL, method="POST",
-                                     data=b'{"model":"nvidia/nemotron-3.5-lightning","messages":[{"role":"user","content":"hi"}]}',
+                                     data=b'{"model":"nvidia/nemotron-3.5-lightning","messages":[{"role":"user","content":"hi"}]}',  # noqa: E501
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout):
             return True

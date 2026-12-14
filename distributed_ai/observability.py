@@ -81,7 +81,7 @@ class MetricsCollector:
     """
     Collects and exports metrics in Prometheus format.
     """
-    
+
     def __init__(self, service_name: str = "distributed-ai"):
         self.service_name = service_name
         self.metrics: dict[str, list[Metric]] = defaultdict(list)
@@ -91,7 +91,7 @@ class MetricsCollector:
         self.summaries: dict[str, list[float]] = defaultdict(list)
         self._lock = threading.Lock()
         self._start_time = time.time()
-        
+
         # Default metrics
         self._init_default_metrics()
 
@@ -147,21 +147,21 @@ class MetricsCollector:
         """Get all metrics in Prometheus format"""
         with self._lock:
             lines = []
-            
+
             # Counters
             for key, value in self.counters.items():
                 name, labels = self._parse_key(key)
                 labels_str = self._format_labels(self._parse_labels(key))
                 lines.append(f"# TYPE {name} counter")
                 lines.append(f"{name}{labels_str} {value}")
-            
+
             # Gauges
             for key, value in self.gauges.items():
                 name, labels = self._parse_key(key)
                 labels_str = self._format_labels(self._parse_labels(key))
                 lines.append(f"# TYPE {name} gauge")
                 lines.append(f"{name}{labels_str} {value}")
-            
+
             # Histograms
             for key, values in self.histograms.items():
                 if not values:
@@ -179,7 +179,7 @@ class MetricsCollector:
                     le_labels = f'{labels_str[:-1]},le="{le}"}}' if labels_str != "{}" else f'{{le="{le}"}}'
                     lines.append(f"{name}_bucket{le_labels} {count_le}")
                 lines.append(f'{name}_bucket{labels_str[:-1]},le="+Inf"}} {count}')
-            
+
             # Summaries
             for key, values in self.summaries.items():
                 if not values:
@@ -191,7 +191,7 @@ class MetricsCollector:
                 lines.append(f"# TYPE {name} summary")
                 lines.append(f"{name}_count{labels_str} {count}")
                 lines.append(f"{name}_sum{labels_str} {sum_val}")
-            
+
             return {"metrics": "\n".join(lines), "content_type": "text/plain; version=0.0.4"}
 
     def _parse_key(self, key: str) -> tuple[str, dict[str, str]]:
@@ -225,13 +225,13 @@ class StructuredLogger:
     """
     Structured JSON logger with context support.
     """
-    
+
     def __init__(self, name: str, level: LogLevel = LogLevel.INFO):
         self.logger = logging.getLogger(name)
         self.logger.setLevel(getattr(logging, level.value.upper()))
         self.context: dict[str, Any] = {}
         self._setup_handler()
-    
+
     def _setup_handler(self) -> None:
         """Setup JSON formatter"""
         handler = logging.StreamHandler()
@@ -242,31 +242,31 @@ class StructuredLogger:
         )
         handler.setFormatter(formatter)
         self.logger.handlers = [handler]
-    
+
     def bind(self, **context: Any) -> "StructuredLogger":
         """Create new logger with additional context"""
         new_logger = StructuredLogger(self.logger.name)
         new_logger.logger = self.logger
         new_logger.context = {**self.context, **context}
         return new_logger
-    
+
     def _log(self, level: LogLevel, message: str, **kwargs: Any) -> None:
         context = {**self.context, **kwargs}
         extra = {"context": json.dumps(context, default=str)}
         getattr(self.logger, level.value)(message, extra=extra)
-    
+
     def debug(self, message: str, **kwargs: Any) -> None:
         self._log(LogLevel.DEBUG, message, **kwargs)
-    
+
     def info(self, message: str, **kwargs: Any) -> None:
         self._log(LogLevel.INFO, message, **kwargs)
-    
+
     def warning(self, message: str, **kwargs: Any) -> None:
         self._log(LogLevel.WARNING, message, **kwargs)
-    
+
     def error(self, message: str, **kwargs: Any) -> None:
         self._log(LogLevel.ERROR, message, **kwargs)
-    
+
     def critical(self, message: str, **kwargs: Any) -> None:
         self._log(LogLevel.CRITICAL, message, **kwargs)
 
@@ -275,19 +275,19 @@ class Tracer:
     """
     Distributed tracer for request tracing.
     """
-    
+
     def __init__(self, service_name: str):
         self.service_name = service_name
         self.spans: dict[str, TraceSpan] = {}
         self._lock = threading.Lock()
-    
+
     @asynccontextmanager
-    async def trace(self, operation_name: str, parent_span_id: str | None = None, 
+    async def trace(self, operation_name: str, parent_span_id: str | None = None,
                     tags: dict[str, str] | None = None) -> AsyncGenerator[TraceSpan, None]:
         """Create a new trace span"""
         trace_id = str(uuid.uuid4())[:16]
         span_id = str(uuid.uuid4())[:16]
-        
+
         span = TraceSpan(
             trace_id=trace_id,
             span_id=span_id,
@@ -296,10 +296,10 @@ class Tracer:
             start_time=time.time(),
             tags=tags or {}
         )
-        
+
         with self._lock:
             self.spans[span_id] = span
-        
+
         try:
             yield span
             span.status = "ok"
@@ -316,15 +316,15 @@ class Tracer:
                     sorted_spans = sorted(self.spans.items(), key=lambda x: x[1].start_time)
                     for k, _ in sorted_spans[:len(self.spans) - 8000]:
                         del self.spans[k]
-    
+
     def get_span(self, span_id: str) -> TraceSpan | None:
         with self._lock:
             return self.spans.get(span_id)
-    
+
     def get_trace(self, trace_id: str) -> list[TraceSpan]:
         with self._lock:
             return [s for s in self.spans.values() if s.trace_id == trace_id]
-    
+
     def export_traces(self) -> list[dict[str, Any]]:
         """Export traces in JSON format"""
         with self._lock:
@@ -349,22 +349,22 @@ class HealthChecker:
     """
     Health check manager for service health monitoring.
     """
-    
+
     def __init__(self, service_name: str):
         self.service_name = service_name
         self.checks: dict[str, Callable[..., Any]] = {}
         self.results: dict[str, HealthCheck] = {}
         self._lock = threading.Lock()
-    
+
     def register_check(self, name: str, check_fn: Callable[[], HealthCheck]) -> None:
         """Register a health check"""
         with self._lock:
             self.checks[name] = check_fn
-    
+
     async def run_checks(self) -> dict[str, HealthCheck]:
         """Run all registered health checks"""
         results: dict[str, HealthCheck] = {}
-        
+
         for name, check_fn in self.checks.items():
             start = time.time()
             try:
@@ -372,17 +372,17 @@ class HealthChecker:
                     result = await check_fn()
                 else:
                     result = check_fn()
-                
+
                 if not isinstance(result, HealthCheck):
                     result = HealthCheck(
                         name=name,
                         status="healthy" if result else "unhealthy",
                         message="Check passed" if result else "Check failed"
                     )
-                
+
                 result.latency_ms = (time.time() - start) * 1000
                 results[name] = result
-                
+
             except Exception as e:
                 results[name] = HealthCheck(
                     name=name,
@@ -390,25 +390,25 @@ class HealthChecker:
                     message=str(e),
                     latency_ms=(time.time() - start) * 1000
                 )
-        
+
         with self._lock:
             self.results = results
-        
+
         return results
-    
+
     def get_overall_status(self) -> str:
         """Get overall service health status"""
         with self._lock:
             if not self.results:
                 return "unknown"
-            
+
             statuses = [r.status for r in self.results.values()]
             if "unhealthy" in statuses:
                 return "unhealthy"
             elif "degraded" in statuses:
                 return "degraded"
             return "healthy"
-    
+
     def get_all_results(self) -> dict[str, HealthCheck]:
         with self._lock:
             return dict(self.results)
@@ -418,7 +418,7 @@ class ObservabilityManager:
     """
     Central observability manager combining metrics, logging, tracing, and health checks.
     """
-    
+
     def __init__(self, service_name: str):
         self.service_name = service_name
         self.metrics = MetricsCollector(service_name)
@@ -426,7 +426,7 @@ class ObservabilityManager:
         self.tracer = Tracer(service_name)
         self.health = HealthChecker(service_name)
         self._setup_default_health_checks()
-    
+
     def _setup_default_health_checks(self) -> None:
         """Setup default health checks"""
         self.health.register_check("liveness", lambda: HealthCheck(
@@ -434,9 +434,9 @@ class ObservabilityManager:
             status="healthy",
             message="Service is alive"
         ))
-        
+
         self.health.register_check("readiness", self._readiness_check)
-    
+
     def _readiness_check(self) -> HealthCheck:
         """Check if service is ready to serve traffic"""
         # Override in subclasses to add actual readiness logic
@@ -445,26 +445,26 @@ class ObservabilityManager:
             status="healthy",
             message="Service is ready"
         )
-    
+
     def get_logger(self, **context: Any) -> StructuredLogger:
         """Get logger with context"""
         return self.logger.bind(**context)
-    
+
     def get_tracer(self) -> Tracer:
         return self.tracer
-    
+
     def get_metrics(self) -> MetricsCollector:
         return self.metrics
-    
+
     def get_health(self) -> HealthChecker:
         return self.health
-    
+
     @asynccontextmanager
     async def trace(self, operation_name: str, **tags: Any) -> AsyncGenerator[TraceSpan, None]:
         """Context manager for tracing"""
         async with self.tracer.trace(operation_name, tags=tags) as span:
             yield span
-    
+
     def record_metric(self, name: str, value: float, metric_type: MetricType = MetricType.GAUGE,
                       labels: dict[str, str] | None = None, help_text: str = "") -> None:
         """Record a metric"""
@@ -476,12 +476,12 @@ class ObservabilityManager:
             self.metrics.histogram(name, value, labels, help_text)
         elif metric_type == MetricType.SUMMARY:
             self.metrics.summary(name, value, labels, help_text)
-    
+
     async def health_check_endpoint(self) -> dict[str, Any]:
         """Get health check results for HTTP endpoint"""
         results = await self.health.run_checks()
         overall = self.health.get_overall_status()
-        
+
         return {
             "status": overall,
             "service": self.service_name,
@@ -496,7 +496,7 @@ class ObservabilityManager:
                 for name, r in results.items()
             }
         }
-    
+
     def metrics_endpoint(self) -> str:
         """Get metrics in Prometheus format"""
         return self.metrics.get_prometheus_format()

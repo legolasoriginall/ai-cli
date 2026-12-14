@@ -164,7 +164,8 @@ _WRITE_COMMANDS = {
 # conservative and keeps downloads from slipping through a read-only grant.
 _COPY_COMMANDS = {"cp", "mv", "ln", "install"}
 _BARE_PATH_COMMANDS = {"rm", "rmdir", "mkdir", "touch", "unlink", "shred", "tee"}
-_WRAPPERS = {"sudo", "doas", "command", "exec", "nohup", "time", "env", "builtin", "timeout", "nice", "ionice", "stdbuf"}
+_WRAPPERS = {"sudo", "doas", "command", "exec", "nohup", "time",
+             "env", "builtin", "timeout", "nice", "ionice", "stdbuf"}
 # Wrappers whose first non-flag argument is a duration/priority, not the command.
 _WRAPPER_ARG_WRAPPERS = {"timeout", "nice", "ionice", "stdbuf"}
 _ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")

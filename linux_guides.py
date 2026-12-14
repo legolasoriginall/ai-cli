@@ -32,7 +32,7 @@ GUIDES: dict[str, dict[str, str | list[str]]] = {
             "Use `--` before filenames that start with a dash, or they are parsed as options.",
             "You need write permission on the parent directory, not on the file itself, to unlink it.",
         ],
-        "safety": "Preview the exact expansion first (ls -- ...) and prefer `rm -i` on interactive hosts. Never build rm targets from unvalidated variables or command output.",
+        "safety": "Preview the exact expansion first (ls -- ...) and prefer `rm -i` on interactive hosts. Never build rm targets from unvalidated variables or command output.",  # noqa: E501
         "related": ["find", "rsync", "shred"],
         "recipe": "rm -i -- ./old-report.txt",
     },
@@ -161,7 +161,7 @@ GUIDES: dict[str, dict[str, str | list[str]]] = {
             "A wrong input rule can lock out SSH — accept your source address before changing the input policy.",
             "`nft flush ruleset` removes every table on the host, including rules owned by other services.",
         ],
-        "safety": "Validate with `nft -c -f ruleset.nft` and keep an out-of-band session before applying firewall changes.",
+        "safety": "Validate with `nft -c -f ruleset.nft` and keep an out-of-band session before applying firewall changes.",  # noqa: E501
         "related": ["iptables", "ss", "ip"],
         "recipe": "nft -c -f /etc/nftables.conf && nft list ruleset | head -40",
     },
@@ -237,14 +237,14 @@ GUIDES: dict[str, dict[str, str | list[str]]] = {
         "recipe": "umount /dev/sdb1 && fsck -fy /dev/sdb1",
     },
     "mkfs": {
-        "when": "Create a filesystem on a block device; destructive by design — existing data and metadata are overwritten.",
+        "when": "Create a filesystem on a block device; destructive by design — existing data and metadata are overwritten.",  # noqa: E501
         "gotchas": [
             "Target the partition (/dev/sdb1), not the whole disk, unless you also intend to wipe the partition table.",
-            "-F forces creation over an existing or mounted filesystem and skips checks; it is the usual way to erase the wrong disk.",
+            "-F forces creation over an existing or mounted filesystem and skips checks; it is the usual way to erase the wrong disk.",  # noqa: E501
             "Device names are not stable across reboots; confirm with lsblk -f and the UUID before formatting.",
-            "mkfs does not partition a disk — use parted/fdisk first; a filesystem on a raw disk has no partition table.",
+            "mkfs does not partition a disk — use parted/fdisk first; a filesystem on a raw disk has no partition table.",  # noqa: E501
         ],
-        "safety": "Verify the device twice with lsblk and require explicit confirmation. Never format a device that is currently mounted.",
+        "safety": "Verify the device twice with lsblk and require explicit confirmation. Never format a device that is currently mounted.",  # noqa: E501
         "related": ["lsblk", "parted", "fsck", "mount"],
         "recipe": "lsblk -f /dev/sdb1  # inspect first: mkfs.ext4 -L data /dev/sdb1",
     },
@@ -345,7 +345,7 @@ GUIDES: dict[str, dict[str, str | list[str]]] = {
         "recipe": "tar -tzf backup.tgz | head -20 && tar -xzf backup.tgz -C /tmp/restore",
     },
     "strace": {
-        "when": "See which system calls a process makes — the answer to 'why is it hanging' or 'why permission denied'.",
+        "when": "See which system calls a process makes — the answer to 'why is it hanging' or 'why permission denied'.",  # noqa: E501
         "gotchas": [
             "-f follows forks and threads; without it you miss child processes.",
             "Attaching to another user's process needs ptrace privileges.",
@@ -388,7 +388,7 @@ GUIDES: dict[str, dict[str, str | list[str]]] = {
             "- 'iw dev' gives the interface name; it is not always wlan0.",
             "- a passive scan does not associate with or join any network.",
         ],
-        "safety": "Only analyse networks you own or are authorised to assess; scanning is passive but still observable.",
+        "safety": "Only analyse networks you own or are authorised to assess; scanning is passive but still observable.",  # noqa: E501
         "related": ["iwlist", "nmcli", "rfkill", "ai wifi"],
         "recipe": "iw dev && iw dev wlan0 scan | grep -E '^BSS|SSID|signal|RSN|WPA'",
     },
@@ -432,10 +432,10 @@ GUIDES: dict[str, dict[str, str | list[str]]] = {
         "gotchas": [
             "luksFormat destroys all data on the device; there is no undo without a header backup.",
             "A forgotten passphrase means the data is gone — no recovery tool can replace it.",
-            "Back up the LUKS header separately: a damaged header makes the volume unreadable even with the right passphrase.",
-            "An open mapping is a /dev/mapper device; formatting the mapping instead of the filesystem layer destroys the data.",
+            "Back up the LUKS header separately: a damaged header makes the volume unreadable even with the right passphrase.",  # noqa: E501
+            "An open mapping is a /dev/mapper device; formatting the mapping instead of the filesystem layer destroys the data.",  # noqa: E501
         ],
-        "safety": "Confirm the device and key slot before luksFormat or luksAddKey; store the recovery key offline and test unlock before use.",
+        "safety": "Confirm the device and key slot before luksFormat or luksAddKey; store the recovery key offline and test unlock before use.",  # noqa: E501
         "related": ["lvm", "lsblk", "mkfs", "mount"],
         "recipe": "cryptsetup status data && cryptsetup luksDump /dev/sdb1 | head -20",
     },

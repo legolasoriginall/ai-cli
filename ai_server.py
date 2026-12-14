@@ -115,8 +115,6 @@ _rate_limit_buckets: dict[str, list[float]] = defaultdict(list)
 _rate_limit_lock = threading.Lock()
 
 
-
-
 _last_rate_limit_sweep = 0.0
 
 
@@ -159,6 +157,7 @@ def _model_ready_error() -> AiCliError:
     if STARTUP_ERROR:
         return ModelLoadError(STARTUP_ERROR or "model failed to load")
     return ModelNotReadyError("model still loading", hint="retry once /health reports ok")
+
 
 def cached_encode(tokenizer: Any, text: str) -> Any:
     key = str(hash(text))
@@ -237,7 +236,6 @@ def make_cache_key(data: dict[str, Any]) -> str:
         "top_p": _safe_float(data.get("top_p", 0.95), 0.95),
     }
     return json.dumps(relevant, sort_keys=True, ensure_ascii=False)
-
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -673,7 +671,7 @@ def _generate_via_caches(model: Any, data: dict[str, Any], key: str) -> tuple[st
     return _generate_coalesced(key, _produce), False
 
 
-def generate_batch(model: Any, prompts: list[dict[str, Any]], max_new_tokens: int, temperature: float, top_p: float) -> list[dict[str, Any]]:
+def generate_batch(model: Any, prompts: list[dict[str, Any]], max_new_tokens: int, temperature: float, top_p: float) -> list[dict[str, Any]]:  # noqa: E501
     """Generate multiple prompts sequentially. One failure never sinks the batch."""
     results: list[dict[str, Any]] = []
     for prompt_data in prompts:
@@ -888,7 +886,7 @@ async def _async_embeddings(data: dict[str, Any], writer: asyncio.StreamWriter) 
     _async_write(writer, 200, {"model": MODEL_ID, "embeddings": vectors, "count": len(vectors)})
 
 
-async def _async_dispatch(method: str, path: str, headers: dict[str, str], reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+async def _async_dispatch(method: str, path: str, headers: dict[str, str], reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:  # noqa: E501
     peer = writer.get_extra_info("peername") or ("unknown", 0)
     if not rate_limit_allows(str(peer[0])):
         _async_write(writer, 429, RateLimitError("rate limit exceeded").to_dict())

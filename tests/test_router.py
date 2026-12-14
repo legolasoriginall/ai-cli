@@ -19,7 +19,7 @@ class TestRouter:
                 router._record("local", True)
                 router._record("local", False)
                 router._record("opencode", True)
-                
+
                 stats = router.usage_stats()
                 assert stats["local"]["ok"] == 1
                 assert stats["local"]["fail"] == 1
@@ -69,7 +69,7 @@ class TestRouter:
 
 class TestRouterFileLocking:
     """Test that file locking prevents race conditions."""
-    
+
     def test_concurrent_writes(self) -> None:
         """Simulate concurrent writes to usage.json."""
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -77,22 +77,22 @@ class TestRouterFileLocking:
             with patch.object(router, 'USAGE_FILE', test_file):
                 import threading
                 import time
-                
+
                 def write_stats(provider: str, count: int) -> None:
                     for _ in range(count):
                         router._record(provider, True)
                         time.sleep(0.001)
-                
+
                 threads = [
                     threading.Thread(target=write_stats, args=("local", 10)),
                     threading.Thread(target=write_stats, args=("opencode", 10)),
                 ]
-                
+
                 for t in threads:
                     t.start()
                 for t in threads:
                     t.join()
-                
+
                 stats = router.usage_stats()
                 # Both should have 10 calls each
                 assert stats["local"]["calls"] == 10

@@ -488,10 +488,10 @@ console.log('[SW] Service worker loaded');
         </defs>
     </defs>
     <rect width="{size}" height="{size}" rx="{size//8}" fill="url(#grad)"/>
-    <circle cx="{size//2}" cy="{size//2 - size//16}" r="{size//4}" fill="none" stroke="white" stroke-width="{size//32}" stroke-dasharray="{size//4} {size//4}" stroke-dashoffset="{size//8}">
+    <circle cx="{size//2}" cy="{size//2 - size//16}" r="{size//4}" fill="none" stroke="white" stroke-width="{size//32}" stroke-dasharray="{size//4} {size//4}" stroke-dashoffset="{size//8}">  # noqa: E501
         <animate attributeName="stroke-dashoffset" from="{size//4}" to="0" dur="2s" repeatCount="indefinite"/>
     </circle>
-    <text x="{size//2}" y="{size//2 + size//16}" text-anchor="middle" fill="white" font-size="{size//3}" font-family="system-ui, sans-serif" font-weight="bold">AI</text>
+    <text x="{size//2}" y="{size//2 + size//16}" text-anchor="middle" fill="white" font-size="{size//3}" font-family="system-ui, sans-serif" font-weight="bold">AI</text>  # noqa: E501
 </svg>
         """
 
@@ -542,7 +542,7 @@ class PWAServer:
             size_int = int(size)
         except ValueError:
             return web.Response(status=404)
-        
+
         svg = self.pwa_manager.generate_icons_svg(size_int)
         return web.Response(
             text=svg,
@@ -555,7 +555,7 @@ class PWAServer:
         try:
             # Store subscription in database
             # await db.push_subscriptions.insert({user_id, subscription})
-            
+
             return web.json_response({"success": True})
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
@@ -565,7 +565,7 @@ class PWAServer:
         try:
             # Remove subscription from database
             # await db.push_subscriptions.delete({endpoint})
-            
+
             return web.json_response({"success": True})
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
@@ -575,10 +575,10 @@ class PWAServer:
         try:
             data = await request.json()
             user_ids = data.get('user_ids', [])
-            
+
             # Send via Web Push protocol
             # This would use pywebpush or similar
-            
+
             return web.json_response({"success": True, "sent": len(user_ids)})
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
@@ -588,7 +588,7 @@ class PWAServer:
 def generate_pwa_html(config: PWAConfig | None = None) -> str:
     """Generate complete PWA HTML with all meta tags"""
     config = config or PWAConfig()
-    
+
     return f"""
 <!DOCTYPE html>
 <html lang="en">
@@ -675,7 +675,7 @@ def generate_pwa_html(config: PWAConfig | None = None) -> str:
         function showInstallButton() {{
             const btn = document.createElement('button');
             btn.textContent = 'Install App';
-            btn.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:9999;padding:12px 20px;background:#58a6ff;color:white;border:none;border-radius:8px;font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,0.3)';
+            btn.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:9999;padding:12px 20px;background:#58a6ff;color:white;border:none;border-radius:8px;font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,0.3)';  # noqa: E501
             btn.onclick = async () => {{
                 if (deferredPrompt) {{
                     deferredPrompt.prompt();
@@ -713,10 +713,10 @@ def generate_icon_svg(size: int = 512, primary_color: str = "#58a6ff", secondary
         </defs>
     </defs>
     <rect width="{size}" height="{size}" rx="{size//8}" fill="url(#grad)"/>
-    <circle cx="{size//2}" cy="{size//2 - size//16}" r="{size//4}" fill="none" stroke="white" stroke-width="{max(1, size//32)}" stroke-dasharray="{size//4} {size//4}" stroke-dashoffset="{size//8}">
+    <circle cx="{size//2}" cy="{size//2 - size//16}" r="{size//4}" fill="none" stroke="white" stroke-width="{max(1, size//32)}" stroke-dasharray="{size//4} {size//4}" stroke-dashoffset="{size//8}">  # noqa: E501
         <animate attributeName="stroke-dashoffset" from="{size//4}" to="0" dur="2s" repeatCount="indefinite"/>
     </circle>
-    <text x="{size//2}" y="{size//2 + size//16}" text-anchor="middle" fill="white" font-size="{size//3}" font-family="system-ui, sans-serif" font-weight="bold">AI</text>
+    <text x="{size//2}" y="{size//2 + size//16}" text-anchor="middle" fill="white" font-size="{size//3}" font-family="system-ui, sans-serif" font-weight="bold">AI</text>  # noqa: E501
 </svg>
         """
 
@@ -725,13 +725,13 @@ def generate_all_icons(static_dir: str = "./pwa_assets/icons") -> None:
     """Generate all required icon sizes"""
     sizes = [72, 96, 128, 144, 152, 192, 384, 512]
     Path(static_dir).mkdir(parents=True, exist_ok=True)
-    
+
     for size in sizes:
         svg = generate_icon_svg(size)
         svg_path = Path(static_dir) / f"icon-{size}.svg"
         svg_path.write_text(svg)
         print(f"Generated {svg_path}")
-    
+
     # Generate manifest
     config = PWAConfig()
     pwa_manager = PWAManager(config)

@@ -160,8 +160,9 @@ class InferenceCoordinator:
 
         return pipeline
 
-    async def _execute_pipeline(self, request: InferenceRequest,
-                                 pipeline: list[dict[str, Any]]) -> dict[str, Any]:
+    async def _execute_pipeline(
+        self, request: InferenceRequest, pipeline: list[dict[str, Any]]
+    ) -> dict[str, Any]:
         """Execute inference pipeline across nodes"""
         current_input = request.prompt
         nodes_involved: list[str] = []

@@ -22,7 +22,7 @@ def _collect_flags(value: object, key: str, found: list[bool]) -> None:
 
 def main(argv: list[str]) -> int:
     if len(argv) != 9:
-        print("Usage: recover_ci_summary.py REPORT STDERR SUMMARY STATUS DURATION COMMIT ARTIFACT OUT_JSON", file=sys.stderr)
+        print("Usage: recover_ci_summary.py REPORT STDERR SUMMARY STATUS DURATION COMMIT ARTIFACT OUT_JSON", file=sys.stderr)  # noqa: E501
         return 2
 
     report_path = Path(argv[1])
@@ -69,7 +69,7 @@ def main(argv: list[str]) -> int:
         "commit_sha": commit,
         "artifact": artifact_path,
         "original_guaranteed_flags": original_flags,
-        "original_guaranteed_note": "original_guaranteed=true only for retained-backup hash match; AI inpainting is never guaranteed original",
+        "original_guaranteed_note": "original_guaranteed=true only for retained-backup hash match; AI inpainting is never guaranteed original",  # noqa: E501
         "known_limits": known_limits,
         "sandbox_cleaned": report.get("sandbox_cleaned"),
         "stderr": stderr_text,
@@ -115,9 +115,11 @@ def main(argv: list[str]) -> int:
             handle.write(f"ok={str(ok).lower()}\nchecks_passed={passed}\nchecks_failed={failed}\n")
 
     if ok:
-        print(f"::notice title=recover-ci-summary::Recovery full test passed: {passed}/{total}; commit={commit}; artifact={artifact_path}")
+        print(
+            f"::notice title=recover-ci-summary::Recovery full test passed: {passed}/{total}; commit={commit}; artifact={artifact_path}")  # noqa: E501
         return 0
-    print(f"::error title=recover-ci-summary::Recovery full test FAILED; status={command_status}; checks={passed}/{total}; failed={failed}; commit={commit}; see {artifact_path}")
+    print(
+        f"::error title=recover-ci-summary::Recovery full test FAILED; status={command_status}; checks={passed}/{total}; failed={failed}; commit={commit}; see {artifact_path}")  # noqa: E501
     return 1
 
 

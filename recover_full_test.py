@@ -85,7 +85,8 @@ def _check(checks: list[dict[str, Any]], name: str, fn: Callable[[], Any]) -> No
         details = fn()
         checks.append({"name": name, "ok": True, "details": details, "duration_seconds": time.time() - started})
     except Exception as exc:  # noqa: BLE001
-        checks.append({"name": name, "ok": False, "error": f"{type(exc).__name__}: {exc}", "duration_seconds": time.time() - started})
+        checks.append({"name": name, "ok": False, "error": f"{type(exc).__name__}: {exc}",
+                      "duration_seconds": time.time() - started})
 
 
 def recover_full_test(tmp_dir: str | None = None) -> dict[str, Any]:
@@ -128,7 +129,8 @@ def recover_full_test(tmp_dir: str | None = None) -> dict[str, Any]:
                 raise KeyboardInterrupt
 
             try:
-                ap.run_autopilot("cancel test", cancelled, max_steps=2, checkpoint_file=cancelled_ckpt, provider="local", model="test")
+                ap.run_autopilot("cancel test", cancelled, max_steps=2,
+                                 checkpoint_file=cancelled_ckpt, provider="local", model="test")
             except KeyboardInterrupt:
                 pass
             else:
@@ -142,7 +144,8 @@ def recover_full_test(tmp_dir: str | None = None) -> dict[str, Any]:
                 first_calls["n"] += 1
                 return "```bash\nprintf STEP_ONE\n```"
 
-            first = ap.run_autopilot("resume test", first_gen, max_steps=1, checkpoint_file=ckpt, provider="local", model="test")
+            first = ap.run_autopilot("resume test", first_gen, max_steps=1,
+                                     checkpoint_file=ckpt, provider="local", model="test")
             assert len(first.steps) == 1, "first run did not execute one step"
             saved = ra.load_checkpoint(name="autopilot", checkpoint_file=ckpt)
             assert saved, "active checkpoint missing"
@@ -156,12 +159,13 @@ def recover_full_test(tmp_dir: str | None = None) -> dict[str, Any]:
                 second_calls["n"] += 1
                 return "TASK_COMPLETE"
 
-            second = ap.run_autopilot("", second_gen, max_steps=3, checkpoint_file=ckpt, resume=True, extra_steps=3, provider="local", model="test")
+            second = ap.run_autopilot("", second_gen, max_steps=3, checkpoint_file=ckpt,
+                                      resume=True, extra_steps=3, provider="local", model="test")
             assert second.done is True, "resume did not complete"
             assert len(second.steps) == 1, "restored steps incorrect"
             assert not ckpt.exists(), "active checkpoint not cleared after success"
             assert list(sandbox.glob("resume-checkpoint.done.*.json")), "success checkpoint not archived"
-            return {"first_steps": len(first.steps), "resumed_steps": len(second.steps), "cancellation_archived": True, "success_archived": True}
+            return {"first_steps": len(first.steps), "resumed_steps": len(second.steps), "cancellation_archived": True, "success_archived": True}  # noqa: E501
 
         _check(checks, "cancellation + resume", cancellation_resume_check)
 
@@ -191,10 +195,11 @@ def recover_full_test(tmp_dir: str | None = None) -> dict[str, Any]:
             report = rec.recover_report(str(target))
             assert report["count"] >= 1, "recovery report empty"
             assert report["rollback_ready_count"] >= 1, "rollback-ready audit missing"
-            assert any(e.get("hash_before") and e.get("hash_after") for e in report["restores"]), "hash before/after missing"
+            assert any(e.get("hash_before") and e.get("hash_after")
+                       for e in report["restores"]), "hash before/after missing"
             assert report["audit_chain"]["ok"] is True, report["audit_chain"]
             assert rec.recover_audit_verify(str(target))["ok"] is True, "hash-chained restoration audit invalid"
-            return {"original_guaranteed": True, "rollback_ready": True, "hash_before_after": True, "recover_report": True, "hash_chained_audit": True}
+            return {"original_guaranteed": True, "rollback_ready": True, "hash_before_after": True, "recover_report": True, "hash_chained_audit": True}  # noqa: E501
 
         _check(checks, "rollback + hash audit", rollback_check)
 
@@ -333,7 +338,8 @@ def recover_full_test(tmp_dir: str | None = None) -> dict[str, Any]:
 
         # ---------- MCP recovery ----------
         def mcp_check() -> dict[str, Any]:
-            init = mcp.handle_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}})
+            init = mcp.handle_request({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                      "params": {"protocolVersion": "2024-11-05"}})
             assert init is not None and init["result"]["protocolVersion"] == "2024-11-05", init
             notification = mcp.handle_request({"jsonrpc": "2.0", "method": "notifications/initialized"})
             assert notification is None, "notification got response"
@@ -344,10 +350,12 @@ def recover_full_test(tmp_dir: str | None = None) -> dict[str, Any]:
             assert {"protect", "recover", "verify", "recover_report", "recover_test"}.issubset(names), names
             target = data / "mcp.txt"
             target.write_text("mcp", encoding="utf-8")
-            verify_req = {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "verify", "arguments": {"path": str(target)}}}
+            verify_req = {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                          "params": {"name": "verify", "arguments": {"path": str(target)}}}
             verified = mcp.handle_request(verify_req)
             assert verified is not None and "content" in verified["result"], verified
-            unknown = mcp.handle_request({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "nope", "arguments": {}}})
+            unknown = mcp.handle_request({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                                         "params": {"name": "nope", "arguments": {}}})
             assert unknown is not None and unknown["error"]["code"] == -32602, unknown
             return {"initialize": True, "notifications": True, "ping": True, "tools": True, "invalid_tool": True}
 
@@ -369,8 +377,8 @@ def recover_full_test(tmp_dir: str | None = None) -> dict[str, Any]:
         "checks": checks,
         "known_limits": [
             "original_guaranteed is true only when restored hash matches retained original backup",
-            "optional AI inpainting is plausible reconstruction, not guaranteed original; external HF model availability is not assumed",
-            "full self-test uses isolated temporary sandbox and injected local inpainter, not a claim about external model quality",
+            "optional AI inpainting is plausible reconstruction, not guaranteed original; external HF model availability is not assumed",  # noqa: E501
+            "full self-test uses isolated temporary sandbox and injected local inpainter, not a claim about external model quality",  # noqa: E501
             "scheduled protection uses self-scheduling polling; external cron emission does not install cron jobs",
         ],
         "sandbox_cleaned": sandbox_cleaned,

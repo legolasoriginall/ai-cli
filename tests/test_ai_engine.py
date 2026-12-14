@@ -107,7 +107,7 @@ class TestGenerateReply:
         mock_lm = MagicMock()
         mock_lm.tokenizer = None
         mock_lm.complete = MagicMock(return_value="generated text")
-        
+
         from ai_engine import generate_reply
         result = generate_reply(mock_lm, "test prompt")
         assert result == "generated text"

@@ -85,7 +85,7 @@ def _parse_response(raw: str) -> str:
     return str(text).strip() if isinstance(text, str) else str(text)
 
 
-def generate(prompt: str, model: str = "", system: str = "", history: str = "", url: str | None = None, timeout: int = DEFAULT_TIMEOUT,
+def generate(prompt: str, model: str = "", system: str = "", history: str = "", url: str | None = None, timeout: int = DEFAULT_TIMEOUT,  # noqa: E501
              max_tokens: int = 300, temperature: float = 0.7, top_p: float = 0.95) -> str:
     """Generate text via a running distributed node (`ai node`)."""
     base = _resolve_url(url)

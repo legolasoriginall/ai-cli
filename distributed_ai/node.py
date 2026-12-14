@@ -82,7 +82,7 @@ class DistributedAI:
             capabilities={
                 "cpu_cores": os.cpu_count(),
                 "memory_gb": self._get_memory_gb(),
-                "has_gpu": self._has_gpu()
+                "has_gpu": self._has_gpu(),
             }
         )
 
@@ -102,7 +102,7 @@ class DistributedAI:
         try:
             import psutil
             return float(psutil.virtual_memory().total / (1024**3))
-        except:
+        except Exception:
             return 8.0
 
     def _has_gpu(self) -> bool:
@@ -110,7 +110,7 @@ class DistributedAI:
         try:
             import torch
             return bool(torch.cuda.is_available())
-        except:
+        except Exception:
             return False
 
     async def stop(self) -> None:

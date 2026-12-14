@@ -67,17 +67,17 @@ class MediaFile:
     mime_type: str
     metadata: dict[str, Any] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
-    
+
     # Image specific
     width: int | None = None
     height: int | None = None
     channels: int = 3
-    
+
     # Audio specific
     duration_seconds: float | None = None
     sample_rate: int | None = None
     channels_audio: int | None = None
-    
+
     # Video specific
     duration_video: float | None = None
     fps: float | None = None
@@ -111,19 +111,19 @@ class MediaProcessor:
     Processes media files for multi-modal inference.
     Handles loading, preprocessing, and format conversion.
     """
-    
+
     MAX_IMAGE_SIZE = 2048 * 2048  # 4MP max
     MAX_AUDIO_DURATION = 300  # 5 minutes
     MAX_VIDEO_DURATION = 600  # 10 minutes
-    
+
     SUPPORTED_IMAGE_FORMATS = {fmt.value for fmt in ImageFormat}
     SUPPORTED_AUDIO_FORMATS = {fmt.value for fmt in AudioFormat}
     SUPPORTED_VIDEO_FORMATS = {fmt.value for fmt in VideoFormat}
-    
+
     def __init__(self, cache_dir: str = "./cache/media"):
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-    
+
     async def load_image(
         self,
         source: Union[str, bytes, Path, BinaryIO],
@@ -215,7 +215,7 @@ class MediaProcessor:
             img = image_cls.open(buffer)
             format = convert_format.value.upper()
         return img, format
-    
+
     async def load_audio(
         self,
         source: Union[str, bytes, Path, BinaryIO],
@@ -306,7 +306,7 @@ class MediaProcessor:
 
         file_size = cache_path.stat().st_size
         return file_id, cache_path, file_size
-    
+
     async def load_video(
         self,
         source: Union[str, Path],
@@ -428,7 +428,7 @@ class MultiModalInferenceEngine:
     """
     Multi-modal inference engine that can process text, images, audio, and video.
     """
-    
+
     def __init__(
         self,
         model_id: str = "llava:7b",  # Default multi-modal model
@@ -438,14 +438,14 @@ class MultiModalInferenceEngine:
         self.model_id = model_id
         self.device = device
         self.media_processor = media_processor or MediaProcessor()
-        
+
         # Model would be loaded here
         # For now, we use a placeholder
         self.model = None
         self.tokenizer = None
-        
+
         logger.info(f"Multi-modal engine initialized with model: {model_id}")
-    
+
     async def infer(
         self,
         input_data: MultiModalInput,
@@ -455,13 +455,13 @@ class MultiModalInferenceEngine:
     ) -> MultiModalResult:
         """
         Run multi-modal inference
-        
+
         Args:
             input_data: Multi-modal input with text, images, audio, etc.
             max_tokens: Maximum tokens to generate
             temperature: Sampling temperature
             top_p: Top-p sampling
-            
+
         Returns:
             MultiModalResult with generated text and any generated media
         """
@@ -544,19 +544,19 @@ class MultiModalInferenceEngine:
                 "videos_processed": len(processed_videos)
             }
         )
-    
+
     async def _process_image(self, image: Union[str, bytes, Path, MediaFile]) -> MediaFile | None:
         """Process image input"""
         if isinstance(image, MediaFile):
             return image
         return await self.media_processor.load_image(image)
-    
+
     async def _process_audio(self, audio: Union[str, bytes, Path, MediaFile]) -> MediaFile | None:
         """Process audio input"""
         if isinstance(audio, MediaFile):
             return audio
         return await self.media_processor.load_audio(audio)
-    
+
     async def _process_video(self, video: Union[str, bytes, Path, MediaFile]) -> MediaFile | None:
         """Process video input"""
         if isinstance(video, MediaFile):
@@ -566,7 +566,7 @@ class MultiModalInferenceEngine:
             temp_path.write_bytes(video)
             return await self.media_processor.load_video(temp_path)
         return await self.media_processor.load_video(video)
-    
+
     def _build_prompt(
         self,
         text: str | None,
@@ -576,21 +576,21 @@ class MultiModalInferenceEngine:
     ) -> str:
         """Build prompt for multi-modal model"""
         parts = []
-        
+
         if text:
             parts.append(text)
-        
+
         if images:
             parts.append(f"[Images: {len(images)} image(s)]")
-        
+
         if audio:
             parts.append(f"[Audio: {len(audio)} audio file(s)]")
-        
+
         if videos:
             parts.append(f"[Video: {len(videos)} video(s)]")
-        
+
         return "\n".join(parts)
-    
+
     async def _generate_text(
         self,
         prompt: str,
@@ -608,7 +608,7 @@ class MultiModalClient:
     """
     High-level client for multi-modal inference.
     """
-    
+
     def __init__(
         self,
         model_id: str = "llava:7b",
@@ -618,15 +618,15 @@ class MultiModalClient:
         self.config = config or {}
         self.engine = MultiModalInferenceEngine(model_id, device)
         self.session: aiohttp.ClientSession | None = None
-    
+
     async def __aenter__(self) -> "MultiModalClient":
         self.session = aiohttp.ClientSession()
         return self
-    
+
     async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         if self.session:
             await self.session.close()
-    
+
     async def infer(
         self,
         text: str | None = None,
@@ -642,9 +642,9 @@ class MultiModalClient:
             audio=audio or [],
             videos=videos or []
         )
-        
+
         return await self.engine.infer(input_data, **kwargs)
-    
+
     async def chat_with_image(
         self,
         image: Union[str, bytes, Path],
@@ -653,7 +653,7 @@ class MultiModalClient:
     ) -> MultiModalResult:
         """Chat with an image"""
         return await self.infer(text=prompt, images=[image], **kwargs)
-    
+
     async def chat_with_audio(
         self,
         audio: Union[str, bytes, Path],
@@ -662,7 +662,7 @@ class MultiModalClient:
     ) -> MultiModalResult:
         """Chat with audio"""
         return await self.infer(text=prompt, audio=[audio], **kwargs)
-    
+
     async def analyze_video(
         self,
         video: Union[str, Path],
@@ -729,12 +729,12 @@ async def download_image(url: str, save_path: str | None = None) -> str:
     async with aiohttp.ClientSession() as session:
         async with session.get(url) as resp:
             data = await resp.read()
-    
+
     if save_path:
         async with aiofiles.open(save_path, "wb") as f:
             await f.write(data)
         return save_path
-    
+
     # Return base64 encoded
     return base64.b64encode(data).decode()
 

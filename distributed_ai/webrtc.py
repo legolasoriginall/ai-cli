@@ -300,11 +300,9 @@ class WebRTCSignalingServer:
         return peers
 
 
-
 # ============================================================================
 # Browser-side WebRTC Client (JavaScript reference implementation)
 # ============================================================================
-
 BROWSER_CLIENT_JS = r"""
 // WebRTC Client for Distributed AI Network
 // Include this in your web page to connect to the signaling server
@@ -620,5 +618,3 @@ class DistributedAIWebRTC {
 // const result = await ai.infer('qwen2.5:1.5b', 'Hello, how are you?');
 // console.log(result.text);
 """
-
-

@@ -25,6 +25,10 @@ NOTE: this module deliberately avoids importing torch/transformers (~14s cold
 start). All chat/agent bookkeeping therefore costs only ~0.2s per call.
 """
 
+from ai_client import generate, is_ready, is_running
+from session import load_session, save_session
+from linux_expert import summarize_output
+from ai_utils import compose_prompt, extract_bash_command
 import json
 import os
 import sys
@@ -54,10 +58,6 @@ def _scope_hint(host: str) -> str:
 def _model_hint(model: str) -> str:
     return f"Try: ai free --list --refresh  or  ai --provider local -m {model}"
 
-from ai_client import generate, is_ready, is_running
-from ai_utils import compose_prompt, extract_bash_command
-from linux_expert import summarize_output
-from session import load_session, save_session
 
 # Keys accepted in a JSON generate payload.
 PAYLOAD_KEYS = (
@@ -101,7 +101,8 @@ def _postprocess(text: str, payload: dict[str, Any]) -> str:
 
 
 def distributed_generate(prompt: str = "", model: str = "", system: str = "",
-                       history: str = "", payload: dict[str, Any] | None = None, **kwargs: Any) -> str:
+                         history: str = "", payload: dict[str, Any] | None = None,
+                         **kwargs: Any) -> str:
     """Helper that routes generation to a running distributed node."""
     if payload is not None:
         prompt = payload.get("prompt", prompt)
@@ -114,7 +115,7 @@ def distributed_generate(prompt: str = "", model: str = "", system: str = "",
 
 def _generate_cloud(model: str, payload: dict[str, Any], stream_callback: Callable[[str], None] | None = None) -> str:
     """Generate with a cloud provider (no torch import needed).
-    
+
     If stream_callback is provided, it will be called with each token chunk.
     """
     provider = payload.get("provider") or ""
@@ -234,14 +235,14 @@ def _handle_generate(args: list[str]) -> int:
     def stream_callback(token: str) -> None:
         print(token, end="", flush=True)
 
-    if (model.startswith("blockrun/") or model.startswith("opencode/") or model.startswith("distributed/") or
-        provider in ("blockrun", "opencode", "distributed")):
+    if (
+        model.startswith("blockrun/") or model.startswith("opencode/")
+        or model.startswith("distributed/")
+        or provider in ("blockrun", "opencode", "distributed")
+    ):
         try:
-            if stream:
-                # OpenCode doesn't support streaming in this integration yet
-                print(_postprocess(_generate_cloud(model or provider, payload), payload))
-            else:
-                print(_postprocess(_generate_cloud(model or provider, payload), payload))
+            # OpenCode doesn't support streaming in this integration yet
+            print(_postprocess(_generate_cloud(model or provider, payload), payload))
             if stream:
                 print()
             return 0
@@ -250,8 +251,10 @@ def _handle_generate(args: list[str]) -> int:
             return 1
 
     # Cloud providers with streaming support
-    if (model.startswith("ollama/") or model.startswith("lmstudio/") or
-        provider in ("ollama", "lmstudio")):
+    if (
+        model.startswith("ollama/") or model.startswith("lmstudio/")
+        or provider in ("ollama", "lmstudio")
+    ):
         try:
             stream_cb = stream_callback if stream else None
             text = _generate_cloud(model or provider, payload, stream_callback=stream_cb)
@@ -877,15 +880,15 @@ def cmd_recover(command: str, argv: list[str]) -> int:
         elif command == "recover-all":
             print(json.dumps(rec.recover_all(arg(0) or "."), indent=2, ensure_ascii=False))
         elif command == "backups-prune":
-            print(json.dumps(rec.backups_prune(arg(0) or ".", keep=cast(int, as_int(1, 10))), indent=2, ensure_ascii=False))
+            print(json.dumps(rec.backups_prune(arg(0) or ".", keep=cast(int, as_int(1, 10))), indent=2, ensure_ascii=False))  # noqa: E501
         elif command == "backups-gc":
-            print(json.dumps(rec.backups_gc(cast(str, arg(0)), keep=cast(int, as_int(1, 10))), indent=2, ensure_ascii=False))
+            print(json.dumps(rec.backups_gc(cast(str, arg(0)), keep=cast(int, as_int(1, 10))), indent=2, ensure_ascii=False))  # noqa: E501
         elif command == "backups-diff":
             path = arg(0)
             if not path:
                 print("Usage: ai backups-diff <path> [left] [right]", file=sys.stderr)
                 return 1
-            print(json.dumps(rec.backups_diff(path, left=arg(1), right=arg(2) or "current"), indent=2, ensure_ascii=False))
+            print(json.dumps(rec.backups_diff(path, left=arg(1), right=arg(2) or "current"), indent=2, ensure_ascii=False))  # noqa: E501
         elif command == "recover-report":
             print(json.dumps(rec.recover_report(arg(0), limit=as_int(1)), indent=2, ensure_ascii=False))
     except Exception as exc:  # noqa: BLE001
@@ -903,7 +906,8 @@ def cmd_recover_advanced(command: str, argv: list[str]) -> int:
     try:
         if command == "reconstruct":
             ai_inpaint = len(argv) > 2 and argv[2] == "ai"
-            print(json.dumps(ra.reconstruct(cast(str, arg(0)), cast(str, arg(1)), ai_inpaint=ai_inpaint), indent=2, ensure_ascii=False))
+            print(json.dumps(ra.reconstruct(cast(str, arg(0)), cast(str, arg(1)),
+                  ai_inpaint=ai_inpaint), indent=2, ensure_ascii=False))
         elif command == "protect-hard":
             keep = int(argv[1]) if arg(1) else None
             print(json.dumps(ra.protect_hardlinked(cast(str, arg(0)), keep=keep), indent=2, ensure_ascii=False))
@@ -1100,9 +1104,10 @@ def __getattr__(name: str) -> Any:
         return getattr(cli_pentest, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-
     # Shared safety gate for `ai agent` and `ai linux`: the same permission
     # policy, dangerous-command confirmation and audit trail as autopilot.
+
+
 def _dispatch_guard(command: str) -> int | None:
     if command == "guard":
         import audit
@@ -1450,7 +1455,8 @@ def linux_entry(task: str, opts: dict[str, Any], lib_dir: str) -> int:
 def auto_entry(task: str, opts: dict[str, Any], lib_dir: str) -> int:
     """Entry point for `ai auto` / `ai do`."""
     if not task:
-        print('usage: ai auto "task" [steps] [--dry-run] [--yes] [--no-verify] [--max-time N] [--free|--local]', file=sys.stderr)
+        print(
+            'usage: ai auto "task" [steps] [--dry-run] [--yes] [--no-verify] [--max-time N] [--free|--local]', file=sys.stderr)  # noqa: E501
         return 2
     sys.path.insert(0, lib_dir)
     import autopilot

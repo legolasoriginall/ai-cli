@@ -248,7 +248,7 @@ class ShardInferenceEngine:
             # Move to device
             device = next(self.model.parameters()).device
             model_input = {k: v.to(device) if hasattr(v, 'to') else v
-                          for k, v in model_input.items()}
+                           for k, v in model_input.items()}
 
             # Run inference
             with torch.no_grad():

@@ -212,7 +212,7 @@ def _offline_providers() -> list[Provider]:
 _DISCOVER_LOCK = threading.Lock()
 
 
-def _discover_unlocked(refresh: bool = False, probes: dict[str, Callable[[], Provider]] | None = None) -> list[Provider]:
+def _discover_unlocked(refresh: bool = False, probes: dict[str, Callable[[], Provider]] | None = None) -> list[Provider]:  # noqa: E501
     """Probe each free provider. Uses the cache unless ``refresh`` is set.
 
     ``probes`` is injectable so tests can simulate an offline or saturated

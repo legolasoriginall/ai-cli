@@ -101,7 +101,7 @@ class ModelRegistry:
         return locations
 
     def find_best_node_for_shard(self, model_id: str, shard_idx: int,
-                                  exclude: set[str] | None = None) -> str | None:
+                                 exclude: set[str] | None = None) -> str | None:
         """Find best node to run a specific shard"""
         if model_id not in self.models:
             return None

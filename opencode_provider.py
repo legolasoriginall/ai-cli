@@ -127,7 +127,7 @@ def _extract_text(raw: str) -> str:
     return "".join(chunks).strip()
 
 
-def _call_opencode_once(binary: str, model: str, message: str, timeout: int, session: str = "") -> subprocess.CompletedProcess[str]:
+def _call_opencode_once(binary: str, model: str, message: str, timeout: int, session: str = "") -> subprocess.CompletedProcess[str]:  # noqa: E501
     """Single subprocess invocation (no retry)."""
     cmd = [binary, "run", "-m", model, "--format", "json"]
     if session:

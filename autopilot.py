@@ -85,7 +85,7 @@ def _first_prose_line(text: str) -> str:
     return ""
 
 
-def verify_completion(goal: str, steps: list["Step"], generate: Callable[..., str], timeout: int = 60) -> tuple[bool, str, str]:
+def verify_completion(goal: str, steps: list["Step"], generate: Callable[..., str], timeout: int = 60) -> tuple[bool, str, str]:  # noqa: E501
     """Confirm a TASK_COMPLETE claim by running a read-only check.
 
     Returns `(verified, check_command, detail)`. The check never modifies the
@@ -170,6 +170,7 @@ def _deobfuscate(command: str) -> str:
     """
     text = command
     # $'\x72\x6d' ANSI-C quoting.
+
     def ansi(match: re.Match[str]) -> str:
         body = match.group(1)
         try:
@@ -229,7 +230,7 @@ def _unwrap_code(command: str) -> list[str]:
     ):
         code = match.group(2)
         for call in re.finditer(
-            r"(?:os\.system|subprocess\.\w+|os\.popen|exec|eval|shutil\.rmtree|os\.remove|os\.unlink|system)\s*\(\s*(['\"])(.*?)\1",
+            r"(?:os\.system|subprocess\.\w+|os\.popen|exec|eval|shutil\.rmtree|os\.remove|os\.unlink|system)\s*\(\s*(['\"])(.*?)\1",  # noqa: E501
             code,
         ):
             found.append(call.group(2))
@@ -296,6 +297,8 @@ def _downloads_to_shell(command: str) -> bool:
     if re.search(r"\b(?:exec|eval)\s*\(\s*(?:urllib|requests|subprocess)", text):
         return True
     return False
+
+
 def _is_critical_path(token: str) -> bool:
     value = token.strip("\"'")
     if value in ("/", "/*", "~", "~/", "$HOME", "${HOME}", ".", "..", "./*", "*", "/."):
@@ -546,7 +549,7 @@ def _is_block_device(token: str) -> bool:
     return bool(_BLOCK_DEVICE_RE.match(token.strip("\"'")))
 
 
-def confirm_dangerous(command: str, reason: str, assume_yes: bool = False, confirmer: Callable[[str, str], bool] | None = None) -> bool:
+def confirm_dangerous(command: str, reason: str, assume_yes: bool = False, confirmer: Callable[[str, str], bool] | None = None) -> bool:  # noqa: E501
     """Ask before executing a destructive command. No TTY means deny."""
     if assume_yes:
         return True
@@ -729,18 +732,20 @@ def run_command(command: str, timeout: int = 120, env: dict[str, str] | None = N
     if telemetry and _log:
         _log.debug("shell.exec", command=command[:200], timeout=timeout, cwd=str(cwd) if cwd else "")
     try:
-        with telemetry.timed("autopilot.shell.duration_ms", {"cmd": command.split()[0] if command.split() else "unknown"}) if telemetry else nullcontext():
+        with telemetry.timed("autopilot.shell.duration_ms", {"cmd": command.split()[0] if command.split() else "unknown"}) if telemetry else nullcontext():  # noqa: E501
             result = subprocess.run(
                 command, shell=True, capture_output=True, text=True,
                 timeout=timeout, env=env, cwd=cwd,
             )
         output = (result.stdout + result.stderr).strip()
         if telemetry:
-            telemetry.record_metric("autopilot.shell.exit_code", result.returncode, {"cmd": command.split()[0] if command.split() else "unknown"})
+            telemetry.record_metric("autopilot.shell.exit_code", result.returncode, {
+                                    "cmd": command.split()[0] if command.split() else "unknown"})
         return output, result.returncode
     except subprocess.TimeoutExpired:
         if telemetry:
-            telemetry.record_metric("autopilot.shell.timeout", 1, {"cmd": command.split()[0] if command.split() else "unknown"})
+            telemetry.record_metric("autopilot.shell.timeout", 1, {
+                                    "cmd": command.split()[0] if command.split() else "unknown"})
         return f"TIMEOUT after {timeout}s", 124
     except Exception as exc:  # noqa: BLE001
         if telemetry:
@@ -1087,7 +1092,7 @@ def run_autopilot(
     provider = state.provider
     model = state.model
 
-    def save(phase: str, next_step: int, context_value: str, done: bool = False, action: str = "", output: str = "") -> None:
+    def save(phase: str, next_step: int, context_value: str, done: bool = False, action: str = "", output: str = "") -> None:  # noqa: E501
         _save_checkpoint(
             checkpoint_file=checkpoint_path,
             goal=result.goal,
@@ -1114,7 +1119,8 @@ def run_autopilot(
                 with telemetry.timed("autopilot.generate_ms", {"step": str(i)}) if telemetry else nullcontext():
                     response = generate(context, system=AUTO_SYSTEM)
             except Exception as exc:  # noqa: BLE001
-                audit.record("plan", "model call failed", ok=False, session=session, meta={"step": i, "error": str(exc)})
+                audit.record("plan", "model call failed", ok=False,
+                             session=session, meta={"step": i, "error": str(exc)})
                 result.steps.append(Step(i, error=str(exc), ok=False))
                 save("PRECHECK", i, context, action="generate", output=str(exc))
                 break
@@ -1168,7 +1174,8 @@ def run_autopilot(
                         save("TOOL", i + 1, context, action=f"TOOL {server} {tool}", output=output)
                         continue
                     except Exception as exc:  # noqa: BLE001
-                        audit.record("mcp", f"{server}.{tool}", ok=False, session=session, meta={"step": i, "error": str(exc)})
+                        audit.record("mcp", f"{server}.{tool}", ok=False,
+                                     session=session, meta={"step": i, "error": str(exc)})
                         step = Step(i, command=response, error=str(exc), ok=False)
                         result.steps.append(step)
                         if on_step:
@@ -1197,7 +1204,8 @@ def run_autopilot(
                     # ALLOW: plugin name/args passed precheck/validation and may proceed.
                     save("ALLOW", i, context, action=f"PLUGIN {pname}", output=" ".join(parts[2:]))
                     output, code = _plug.run_plugin(pname, parts[2:])
-                    audit.record("plugin", pname, ok=(code == 0), session=session, meta={"step": i, "output": output[:500]})
+                    audit.record("plugin", pname, ok=(code == 0), session=session,
+                                 meta={"step": i, "output": output[:500]})
                     step = Step(i, command=response, output=output, ok=(code == 0))
                     result.steps.append(step)
                     if on_step:
@@ -1217,9 +1225,10 @@ def run_autopilot(
 
             command = extract_bash_command(response)
             if not command or not valid_command(command):
-                audit.record("plan", command or response, ok=False, session=session, meta={"step": i, "reason": "invalid command"})
+                audit.record("plan", command or response, ok=False, session=session,
+                             meta={"step": i, "reason": "invalid command"})
                 result.steps.append(Step(i, command=command, error="invalid command", ok=False))
-                context += "\n[System] That was not a valid shell command. Output ONLY a real command in a ```bash block, TOOL, PLUGIN, or TASK_COMPLETE.\n"
+                context += "\n[System] That was not a valid shell command. Output ONLY a real command in a ```bash block, TOOL, PLUGIN, or TASK_COMPLETE.\n"  # noqa: E501
                 save("PRECHECK", i, context, action=command or response, output="invalid command")
                 continue
 

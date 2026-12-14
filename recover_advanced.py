@@ -80,7 +80,7 @@ def reconstruct(
             out["inpainting_mode"] = "injected" if inpainter is not None else "huggingface"
         out["note"] = "AI reconstruction is plausible, NOT guaranteed original"
         out["original_guaranteed"] = False
-        out["warning"] = "AI inpainting cannot prove restoration of original pixels/data; original guarantee is only retained-backup recovery"
+        out["warning"] = "AI inpainting cannot prove restoration of original pixels/data; original guarantee is only retained-backup recovery"  # noqa: E501
     return out
 
 
@@ -299,7 +299,7 @@ CHECKPOINT_FILE = Path(
 )
 
 
-def checkpoint(state: dict[str, Any], name: str = "autopilot", checkpoint_file: str | os.PathLike[str] | None = None) -> dict[str, Any]:
+def checkpoint(state: dict[str, Any], name: str = "autopilot", checkpoint_file: str | os.PathLike[str] | None = None) -> dict[str, Any]:  # noqa: E501
     """Write a checkpoint atomically. Returns the serialized checkpoint."""
     path = Path(checkpoint_file).expanduser() if checkpoint_file else CHECKPOINT_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -316,7 +316,7 @@ def checkpoint(state: dict[str, Any], name: str = "autopilot", checkpoint_file: 
     return data
 
 
-def load_checkpoint(name: str = "autopilot", checkpoint_file: str | os.PathLike[str] | None = None) -> dict[str, Any] | None:
+def load_checkpoint(name: str = "autopilot", checkpoint_file: str | os.PathLike[str] | None = None) -> dict[str, Any] | None:  # noqa: E501
     path = Path(checkpoint_file).expanduser() if checkpoint_file else CHECKPOINT_FILE
     if not path.exists():
         return None

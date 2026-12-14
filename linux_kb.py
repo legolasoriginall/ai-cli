@@ -17,7 +17,8 @@ COMMANDS: list[CommandEntry] = [
     ("ls", "files", "list directory contents", "-la, -lh, -R, -t", "ls -lah /var/log", "list dir folder files"),
     ("cd", "files", "change working directory", "- , ~", "cd /etc", "navigate folder directory"),
     ("pwd", "files", "print working directory", "-P", "pwd", "current path location"),
-    ("find", "files", "search files by name/type/time/size", "-name, -type, -mtime, -size, -exec", "find /var -name '*.log' -mtime -7", "search locate files"),
+    ("find", "files", "search files by name/type/time/size", "-name, -type, -mtime, -size, -exec",
+     "find /var -name '*.log' -mtime -7", "search locate files"),
     ("locate", "files", "find files via prebuilt index", "-i", "locate nginx.conf", "search file index"),
     ("cp", "files", "copy files/directories", "-r, -p, -a, -v", "cp -a src/ dst/", "copy files"),
     ("mv", "files", "move or rename", "-v, -n", "mv old.txt new.txt", "rename move files"),
@@ -29,9 +30,11 @@ COMMANDS: list[CommandEntry] = [
     ("stat", "files", "show file metadata", "-c, -f", "stat -c '%n %s %y' file", "file info metadata inode"),
 
     # --- text processing ---
-    ("grep", "text", "search text with regex", "-i, -r, -v, -E, -n, -c", "grep -rni 'error' /var/log", "search find pattern text regex"),
+    ("grep", "text", "search text with regex", "-i, -r, -v, -E, -n, -c",
+     "grep -rni 'error' /var/log", "search find pattern text regex"),
     ("sed", "text", "stream text editor", "-i, -n, -e", "sed -i 's/foo/bar/g' file", "replace substitute edit text"),
-    ("awk", "text", "pattern scanning and reporting", "-F, -v", "awk -F: '{print $1}' /etc/passwd", "parse columns field text csv"),
+    ("awk", "text", "pattern scanning and reporting", "-F, -v",
+     "awk -F: '{print $1}' /etc/passwd", "parse columns field text csv"),
     ("cut", "text", "cut fields from lines", "-d, -f", "cut -d: -f1 /etc/passwd", "columns fields delimit"),
     ("sort", "text", "sort lines", "-n, -r, -u, -k", "sort -nr numbers.txt", "order sort lines"),
     ("uniq", "text", "report/filter duplicate lines", "-c, -d, -u", "sort f | uniq -c", "duplicates count"),
@@ -64,12 +67,14 @@ COMMANDS: list[CommandEntry] = [
     ("umount", "disk", "unmount filesystem", "-f, -l", "umount /mnt", "unmount disk"),
     ("findmnt", "disk", "list mounted filesystems", "-t, -o", "findmnt -t ext4", "mounted mounts list"),
     ("blkid", "disk", "show block device attributes", "-o", "blkid /dev/sda1", "uuid filesystem label"),
-    ("dd", "disk", "copy/convert raw data", "if=, of=, bs=", "dd if=/dev/zero of=file bs=1M count=100", "raw copy image disk"),
+    ("dd", "disk", "copy/convert raw data", "if=, of=, bs=",
+     "dd if=/dev/zero of=file bs=1M count=100", "raw copy image disk"),
 
     # --- network ---
-    ("ip", "network", "show/manage interfaces, routes", "addr, route, link", "ip addr show", "ip address interface route"),
+    ("ip", "network", "show/manage interfaces, routes", "addr, route, link", "ip addr show", "ip address interface route"),  # noqa: E501
     ("ss", "network", "list sockets/connections", "-tulpn", "ss -tulpn", "ports listening connections sockets"),
-    ("curl", "network", "transfer data over HTTP", "-I, -L, -o, -X", "curl -I https://example.com", "http request download api"),
+    ("curl", "network", "transfer data over HTTP", "-I, -L, -o, -X",
+     "curl -I https://example.com", "http request download api"),
     ("wget", "network", "download files", "-O, -c, -q", "wget -O out.zip url", "download file http"),
     ("ping", "network", "test connectivity", "-c", "ping -c 4 8.8.8.8", "network test reachability"),
     ("dig", "network", "query DNS", "+short, @server", "dig +short google.com", "dns lookup domain"),
@@ -91,26 +96,32 @@ COMMANDS: list[CommandEntry] = [
     ("usermod", "perm", "modify user account", "-aG, -s", "usermod -aG docker app", "modify user group"),
 
     # --- systemd & logs ---
-    ("systemctl", "systemd", "control systemd services", "status, start, stop, restart, enable, --now", "systemctl restart nginx", "service daemon start stop enable"),
-    ("journalctl", "systemd", "query systemd journal", "-u, -f, --since, -n", "journalctl -u nginx -f", "logs service journal"),
+    ("systemctl", "systemd", "control systemd services", "status, start, stop, restart, enable, --now",
+     "systemctl restart nginx", "service daemon start stop enable"),
+    ("journalctl", "systemd", "query systemd journal", "-u, -f, --since, -n", "journalctl -u nginx -f", "logs service journal"),  # noqa: E501
     ("service", "systemd", "legacy service control", "start, status", "service nginx status", "service init legacy"),
-    ("logrotate", "systemd", "rotate and compress logs", "-d, -f", "logrotate -f /etc/logrotate.d/app", "logs rotate compress"),
+    ("logrotate", "systemd", "rotate and compress logs", "-d, -f",
+     "logrotate -f /etc/logrotate.d/app", "logs rotate compress"),
     ("timedatectl", "systemd", "query system time", "status, set-timezone", "timedatectl status", "time timezone date"),
 
     # --- packages ---
-    ("apt", "package", "Debian/Ubuntu package manager", "install, update, upgrade, remove, search", "apt install -y curl", "install package deb ubuntu"),
+    ("apt", "package", "Debian/Ubuntu package manager", "install, update, upgrade, remove, search",
+     "apt install -y curl", "install package deb ubuntu"),
     ("dpkg", "package", "install/query .deb packages", "-i, -l, -L, -s", "dpkg -l | grep nginx", "deb package query"),
-    ("dnf", "package", "Fedora/RHEL package manager", "install, update, remove", "dnf install -y vim", "install package rpm fedora"),
+    ("dnf", "package", "Fedora/RHEL package manager", "install, update, remove",
+     "dnf install -y vim", "install package rpm fedora"),
     ("yum", "package", "legacy RHEL package manager", "install, update", "yum install vim", "install package rpm"),
     ("pacman", "package", "Arch package manager", "-S, -Q, -R", "pacman -S vim", "install package arch"),
     ("apk", "package", "Alpine package manager", "add, update, del", "apk add curl", "install package alpine"),
 
     # --- compression & backup ---
-    ("tar", "archive", "create/extract tarballs", "-czf, -xzf, -tf", "tar czf backup.tgz /srv/app", "archive compress backup tgz"),
+    ("tar", "archive", "create/extract tarballs", "-czf, -xzf, -tf",
+     "tar czf backup.tgz /srv/app", "archive compress backup tgz"),
     ("gzip", "archive", "compress files", "-d, -k", "gzip -k file.log", "compress gzip"),
     ("zstd", "archive", "fast compression", "-d, -k", "zstd file", "compress zstd fast"),
     ("zip", "archive", "create/extract zip", "-r, -q", "zip -r out.zip dir/", "archive zip compress"),
-    ("rsync", "archive", "sync files locally/remotely", "-a, -v, -z, --delete", "rsync -avz src/ host:/dst/", "sync backup copy remote"),
+    ("rsync", "archive", "sync files locally/remotely", "-a, -v, -z, --delete",
+     "rsync -avz src/ host:/dst/", "sync backup copy remote"),
     ("scp", "archive", "copy over SSH", "-r, -P", "scp file host:/tmp/", "copy remote ssh"),
 
     # --- debugging & performance ---
@@ -128,18 +139,20 @@ COMMANDS: list[CommandEntry] = [
     ("sysctl", "system", "read/write kernel parameters", "-a, -w", "sysctl -a | grep vm", "kernel tunables parameters"),
     ("lsmod", "system", "list loaded kernel modules", "", "lsmod", "kernel modules loaded"),
     ("modprobe", "system", "load/unload kernel modules", "-r", "modprobe zram", "load kernel module"),
-    ("udevadm", "system", "query udev device events", "info, monitor", "udevadm info /dev/sda", "devices udev hardware"),
-    ("hostnamectl", "system", "query system hostname", "status, set-hostname", "hostnamectl status", "hostname system info"),
+    ("udevadm", "system", "query udev device events", "info, monitor", "udevadm info /dev/sda", "devices udev hardware"),  # noqa: E501
+    ("hostnamectl", "system", "query system hostname", "status, set-hostname", "hostnamectl status", "hostname system info"),  # noqa: E501
 
     # --- containers & virtualization ---
-    ("docker", "container", "manage Docker containers", "ps, run, exec, logs", "docker ps -a", "container docker images"),
-    ("podman", "container", "manage OCI containers rootless", "ps, run, exec", "podman ps -a", "container podman rootless"),
+    ("docker", "container", "manage Docker containers", "ps, run, exec, logs", "docker ps -a", "container docker images"),  # noqa: E501
+    ("podman", "container", "manage OCI containers rootless", "ps, run, exec", "podman ps -a", "container podman rootless"),  # noqa: E501
     ("chroot", "container", "change root directory", "", "chroot /mnt/sysroot /bin/bash", "jail isolate root fs"),
-    ("qemu-system", "container", "run virtual machines", "-m, -hda", "qemu-system-x86_64 -m 2G img.qcow2", "vm virtualization qemu"),
+    ("qemu-system", "container", "run virtual machines", "-m, -hda",
+     "qemu-system-x86_64 -m 2G img.qcow2", "vm virtualization qemu"),
 
     # --- shell utilities ---
     ("bash", "shell", "GNU Bourne shell", "-c, -x", "bash -c 'echo hi'", "shell script execute"),
-    ("xargs", "shell", "build command lines from stdin", "-n, -P, -I", "find . -name '*.log' | xargs rm", "batch arguments pipeline"),
+    ("xargs", "shell", "build command lines from stdin", "-n, -P, -I",
+     "find . -name '*.log' | xargs rm", "batch arguments pipeline"),
     ("tee", "shell", "write to file and stdout", "-a", "cmd | tee out.log", "output both log file"),
     ("env", "shell", "run with modified environment", "-i", "env VAR=1 cmd", "environment variables"),
     ("which", "shell", "locate command binary", "-a", "which python3", "find executable path"),

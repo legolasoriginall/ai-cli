@@ -85,8 +85,6 @@ def _next_version(base: Path) -> int:
     return version
 
 
-
-
 def _copytree_safe(src: Path, dst: Path) -> None:
     """Copy a directory without recursing into ai-cli's own backup store."""
     backup_root = BACKUP_DIR.expanduser().resolve()
@@ -109,6 +107,7 @@ def _copytree_safe(src: Path, dst: Path) -> None:
         return ignored
 
     shutil.copytree(src, dst, dirs_exist_ok=True, ignore=ignore)
+
 
 def protect(path: str, keep: int | None = None, kind: str = "normal") -> dict[str, Any]:
     """Snapshot a file/directory before modifying it. Optional retention keeps N newest."""
@@ -135,7 +134,8 @@ def protect(path: str, keep: int | None = None, kind: str = "normal") -> dict[st
     else:
         # directory: copytree
         _copytree_safe(src, dest)
-        meta = {"original": str(src.resolve()), "backup": str(dest), "version": version, "type": "directory", "kind": kind}
+        meta = {"original": str(src.resolve()), "backup": str(
+            dest), "version": version, "type": "directory", "kind": kind}
     (dest_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     if keep is not None:
         backups_prune(str(src), keep=max(1, int(keep)))
@@ -484,7 +484,8 @@ def protect_smart(root: str) -> dict[str, Any]:
             skipped += 1
             continue
         changed.append(str(f))
-    backed_up = [protect(str(f)) for f in ([base] if base.is_file() else base.rglob("*")) if f.is_file() and str(f) in changed]
+    backed_up = [protect(str(f)) for f in ([base] if base.is_file() else base.rglob("*"))
+                 if f.is_file() and str(f) in changed]
     return {"ok": True, "backed_up": len(backed_up), "skipped_unchanged": skipped, "changed": changed}
 
 
@@ -538,7 +539,7 @@ def backups_gc(root: str | None = None, keep: int = 10) -> dict[str, Any]:
     return {"ok": True, "keep": keep, "removed_total": total_removed, "results": results}
 
 
-def _read_version_bytes(src: Path, backups: list[dict[str, Any]], version: int | str | None) -> tuple[bytes | None, Path | None, dict[str, Any] | None]:
+def _read_version_bytes(src: Path, backups: list[dict[str, Any]], version: int | str | None) -> tuple[bytes | None, Path | None, dict[str, Any] | None]:  # noqa: E501
     """Read current or versioned backup bytes for diffing."""
     if version in (None, "current"):
         target = src
@@ -585,7 +586,7 @@ def backups_diff(path: str, left: int | str | None = None, right: int | str | No
     # Directory diff: compare hashes only.
     if left_data is None or right_data is None:
         same = _hash_any(left_path) == _hash_any(right_path) if left_path and right_path else False
-        return {"ok": True, "path": str(src), "left": left, "right": right, "same": same, "type": "directory", "left_path": str(left_path), "right_path": str(right_path)}
+        return {"ok": True, "path": str(src), "left": left, "right": right, "same": same, "type": "directory", "left_path": str(left_path), "right_path": str(right_path)}  # noqa: E501
 
     left_hash = hashlib.sha256(left_data).hexdigest()
     right_hash = hashlib.sha256(right_data).hexdigest()

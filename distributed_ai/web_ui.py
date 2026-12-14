@@ -182,19 +182,19 @@ class WebUI:
     <title>Distributed AI Network</title>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
-        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0d1117; color: #c9d1d9; min-height: 100vh; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0d1117; color: #c9d1d9; min-height: 100vh; }  # noqa: E501
         .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
-        header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 30px; padding-bottom: 20px; border-bottom: 1px solid #30363d; }
+        header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 30px; padding-bottom: 20px; border-bottom: 1px solid #30363d; }  # noqa: E501
         h1 { font-size: 1.5rem; }
         .status { display: flex; gap: 20px; font-size: 0.9rem; }
         .status-item { background: #161b22; padding: 8px 16px; border-radius: 6px; border: 1px solid #30363d; }
         .status-label { color: #8b949e; }
         .status-value { font-weight: 600; }
-        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(350px, 1fr)); gap: 20px; margin-bottom: 30px; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(350px, 1fr)); gap: 20px; margin-bottom: 30px; }  # noqa: E501
         .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 20px; }
         .card h2 { font-size: 1.1rem; margin-bottom: 16px; color: #58a6ff; }
         .model-list { display: flex; flex-direction: column; gap: 8px; }
-        .model-item { background: #0d1117; padding: 12px; border-radius: 6px; border: 1px solid #30363d; display: flex; justify-content: space-between; }
+        .model-item { background: #0d1117; padding: 12px; border-radius: 6px; border: 1px solid #30363d; display: flex; justify-content: space-between; }  # noqa: E501
         .model-name { font-weight: 600; }
         .model-meta { color: #8b949e; font-size: 0.85rem; }
         .chat { background: #161b22; border: 1px solid #30363d; border-radius: 8px; overflow: hidden; }
@@ -202,14 +202,14 @@ class WebUI:
         .messages { height: 400px; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
         .message { max-width: 80%; padding: 12px 16px; border-radius: 12px; line-height: 1.5; }
         .message.user { background: #238636; color: white; align-self: flex-end; border-bottom-right-radius: 4px; }
-        .message.assistant { background: #21262d; color: #c9d1d9; align-self: flex-start; border-bottom-left-radius: 4px; border: 1px solid #30363d; }
+        .message.assistant { background: #21262d; color: #c9d1d9; align-self: flex-start; border-bottom-left-radius: 4px; border: 1px solid #30363d; }  # noqa: E501
         .input-area { padding: 16px; border-top: 1px solid #30363d; display: flex; gap: 12px; }
-        .input-area select { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; padding: 8px 12px; border-radius: 6px; }
-        .input-area textarea { flex: 1; background: #0d1117; color: #c9d1d9; border: 1px solid #30363d; padding: 12px; border-radius: 6px; resize: none; min-height: 60px; font-family: inherit; }
-        .input-area button { background: #238636; color: white; border: none; padding: 12px 24px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+        .input-area select { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; padding: 8px 12px; border-radius: 6px; }  # noqa: E501
+        .input-area textarea { flex: 1; background: #0d1117; color: #c9d1d9; border: 1px solid #30363d; padding: 12px; border-radius: 6px; resize: none; min-height: 60px; font-family: inherit; }  # noqa: E501
+        .input-area button { background: #238636; color: white; border: none; padding: 12px 24px; border-radius: 6px; cursor: pointer; font-weight: 600; }  # noqa: E501
         .input-area button:disabled { background: #2ea043; cursor: not-allowed; }
         .node-list { display: flex; flex-direction: column; gap: 8px; }
-        .node-item { background: #0d1117; padding: 12px; border-radius: 6px; border: 1px solid #30363d; display: flex; justify-content: space-between; align-items: center; }
+        .node-item { background: #0d1117; padding: 12px; border-radius: 6px; border: 1px solid #30363d; display: flex; justify-content: space-between; align-items: center; }  # noqa: E501
         .node-info { display: flex; flex-direction: column; gap: 4px; }
         .node-name { font-weight: 600; }
         .node-meta { color: #8b949e; font-size: 0.8rem; }
@@ -222,9 +222,9 @@ class WebUI:
         <header>
             <h1>🌐 Distributed AI Network</h1>
             <div class="status">
-                <div class="status-item"><span class="status-label">Node</span> <span class="status-value" id="node-id">-</span></div>
-                <div class="status-item"><span class="status-label">Peers</span> <span class="status-value" id="peer-count">0</span></div>
-                <div class="status-item"><span class="status-label">Models</span> <span class="status-value" id="model-count">0</span></div>
+                <div class="status-item"><span class="status-label">Node</span> <span class="status-value" id="node-id">-</span></div>  # noqa: E501
+                <div class="status-item"><span class="status-label">Peers</span> <span class="status-value" id="peer-count">0</span></div>  # noqa: E501
+                <div class="status-item"><span class="status-label">Models</span> <span class="status-value" id="model-count">0</span></div>  # noqa: E501
             </div>
         </header>
 
@@ -272,7 +272,7 @@ class WebUI:
             data.models.forEach(m => {
                 const div = document.createElement('div');
                 div.className = 'model-item';
-                div.innerHTML = `<span class="model-name">${m.model_id}</span><span class="model-meta">${m.shards} shards • ${m.nodes} nodes</span>`;
+                div.innerHTML = `<span class="model-name">${m.model_id}</span><span class="model-meta">${m.shards} shards • ${m.nodes} nodes</span>`;  # noqa: E501
                 container.appendChild(div);
                 const opt = document.createElement('option');
                 opt.value = m.model_id;

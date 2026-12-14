@@ -26,30 +26,30 @@ class DistributedAIConfig:
     # Network
     bootstrap_nodes: list[str] = field(default_factory=list)
     signaling_server: str = "ws://localhost:8084"
-    
+
     # Model
     default_model: str = "qwen2.5:1.5b"
     default_provider: str = "local"
-    
+
     # Inference
     max_tokens: int = 300
     temperature: float = 0.7
     top_p: float = 0.95
     stream: bool = False
-    
+
     # Security
     encryption_enabled: bool = True
     verify_ssl: bool = True
-    
+
     # Timeouts
     connect_timeout: float = 10.0
     inference_timeout: float = 120.0
     stream_timeout: float = 30.0
-    
+
     # Retries
     max_retries: int = 3
     retry_delay: float = 1.0
-    
+
     # Local paths
     model_dir: str = "./models"
     cache_dir: str = "./cache"
@@ -103,23 +103,23 @@ class ModelInfo:
 class DistributedAIClient:
     """
     High-level client for interacting with the Distributed AI Network.
-    
+
     Usage:
         client = DistributedAIClient()
         result = await client.infer("Hello, world!")
         print(result.text)
     """
-    
+
     def __init__(self, config: DistributedAIConfig | None = None, **kwargs: Any):
         self.config = config or DistributedAIConfig(**kwargs)
         self.session: aiohttp.ClientSession | None = None
         self.ws: Any = None
         self.node_id: str | None = None
         self.connected = False
-        
+
         # Event handlers
         self._event_handlers: dict[str, list[Callable[..., Any]]] = defaultdict(list)
-        
+
         # Connection state
         self._connected = False
         self._reconnecting = False
@@ -136,13 +136,13 @@ class DistributedAIClient:
         """Connect to the distributed AI network"""
         if self._connected:
             return self.node_id or ""
-        
+
         self.node_id = node_id or f"client-{secrets.token_hex(8)}"
         self.session = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=self.config.connect_timeout),
             connector=aiohttp.TCPConnector(ssl=self.config.verify_ssl)
         )
-        
+
         # Try to connect to signaling server
         try:
             self.ws = await websockets.connect(
@@ -151,7 +151,7 @@ class DistributedAIClient:
                 ping_timeout=10
             )
             self._connected = True
-            
+
             # Register with signaling server
             await self._send_ws({
                 "type": "join",
@@ -159,14 +159,14 @@ class DistributedAIClient:
                 "role": "client",
                 "capabilities": {}
             })
-            
+
             # Start message handler
             asyncio.create_task(self._ws_message_handler())
-            
+
         except Exception as e:
             logger.warning(f"Could not connect to signaling server: {e}")
             # Continue without WebRTC
-        
+
         self._connected = True
         self._emit("connected", {"node_id": self.node_id})
         logger.info(f"Connected as {self.node_id}")
@@ -176,24 +176,24 @@ class DistributedAIClient:
         """Disconnect from the network"""
         if not self._connected:
             return
-        
+
         self._connected = False
-        
+
         if self.ws:
             await self.ws.close()
             self.ws = None
-        
+
         if self.session:
             await self.session.close()
             self.session = None
-        
+
         if self._reconnect_task:
             self._reconnect_task.cancel()
             try:
                 await self._reconnect_task
             except asyncio.CancelledError:
                 pass
-        
+
         self._emit("disconnected", {})
         logger.info("Disconnected from network")
 
@@ -214,27 +214,27 @@ class DistributedAIClient:
     async def _handle_ws_message(self, data: dict[str, Any]) -> None:
         """Handle incoming signaling message"""
         msg_type = data.get("type")
-        
+
         if msg_type == "welcome":
             self.node_id = data.get("peer_id", self.node_id)
             self._emit("welcome", data)
-            
+
         elif msg_type == "peer_list":
             for peer in data.get("peers", []):
                 self._emit("peer_joined", peer)
-                
+
         elif msg_type == "peer_joined":
             self._emit("peer_joined", data)
-            
+
         elif msg_type == "peer_left":
             self._emit("peer_left", data)
-            
+
         elif msg_type in ["offer", "answer", "ice_candidate"]:
             self._emit(f"webrtc_{msg_type}", data)
-            
+
         elif msg_type == "model_response":
             self._emit("model_response", data)
-            
+
         elif msg_type == "error":
             self._emit("error", data)
 
@@ -242,7 +242,7 @@ class DistributedAIClient:
         """Schedule reconnection attempt"""
         if self._reconnecting or self._reconnect_task:
             return
-        
+
         async def _reconnect() -> None:
             self._reconnecting = True
             for attempt in range(self.config.max_retries):
@@ -255,7 +255,7 @@ class DistributedAIClient:
                     logger.warning(f"Reconnection attempt {attempt + 1} failed: {e}")
             self._reconnecting = False
             self._emit("reconnect_failed", {})
-        
+
         self._reconnect_task = asyncio.create_task(_reconnect())
 
     async def _send_ws(self, data: dict[str, Any]) -> None:
@@ -274,19 +274,19 @@ class DistributedAIClient:
     ) -> InferenceResult:
         """
         Run inference on the distributed network.
-        
+
         Args:
             prompt: The prompt to send to the model
             options: Inference options (model, provider, etc.)
-            
+
         Returns:
             InferenceResult with the generated text and metadata
         """
         if not self._connected:
             await self.connect()
-        
+
         opts = options or InferenceOptions()
-        
+
         # Build request
         request = {
             "prompt": prompt,
@@ -300,17 +300,17 @@ class DistributedAIClient:
             "stop_sequences": opts.stop_sequences,
             "stop_at_token_limit": opts.stop_at_token_limit
         }
-        
+
         if opts.system_prompt:
             request["system"] = opts.system_prompt
-        
+
         # Try WebRTC first if connected
         if self.ws and self.ws.open:
             try:
                 return await self._infer_webrtc(request)
             except Exception as e:
                 logger.warning(f"WebRTC inference failed, falling back to HTTP: {e}")
-        
+
         # Fallback to HTTP API
         return await self._infer_http(request)
 
@@ -319,24 +319,24 @@ class DistributedAIClient:
         # Find available worker peer
         # This is simplified - real implementation would track worker peers
         request_id = f"req_{int(time.time() * 1000)}_{secrets.token_hex(4)}"
-        
+
         # Send request via data channel
         # This is simplified - real impl would use data channels
         future: asyncio.Future[Any] = asyncio.Future()
         request_id_key = request_id
-        
+
         # Store future for response
         if not hasattr(self, '_pending_requests'):
             self._pending_requests: dict[str, asyncio.Future[Any]] = {}
         self._pending_requests[request_id_key] = future
-        
+
         # Send request
         await self._send_ws({
             "type": "model_request",
             "request_id": request_id,
             "payload": request
         })
-        
+
         try:
             response = await asyncio.wait_for(future, timeout=self.config.inference_timeout)
             return InferenceResult(**response)
@@ -349,12 +349,12 @@ class DistributedAIClient:
         """Run inference via HTTP API"""
         if not self.session:
             self.session = aiohttp.ClientSession()
-        
+
         url = "http://localhost:8080/api/inference"  # Default to local
-        
+
         # Try to find a worker peer
         # In production, this would discover from the network
-        
+
         try:
             async with self.session.post(
                 url,
@@ -364,7 +364,7 @@ class DistributedAIClient:
                 if resp.status != 200:
                     text = await resp.text()
                     raise RuntimeError(f"Inference failed: {resp.status} - {text}")
-                
+
                 data = await resp.json()
                 return InferenceResult(
                     text=data.get("text", ""),
@@ -388,17 +388,17 @@ class DistributedAIClient:
     ) -> AsyncGenerator[str, None]:
         """
         Stream inference tokens as they are generated.
-        
+
         Args:
             prompt: The prompt to send to the model
             options: Inference options
-            
+
         Yields:
             Text chunks as they are generated
         """
         opts = options or InferenceOptions()
         opts.stream = True
-        
+
         request = {
             "prompt": prompt,
             "model": opts.model or self.config.default_model,
@@ -410,12 +410,12 @@ class DistributedAIClient:
             "system_prompt": opts.system_prompt,
             "stop_sequences": opts.stop_sequences
         }
-        
+
         if not self.session:
             self.session = aiohttp.ClientSession()
-        
+
         url = "http://localhost:8080/api/inference/stream"
-        
+
         try:
             async with self.session.post(
                 url,
@@ -425,7 +425,7 @@ class DistributedAIClient:
                 if resp.status != 200:
                     text = await resp.text()
                     raise RuntimeError(f"Stream inference failed: {resp.status} - {text}")
-                
+
                 async for line in resp.content:
                     if line:
                         text_line = line.decode('utf-8').strip()
@@ -442,7 +442,7 @@ class DistributedAIClient:
     # Model Management
     # ========================================================================
 
-    async def list_models(self, 
+    async def list_models(self,
                           query: str = "",
                           category: str | None = None,
                           tags: list[str] | None = None,
@@ -457,7 +457,7 @@ class DistributedAIClient:
         """List available models in the marketplace"""
         if not self.session:
             self.session = aiohttp.ClientSession()
-        
+
         params = {
             "q": query,
             "category": category,
@@ -471,10 +471,10 @@ class DistributedAIClient:
             "limit": limit,
             "offset": 0
         }
-        
+
         # Remove None values
         clean_params: dict[str, Any] = {k: v for k, v in params.items() if v is not None}
-        
+
         async with self.session.get(
             "http://localhost:8080/api/models",
             params=clean_params
@@ -488,7 +488,7 @@ class DistributedAIClient:
         """Get model details by ID"""
         if not self.session:
             self.session = aiohttp.ClientSession()
-        
+
         async with self.session.get(
             f"http://localhost:8080/api/models/{model_id}"
         ) as resp:
@@ -604,11 +604,11 @@ class DistributedAISyncClient:
     """
     Synchronous wrapper around DistributedAIClient for simple use cases.
     """
-    
+
     def __init__(self, config: DistributedAIConfig | None = None):
         self._async_client = DistributedAIClient(config)
         self._loop: asyncio.AbstractEventLoop | None = None
-    
+
     def _get_loop(self) -> asyncio.AbstractEventLoop:
         if self._loop is None:
             try:
@@ -618,26 +618,26 @@ class DistributedAISyncClient:
                 asyncio.set_event_loop(self._loop)
         assert self._loop is not None
         return self._loop
-    
+
     def connect(self, node_id: str | None = None) -> str:
         return self._get_loop().run_until_complete(self._async_client.connect(node_id))
-    
+
     def disconnect(self) -> None:
         self._get_loop().run_until_complete(self._async_client.disconnect())
-    
+
     def infer(self, prompt: str, options: InferenceOptions | None = None) -> InferenceResult:
         return self._get_loop().run_until_complete(self._async_client.infer(prompt, options))
-    
+
     def list_models(self, **kwargs: Any) -> list[ModelInfo]:
         return self._get_loop().run_until_complete(self._async_client.list_models(**kwargs))
-    
+
     def get_model(self, model_id: str) -> ModelInfo:
         return self._get_loop().run_until_complete(self._async_client.get_model(model_id))
-    
+
     def __enter__(self) -> "DistributedAISyncClient":
         self.connect()
         return self
-    
+
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         self.disconnect()
 

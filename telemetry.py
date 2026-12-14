@@ -2,7 +2,7 @@
 
 Usage:
     from telemetry import get_logger, record_metric
-    
+
     log = get_logger(__name__)
     log.info("starting task", task="build", version="1.0")
     record_metric("ai.code.turns", 3, {"model": "qwen", "provider": "local"})
@@ -151,5 +151,3 @@ def run_logged(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str
     log.debug("running command", cmd=cmd)
     with timed("subprocess.duration_ms", {"cmd": cmd[0]}):
         return cast(subprocess.CompletedProcess[str], subprocess.run(cmd, **kwargs))
-
-

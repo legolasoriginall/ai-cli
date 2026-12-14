@@ -219,7 +219,7 @@ class ModelEncryptor:
             raise ValueError(f"Missing public key: {key_id}")
 
         public_key = cast("rsa.RSAPublicKey", serialization.load_pem_public_key(key_info.public_key))
-        
+
         # Encrypt with RSA-OAEP
         ciphertext = public_key.encrypt(
             data,
@@ -281,7 +281,7 @@ class SecureInferenceChannel:
         """Add peer's public key"""
         peer_public_key = X25519PublicKey.from_public_bytes(peer_public_key_bytes)
         self.peer_public_keys[peer_id] = peer_public_key
-        
+
         # Derive shared key
         local_private = self.key_manager.keys[self.local_key_id].private_key
         if local_private is None:
@@ -407,7 +407,7 @@ def hash_password(password: str, salt: bytes | None = None) -> tuple[str, bytes]
     """Hash password using PBKDF2"""
     if salt is None:
         salt = secrets.token_bytes(16)
-    
+
     kdf = PBKDF2HMAC(
         algorithm=hashes.SHA256(),
         length=32,
@@ -422,5 +422,3 @@ def verify_password(password: str, hashed: str, salt: bytes) -> bool:
     """Verify password against hash"""
     key, _ = hash_password(password, salt)
     return secrets.compare_digest(key, hashed)
-
-

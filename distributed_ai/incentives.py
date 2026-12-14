@@ -148,13 +148,13 @@ class TokenEconomy:
     Manages accounts, transactions, and consensus.
     """
 
-    def __init__(self, 
+    def __init__(self,
                  initial_supply: int = 100_000_000_000,  # 100B tokens
                  block_reward: int = 1000,
                  block_time: float = 10.0,  # seconds
                  stake_threshold: int = 1_000_000,
                  slash_percentage: float = 0.1):
-        
+
         self.initial_supply = initial_supply
         self.block_reward = block_reward
         self.block_time = block_time
@@ -456,7 +456,7 @@ class TokenEconomy:
             raise ValueError("No validators available")
 
         previous_block = self.blocks[-1]
-        
+
         block = Block(
             block_id=hashlib.sha256(f"{self.current_height + 1}{time.time()}".encode()).hexdigest()[:16],
             height=self.current_height + 1,
@@ -467,16 +467,16 @@ class TokenEconomy:
         )
 
         block.merkle_root = block.compute_merkle_root()
-        
+
         # Sign block (simplified)
         # In production, validator would sign with their private key
-        
+
         self.blocks.append(block)
         self.current_height += 1
-        
+
         # Distribute block reward
         self.accounts[validator].balance += self.block_reward
-        
+
         return block
 
 
@@ -510,7 +510,7 @@ class IncentiveManager:
             )
 
         self.node_address = self.token_economy._public_key_to_address(public_key)
-        
+
         # Create account if not exists
         if self.node_address not in self.token_economy.accounts:
             self.token_economy.create_account(public_key)
@@ -616,5 +616,3 @@ def sign_transaction(tx: Transaction, private_key: ed25519.Ed25519PrivateKey) ->
 def verify_transaction(tx: Transaction) -> bool:
     """Verify transaction signature"""
     return tx.verify_signature()
-
-

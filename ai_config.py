@@ -46,6 +46,8 @@ DEFAULTS = {
 # Validation rules for config values. Note: bool is a subclass of int in
 # Python, so numeric validators must reject it explicitly (True is not a
 # valid temperature / token count).
+
+
 def _is_number(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 

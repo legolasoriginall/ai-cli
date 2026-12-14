@@ -36,31 +36,31 @@ DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 
 TOOLS: list[dict[str, Any]] = [
     {"name": "protect", "description": "Snapshot a file/dir before changing it; optional keep retention",
-     "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "keep": {"type": "integer"}}, "required": ["path"]}},
+     "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "keep": {"type": "integer"}}, "required": ["path"]}},  # noqa: E501
     {"name": "backup", "description": "Make a versioned backup; optional keep retention",
-     "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "keep": {"type": "integer"}}, "required": ["path"]}},
-    {"name": "recover", "description": "Restore a file/dir from backup to original; optional version; audit rollback-ready",
-     "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "version": {"type": "integer"}}, "required": ["path"]}},
+     "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "keep": {"type": "integer"}}, "required": ["path"]}},  # noqa: E501
+    {"name": "recover", "description": "Restore a file/dir from backup to original; optional version; audit rollback-ready",  # noqa: E501
+     "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "version": {"type": "integer"}}, "required": ["path"]}},  # noqa: E501
     {"name": "verify", "description": "Check file integrity (magic bytes + truncation + any retained backup hash)",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
     {"name": "salvage", "description": "Copy readable bytes from a damaged source",
-     "inputSchema": {"type": "object", "properties": {"src": {"type": "string"}, "dst": {"type": "string"}}, "required": ["src", "dst"]}},
+     "inputSchema": {"type": "object", "properties": {"src": {"type": "string"}, "dst": {"type": "string"}}, "required": ["src", "dst"]}},  # noqa: E501
     {"name": "verify_all", "description": "Verify every backed-up original + backup",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
     {"name": "recover_all", "description": "Restore every backed-up file once; audit each restore",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
-    {"name": "recover_test", "description": "End-to-end self-test; full=true tests cancellation/resume, rollback, retention, encryption, hardlinks, directory restore, corrupted image, optional inpainting, MCP",
+    {"name": "recover_test", "description": "End-to-end self-test; full=true tests cancellation/resume, rollback, retention, encryption, hardlinks, directory restore, corrupted image, optional inpainting, MCP",  # noqa: E501
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "full": {"type": "boolean"}}}},
-    {"name": "recover_report", "description": "Restoration history + hash before/after + rollback-ready audit + hash-chain verification",
+    {"name": "recover_report", "description": "Restoration history + hash before/after + rollback-ready audit + hash-chain verification",  # noqa: E501
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "limit": {"type": "integer"}}}},
     {"name": "recover_audit_verify", "description": "Verify append-only hash-chained restoration audit",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}}},
-    {"name": "reconstruct", "description": "Best-effort damaged reconstruction; optional AI inpainting for damaged images; never claims original",
-     "inputSchema": {"type": "object", "properties": {"src": {"type": "string"}, "dst": {"type": "string"}, "ai_inpaint": {"type": "boolean"}}, "required": ["src"]}},
+    {"name": "reconstruct", "description": "Best-effort damaged reconstruction; optional AI inpainting for damaged images; never claims original",  # noqa: E501
+     "inputSchema": {"type": "object", "properties": {"src": {"type": "string"}, "dst": {"type": "string"}, "ai_inpaint": {"type": "boolean"}}, "required": ["src"]}},  # noqa: E501
     {"name": "protect_smart", "description": "Incremental backup of changed files by hash",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
     {"name": "protect_hard", "description": "Hard-linked space-efficient versioned backup; optional keep retention",
-     "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "keep": {"type": "integer"}}, "required": ["path"]}},
+     "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "keep": {"type": "integer"}}, "required": ["path"]}},  # noqa: E501
 ]
 
 
@@ -177,10 +177,12 @@ def handle_request(req: Any) -> dict[str, Any] | None:
             return _error(rid, -32602, "Invalid params: missing required arguments", {"missing": missing})
         try:
             result = call_tool(name, args)
-            payload = {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}]}}
+            payload = {"jsonrpc": "2.0", "id": rid, "result": {"content": [
+                {"type": "text", "text": json.dumps(result, ensure_ascii=False)}]}}
             return None if notification else payload
         except Exception as exc:  # noqa: BLE001
-            payload = {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": str(exc)}], "isError": True}}
+            payload = {"jsonrpc": "2.0", "id": rid, "result": {
+                "content": [{"type": "text", "text": str(exc)}], "isError": True}}
             return None if notification else payload
 
     return None if notification else _error(rid, -32601, f"Method not found: {method}")
