@@ -64,8 +64,12 @@ def _dtype_from_env() -> Any:
         HAS_TORCH = False
 
     choice = os.environ.get("AI_DTYPE", "float32").lower()
+    if not HAS_TORCH:
+        # Without torch, we can only return the default dtype as a string
+        # The caller (load_model) will handle the actual torch import
+        return "float32"
     if choice in ("bfloat16", "bf16"):
-        if HAS_TORCH and torch.cuda.is_available():
+        if torch.cuda.is_available():
             return torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float32
         try:
             with open("/proc/cpuinfo", "r", encoding="utf-8", errors="ignore") as fh:
