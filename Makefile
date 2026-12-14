@@ -7,6 +7,7 @@ check:
 	bash -n ai
 	bash -n run
 	python3 -m py_compile *.py
+	python3 scripts/review_gate.py
 
 test: check
 	python3 -m pip install -q pytest

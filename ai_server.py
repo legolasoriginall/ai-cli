@@ -143,7 +143,7 @@ def rate_limit_allows(client_ip: str) -> bool:
     now = time.time()
     with _rate_limit_lock:
         _prune_stale_buckets(now)
-        bucket = _rate_limit_buckets[client_ip]
+        bucket = _rate_limit_buckets.setdefault(client_ip, [])
         cutoff = now - RATE_LIMIT_WINDOW
         while bucket and bucket[0] < cutoff:
             bucket.pop(0)

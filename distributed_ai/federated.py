@@ -17,12 +17,28 @@ if TYPE_CHECKING:
     from .network import P2PNetwork
 from collections import defaultdict
 
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
-from torch.utils.data import DataLoader
+try:
+    import torch
+    import torch.nn as nn
+    import torch.nn.functional as F
+    from torch.utils.data import DataLoader
+
+    HAS_TORCH = True
+except ImportError:  # pragma: no cover - optional runtime dep
+    torch = None
+    nn = None
+    F = None
+    DataLoader = None
+    HAS_TORCH = False
 
 logger = logging.getLogger(__name__)
+
+
+def _require_torch() -> None:
+    if not HAS_TORCH:
+        raise ImportError(
+            "torch is required for federated learning; install with `pip install torch`"
+        )
 
 
 class FederatedAlgorithm(Enum):

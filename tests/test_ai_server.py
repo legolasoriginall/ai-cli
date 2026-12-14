@@ -167,5 +167,69 @@ class TestRequestCoalescing:
         assert "event" in entry
 
 
+class TestRateLimit:
+    def setup_method(self) -> None:
+        import ai_server
+
+        ai_server.RATE_LIMIT_ENABLED = True
+        ai_server.RATE_LIMIT_WINDOW = 60
+        ai_server.RATE_LIMIT_MAX_REQUESTS = 2
+        ai_server._rate_limit_buckets = {}
+        ai_server._rate_limit_lock = threading.Lock()
+        ai_server._last_rate_limit_sweep = 0.0
+
+    def test_rate_limit_allows_within_limit(self) -> None:
+        import ai_server
+
+        assert ai_server.rate_limit_allows("1.2.3.4") is True
+        assert ai_server.rate_limit_allows("1.2.3.4") is True
+
+    def test_rate_limit_blocks_over_limit(self) -> None:
+        import ai_server
+
+        ai_server.rate_limit_allows("1.2.3.4")
+        ai_server.rate_limit_allows("1.2.3.4")
+        assert ai_server.rate_limit_allows("1.2.3.4") is False
+
+    def test_rate_limit_disabled_allows_all(self) -> None:
+        import ai_server
+
+        ai_server.RATE_LIMIT_ENABLED = False
+        for _ in range(1000):
+            assert ai_server.rate_limit_allows("9.9.9.9") is True
+
+
+class TestAuthorized:
+    def setup_method(self) -> None:
+        import ai_server
+
+        ai_server.SERVER_TOKEN = ""
+        ai_server.RATE_LIMIT_ENABLED = False
+
+    def _make_handler(self, headers: dict[str, str]) -> Any:
+        import ai_server
+
+        handler = ai_server.Handler.__new__(ai_server.Handler)
+        handler.headers = cast(Any, headers)
+        handler.path = "/health"
+        return handler
+
+    def test_authorized_no_token_allows(self) -> None:
+        handler = self._make_handler({"Host": "127.0.0.1"})
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(handler, "_send_error"))
+            assert handler._authorized() is True
+
+    def test_authorized_wrong_token_rejected(self) -> None:
+        import ai_server
+
+        ai_server.SERVER_TOKEN = "secret"
+        handler = self._make_handler({"Host": "127.0.0.1", "Authorization": "Bearer wrong"})
+        with contextlib.ExitStack() as stack:
+            mock_send = stack.enter_context(patch.object(handler, "_send_error"))
+            assert handler._authorized() is False
+            mock_send.assert_called_once()
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
