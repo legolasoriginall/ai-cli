@@ -8,7 +8,6 @@ to ensure privacy in the distributed network.
 import os
 import json
 import base64
-import hashlib
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -90,35 +89,31 @@ class KeyManager:
         """Generate a new AES-256-GCM symmetric key"""
         key_id = key_id or f"sym-{secrets.token_hex(16)}"
         key = AESGCM.generate_key(bit_length=256)
-        
         enc_key = EncryptionKey(
             key_id=key_id,
             algorithm="AES-256-GCM",
             private_key=key
         )
-        self.keys[key_id] = EncryptionKey(
-            key_id=key_id,
-            algorithm="AES-256-GCM",
-            private_key=key
-        )
-        self._save_key(self.keys[key_id])
-        return self.keys[key_id]
+        self.keys[key_id] = enc_key
+        self._save_key(enc_key)
+        return enc_key
 
     def generate_x25519_keypair(self, key_id: str | None = None) -> EncryptionKey:
         """Generate X25519 key pair for ECDH"""
         key_id = key_id or f"x25519-{secrets.token_hex(16)}"
-        private_key = X25519PrivateKey.generate()
-        public_key = private_key.public_key()
+        # Correctly generate a private X25519 key
+        private_key_obj = X25519PrivateKey.generate()
+        public_key_obj = private_key_obj.public_key()
 
         enc_key = EncryptionKey(
             key_id=key_id,
             algorithm="X25519",
-            private_key=private_key.private_bytes(
+            private_key=private_key_obj.private_bytes(
                 encoding=serialization.Encoding.Raw,
                 format=serialization.PrivateFormat.Raw,
                 encryption_algorithm=serialization.NoEncryption()
             ),
-            public_key=public_key.public_bytes(
+            public_key=public_key_obj.public_bytes(
                 encoding=serialization.Encoding.Raw,
                 format=serialization.PublicFormat.Raw
             )
@@ -187,9 +182,8 @@ class ModelEncryptor:
         aesgcm = AESGCM(key_info.private_key)
         nonce = secrets.token_bytes(12)  # 96-bit nonce for AES-GCM
 
-        # Serialize weights
-        import pickle
-        plaintext = pickle.dumps(weights)
+        # Serialize weights using JSON (safer than pickle)
+        plaintext = json.dumps(weights).encode("utf-8")
 
         # Encrypt
         ciphertext = aesgcm.encrypt(nonce, plaintext, None)
@@ -210,8 +204,7 @@ class ModelEncryptor:
         aesgcm = AESGCM(key_info.private_key)
         plaintext = aesgcm.decrypt(encrypted.nonce, encrypted.ciphertext, None)
 
-        import pickle
-        return cast(dict[str, Any], pickle.loads(plaintext))
+        return cast(dict[str, Any], json.loads(plaintext.decode("utf-8")))
 
     def encrypt_with_public_key(self, data: bytes, key_id: str) -> EncryptedData:
         """Encrypt data using RSA public key"""
