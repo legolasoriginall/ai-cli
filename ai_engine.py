@@ -29,6 +29,8 @@ import time
 from collections.abc import Callable
 from typing import Any, cast
 
+LOGGER = logging.getLogger(__name__)
+
 from ai_utils import (
     command_only_messages,
     extract_bash_command,
@@ -184,24 +186,17 @@ def load_model(model_id: str, progress: bool = True) -> LocalModel:
         except TypeError:
             # transformers < 4.56 spells this kwarg `torch_dtype`.
             model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=dtype, **only_local)
-    except Exception as e:
+    except Exception:
         if only_local:
-            logger.error(
+            LOGGER.exception(
                 "AI_OFFLINE=1 and model '%s' is not cached locally.", model_id,
-                exc_info=True,
             )
-            print(
-                f"Error: AI_OFFLINE=1 and model '{model_id}' is not cached locally.",
-                file=sys.stderr,
-            )
-            print("  Unset AI_OFFLINE or use a cached model id.", file=sys.stderr)
-            raise SystemExit(1) from e
+            raise SystemExit(1)
         # Some architectures are only supported through transformers' own pipeline.
         try:
             return LocalModel(pipe=pipeline("text-generation", model=model_id, device=-1))
-        except Exception as first_error:
-            logger.error("could not load model '%s': %s", model_id, first_error)
-            print(f"Error: could not load model '{model_id}': {first_error}", file=sys.stderr)
+        except Exception as err:  # noqa: BLE001
+            LOGGER.error("could not load model '%s': %s", model_id, err)
             raise SystemExit(1) from None
     model.eval()
     return LocalModel(model=model, tokenizer=tokenizer)

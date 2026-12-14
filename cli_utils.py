@@ -5,7 +5,8 @@ Consolidates common flag parsing patterns used across modules.
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 
 def flag_value(args: Sequence[str], flag: str, default: str = "") -> str:

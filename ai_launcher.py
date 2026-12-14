@@ -90,7 +90,8 @@ def load_config(lib_dir: str) -> dict[str, Any]:
         from ai_config import load_config as _load_config
         result: dict[str, Any] = _load_config()
         return result
-    except Exception:
+    except Exception as load_error:  # noqa: BLE001
+        LOGGER.warning("Failed to load config: %s", load_error)
         return {}
 
 
@@ -293,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
         argv = sys.argv[1:]
 
     # Resolve paths
-    ai_self_dir, lib_dir, engine = resolve_paths()
+    _ai_self_dir, lib_dir, engine = resolve_paths()
 
     # Load config
     config = load_config(lib_dir)

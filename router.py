@@ -9,10 +9,10 @@ Returns the answer plus which provider/model actually served it.
 Tracks lightweight local usage stats (no uploads).
 """
 
+import fcntl
 import json
 import os
 import time
-import fcntl
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict, cast
 
@@ -86,8 +86,9 @@ def _auto_order(order: tuple[str, ...]) -> tuple[str, ...]:
         discovered = tuple(p for p in free_ai.discover_order() if p in ("opencode", "blockrun"))
         if discovered:
             return ("local",) + discovered
-    except Exception:  # noqa: BLE001 - discovery must never break a route
-        pass
+    except Exception:
+        import logging
+        logging.getLogger(__name__).debug("Provider discovery failed", exc_info=True)
     return order
 
 
