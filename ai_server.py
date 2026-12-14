@@ -34,6 +34,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import logging
 import math
 import os
 import signal
@@ -41,12 +42,19 @@ import sys
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import server_auth
-from ai_engine import DEFAULT_MODEL, DEFAULT_TEMPERATURE, embed_texts, generate_reply, load_model
+from ai_engine import (
+    DEFAULT_MODEL,
+    DEFAULT_TEMPERATURE,
+    embed_texts,
+    generate_reply,
+    load_model,
+)
 from ai_utils import extract_bash_command
 from cache_utils import LRUCache, TokenCache
 from errors import (
@@ -69,6 +77,9 @@ PID_FILE = Path(os.environ.get("AI_SERVER_PID", os.path.expanduser("~/.cache/ai-
 # Shared secret required on every request. Empty disables the check, which is
 # only allowed when explicitly opted into (see --no-auth).
 SERVER_TOKEN = ""
+
+# Module logger
+LOGGER = logging.getLogger(__name__)
 
 # Requests larger than this are refused: /generate payloads are prompts, not
 # uploads, and an unbounded body is a trivial memory-exhaustion vector.
@@ -236,14 +247,14 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         # Keep logs quiet on mobile; only errors matter.
         if "POST" in fmt and "404" in (args[1] if len(args) > 1 else ""):
-            print("[server] " + (fmt % args), file=sys.stderr)
+            LOGGER.debug("[server] " + (fmt % args))
 
     def _send_error(self, err: AiCliError, **extra: Any) -> None:
         self._send(err.http_status, {**err.to_dict(), **extra})
 
     def _check_rate_limit(self) -> bool:
         """Check if the client IP has exceeded the rate limit. Returns True if allowed."""
-        client_ip = self.client_address[0] if self.client_address else "unknown"
+        client_ip: str = self.client_address[0] if self.client_address else "unknown"
         if not rate_limit_allows(client_ip):
             self._send_error(RateLimitError("rate limit exceeded",
                                             hint=f"max {RATE_LIMIT_MAX_REQUESTS} requests per {RATE_LIMIT_WINDOW}s"))
@@ -252,7 +263,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _authorized(self) -> bool:
         """Check Host (rebinding) and the bearer token before doing any work."""
-        if not server_auth.host_allowed(self.headers.get("Host", "")):
+        host_header: str = self.headers.get("Host", "")
+        if not server_auth.host_allowed(host_header):
             self._send_error(ForbiddenError("invalid Host header"))
             return False
         if not SERVER_TOKEN:
@@ -264,7 +276,7 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def _send(self, code: int, payload: Any) -> None:
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        body: bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         try:
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -309,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         try:
-            length = int(self.headers.get("Content-Length", "0"))
+            length: int = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             self._send_error(BadRequestError("invalid Content-Length"))
             return
@@ -319,7 +331,7 @@ class Handler(BaseHTTPRequestHandler):
                 context={"max_bytes": MAX_BODY_BYTES, "got": length}))
             return
         try:
-            data = json.loads(self.rfile.read(length) or b"{}")
+            data: dict[str, Any] = json.loads(self.rfile.read(length) or b"{}")
         except Exception as exc:  # noqa: BLE001
             self._send_error(BadRequestError(f"bad request: {exc}"))
             return
@@ -407,7 +419,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def _send_stream_line(self, payload: dict[str, Any]) -> None:
-        body = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+        body: bytes = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
         try:
             self.wfile.write(body)
             self.wfile.flush()
@@ -630,7 +642,7 @@ def _generate_coalesced(key: str, produce: Callable[[], str]) -> str:
         result = produce()
         entry["answer"] = result
         return result
-    except BaseException as exc:  # noqa: BLE001 - followers re-raise it
+    except BaseException as exc:
         entry["error"] = exc
         raise
     finally:
@@ -704,7 +716,7 @@ async def load_model_asyncio(model_id: str) -> None:
     except SystemExit:
         STARTUP_ERROR = f"failed to load {model_id}"
         raise ModelLoadError(STARTUP_ERROR) from None
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         STARTUP_ERROR = str(exc)[:400]
         raise ModelLoadError(STARTUP_ERROR) from exc
 
@@ -719,7 +731,7 @@ def _async_write(writer: asyncio.StreamWriter, status: int, payload: dict[str, A
     reason = _REASONS.get(status, "OK")
     writer.write(
         f"HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; charset=utf-8\r\n"
-        f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode("utf-8") + body)
+        f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body)
 
 
 def _async_authorized(headers: dict[str, str]) -> AiCliError | None:
@@ -765,7 +777,7 @@ async def _read_json_body(reader: asyncio.StreamReader, headers: dict[str, str])
     body = await reader.readexactly(length) if length else b"{}"
     try:
         data = json.loads(body or b"{}")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise BadRequestError(f"bad request: {exc}") from exc
     if not isinstance(data, dict):
         raise BadRequestError("payload must be a JSON object")
@@ -975,9 +987,9 @@ def warmup(model: Any, max_new_tokens: int = 1) -> None:
             else:
                 # Bare HF pipeline (also used by tests).
                 model("hi", max_new_tokens=max_new_tokens, do_sample=False)
-        print("Warmup complete.", file=sys.stderr)
+        LOGGER.info("Warmup complete.")
     except Exception as exc:  # noqa: BLE001
-        print(f"Warmup skipped: {exc}", file=sys.stderr)
+        LOGGER.warning(f"Warmup skipped: {exc}")
 
 
 def load_model_async(model_id: str) -> None:
@@ -991,10 +1003,7 @@ def load_model_async(model_id: str) -> None:
             STARTUP_ERROR = f"failed to load {model_id}"
         except Exception as exc:  # noqa: BLE001
             STARTUP_ERROR = str(exc)[:400]
-        print(
-            "Model ready." if MODEL is not None else f"Model load failed: {STARTUP_ERROR}",
-            file=sys.stderr,
-        )
+        LOGGER.info("Model ready." if MODEL is not None else f"Model load failed: {STARTUP_ERROR}")
 
     threading.Thread(target=worker, daemon=True, name="model-loader").start()
 
@@ -1023,14 +1032,14 @@ async def _async_entry(args: argparse.Namespace) -> None:
             try:
                 await load_model_asyncio(MODEL_ID)
             except AiCliError as exc:
-                print(f"Model load failed: {exc.message}", file=sys.stderr)
+                LOGGER.warning(f"Model load failed: {exc.message}")
         asyncio.create_task(_load_bg())
     await serve_async(args.host, args.port)
 
 
 def _run_async_mode(args: argparse.Namespace) -> int:
     write_pid()
-    print(f"AI server (async) listening at http://{args.host}:{args.port}", file=sys.stderr)
+    LOGGER.info(f"AI server (async) listening at http://{args.host}:{args.port}")
     try:
         asyncio.run(_async_entry(args))
     except KeyboardInterrupt:
@@ -1069,10 +1078,9 @@ def main() -> int:
     # expose model inference (and /shutdown) to the whole network.
     loopback = args.host in server_auth.LOOPBACK_HOSTS
     if args.no_auth and not loopback:
-        print(
+        LOGGER.error(
             "Error: --no-auth requires a loopback --host "
-            f"(got {args.host}); refusing to expose an unauthenticated server",
-            file=sys.stderr,
+            f"(got {args.host}); refusing to expose an unauthenticated server"
         )
         return 2
     SERVER_TOKEN = "" if args.no_auth else server_auth.load_or_create()
@@ -1087,15 +1095,15 @@ def main() -> int:
             if not args.no_warmup:
                 warmup(MODEL)
         except SystemExit:
-            print(f"Error: could not load model '{MODEL_ID}'", file=sys.stderr)
+            LOGGER.error(f"Error: could not load model '{MODEL_ID}'")
             return 1
     else:
         load_model_async(MODEL_ID)
 
     server = _Server((args.host, args.port), Handler)
     write_pid()
-    print(f"AI server listening at http://{args.host}:{args.port}", file=sys.stderr)
-    print("POST /generate | GET /health | GET /cache | POST /cache/clear", file=sys.stderr)
+    LOGGER.info(f"AI server listening at http://{args.host}:{args.port}")
+    LOGGER.info("POST /generate | GET /health | GET /cache | POST /cache/clear")
 
     def handle_signal(signum: int, frame: Any) -> None:
         threading.Thread(target=server.shutdown, daemon=True).start()
