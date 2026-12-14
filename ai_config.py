@@ -15,13 +15,15 @@ Example ~/.ai-cli.json:
 """
 
 import json
+import logging
 import os
-import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from errors import ConfigError, ConfigParseError
+
+LOGGER = logging.getLogger(__name__)
 
 DEFAULT_PATH = Path(
     os.environ.get("AI_CONFIG_FILE", os.path.expanduser("~/.ai-cli.json"))
@@ -179,8 +181,7 @@ def _read_config_file(target: Path, strict: bool) -> dict[str, Any]:
                 f"cannot parse config file {target}: {exc}",
                 hint="fix the JSON or delete/rename the file",
                 context={"path": str(target)}) from exc
-        print(f"Warning: ignoring unreadable config {target}: {exc} (using defaults)",
-              file=sys.stderr)
+        LOGGER.warning("ignoring unreadable config %s: %s (using defaults)", target, exc)
         return {}
     if not isinstance(data, dict):
         if strict:
@@ -200,8 +201,7 @@ def _revert_invalid(config: dict[str, Any]) -> None:
     """Warn per invalid key and reset it to its default (as the message promises)."""
     for key, validator in VALIDATORS.items():
         if key in config and not validator(config[key]):
-            print(f"Warning: config '{key}': invalid value {config[key]!r} (using default)",
-                  file=sys.stderr)
+            LOGGER.warning("config '%s': invalid value %s (using default)", key, config[key])
             config[key] = DEFAULTS[key]
 
 
