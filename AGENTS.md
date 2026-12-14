@@ -44,3 +44,15 @@ This applies to small changes too, including documentation-only edits.
 registered as "ai-cli automation"). The GitHub CLI OAuth token lacks `workflow`
 scope and cannot push CI file changes, so do not switch the remote back to
 HTTPS. Verify with `git status -sb` — it should read `## main...origin/main`.
+
+## Environment Variables for Development
+
+| Variable | Values | Description |
+|----------|--------|-------------|
+| `AI_CLI_LITE` | `0`, `1`, `auto` (default) | Controls installer behavior: `1` = skip torch/transformers download (fast, no local models); `0` = force full install with local model support; `auto` = try full install, fallback to lite on failure. |
+| `AI_SERVER_TOKEN` | string | Auth token for ai_server. Empty = no auth required. |
+| `AI_RATE_LIMIT_ENABLED` | `0`, `1` (default) | Enable/disable rate limiting on server. |
+| `AI_RATE_LIMIT_WINDOW` | seconds (default `60`) | Time window for rate limiting. |
+| `AI_RATE_LIMIT_MAX_REQUESTS` | int (default `10`) | Max requests per window per IP. |
+| `AI_DTYPE` | `float32`, `bfloat16`, `float16` | Compute dtype for local models (requires torch). |
+| `AI_MODEL`, `AI_PROVIDER`, `AI_TEMPERATURE`, `AI_TOP_P`, `AI_MAX_TOKENS`, `AI_SYSTEM`, `AI_LANGUAGE` | various | Default model parameters for CLI and server. |
