@@ -26,27 +26,9 @@ jobs:
           pip install pytest pyflakes flake8 mypy black isort
           pip install cryptography
 
-      - name: Run pyflakes
+      - name: Run review gate
         run: |
-          python -m pyflakes *.py distributed_ai/*.py tests/*.py
-
-      - name: Run flake8
-        run: |
-          python -m flake8 -j1 *.py distributed_ai/*.py tests/*.py
-
-      - name: Run mypy
-        run: |
-          python -m mypy *.py distributed_ai/*.py tests/*.py
-
-      - name: Run tests
-        run: |
-          python -m pytest tests/ -v
-
-      - name: Smoke import of optional modules
-        run: |
-          python -c "import distributed_ai; print('distributed_ai OK')"
-          python -c "import ai_engine; print('ai_engine OK')"
-          python -c "import ai_server; print('ai_server OK')"
+          python scripts/review_gate.py
 
       - name: Check shell scripts
         run: |
