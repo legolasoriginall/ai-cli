@@ -55,11 +55,17 @@ def _dtype_from_env() -> Any:
     Imports torch lazily so that commands not needing the model (config, tools, etc.)
     don't pay the import cost.
     """
-    import torch
+    try:
+        import torch
+
+        HAS_TORCH = True
+    except ImportError:  # pragma: no cover - optional runtime dep
+        torch = cast(Any, None)
+        HAS_TORCH = False
 
     choice = os.environ.get("AI_DTYPE", "float32").lower()
     if choice in ("bfloat16", "bf16"):
-        if torch.cuda.is_available():
+        if HAS_TORCH and torch.cuda.is_available():
             return torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float32
         try:
             with open("/proc/cpuinfo", "r", encoding="utf-8", errors="ignore") as fh:
@@ -309,8 +315,16 @@ def embed_texts(model: Any, texts: list[str]) -> list[list[float]]:
         raise RuntimeError(
             "model does not support embeddings (no encode method or HF tokenizer/model pair)"
         )
-    import torch
+    try:
+        import torch
 
+        HAS_TORCH = True
+    except ImportError:  # pragma: no cover - optional runtime dep
+        torch = cast(Any, None)
+        HAS_TORCH = False
+
+    if not HAS_TORCH:
+        raise RuntimeError("torch is required for embeddings but not installed")
     with torch.no_grad():
         encoded = tokenizer(
             texts, padding=True, truncation=True,

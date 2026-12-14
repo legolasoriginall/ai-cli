@@ -101,6 +101,7 @@ class DistributedAI:
         """Get system memory in GB"""
         try:
             import psutil
+
             return float(psutil.virtual_memory().total / (1024**3))
         except Exception:
             return 8.0
@@ -109,6 +110,7 @@ class DistributedAI:
         """Check if GPU is available"""
         try:
             import torch
+
             return bool(torch.cuda.is_available())
         except Exception:
             return False
