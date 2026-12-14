@@ -106,6 +106,8 @@ class ShardInferenceEngine:
 
     def _resolve_device_and_dtype(self) -> tuple[str, Any]:
         """Resolve target device and torch dtype for loading."""
+        if not HAS_TORCH:
+            return "cpu", "float32"
         if self.config.device == "auto":
             device = "cuda" if torch.cuda.is_available() else "cpu"
         else:
