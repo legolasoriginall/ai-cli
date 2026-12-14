@@ -19,6 +19,7 @@ Design notes
 import argparse
 import hashlib
 import json
+import logging
 import os
 import queue
 import re
@@ -26,7 +27,6 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from threading import Thread
 from typing import Any, cast
 
 from ai_utils import (
@@ -34,6 +34,8 @@ from ai_utils import (
     extract_bash_command,
     history_messages,
 )
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
 
@@ -47,7 +49,7 @@ DEFAULT_TEMPERATURE = 0.7
 
 def _dtype_from_env() -> Any:
     """Pick a compute dtype: float32 by default, bfloat16 for speed when safe.
-    
+
     Imports torch lazily so that commands not needing the model (config, tools, etc.)
     don't pay the import cost.
     """
@@ -74,7 +76,9 @@ def _dtype_from_env() -> Any:
 class LocalModel:
     """Uniform wrapper around (AutoModel + AutoTokenizer) or a HF pipeline."""
 
-    def __init__(self, model: Any = None, tokenizer: Any = None, pipe: Any = None) -> None:
+    def __init__(
+        self, model: Any = None, tokenizer: Any = None, pipe: Any = None
+    ) -> None:
         self.model = model
         self.tokenizer = tokenizer
         self.pipe = pipe
@@ -113,12 +117,14 @@ class LocalModel:
                 return cast(str, self.tokenizer.apply_chat_template(
                     messages, tokenize=False, add_generation_prompt=True
                 ))
-            except Exception:  # noqa: BLE001 - broken template in the model repo
-                pass
+            except Exception:
+                logger.debug("Chat template failed, falling back", exc_info=True)
         return messages_to_text(messages)
 
     # -- generation --------------------------------------------------------
-    def prepare(self, messages: list[dict[str, Any]], max_new_tokens: int, temperature: float, top_p: float, streamer: Any = None) -> tuple[Any, dict[str, Any]]:
+    def prepare(
+        self, messages: list[dict[str, Any]], max_new_tokens: int, temperature: float, top_p: float, streamer: Any = None
+    ) -> tuple[Any, dict[str, Any]]:
         prompt = self.render(messages)
         kwargs: dict[str, Any] = {
             "max_new_tokens": max_new_tokens,
@@ -178,20 +184,25 @@ def load_model(model_id: str, progress: bool = True) -> LocalModel:
         except TypeError:
             # transformers < 4.56 spells this kwarg `torch_dtype`.
             model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=dtype, **only_local)
-    except Exception as first_error:  # noqa: BLE001
+    except Exception as e:
         if only_local:
+            logger.error(
+                "AI_OFFLINE=1 and model '%s' is not cached locally.", model_id,
+                exc_info=True,
+            )
             print(
                 f"Error: AI_OFFLINE=1 and model '{model_id}' is not cached locally.",
                 file=sys.stderr,
             )
             print("  Unset AI_OFFLINE or use a cached model id.", file=sys.stderr)
-            raise SystemExit(1) from None
+            raise SystemExit(1) from e
         # Some architectures are only supported through transformers' own pipeline.
         try:
             return LocalModel(pipe=pipeline("text-generation", model=model_id, device=-1))
-        except Exception:
+        except Exception as first_error:
+            logger.error("could not load model '%s': %s", model_id, first_error)
             print(f"Error: could not load model '{model_id}': {first_error}", file=sys.stderr)
-            raise SystemExit(1)
+            raise SystemExit(1) from None
     model.eval()
     return LocalModel(model=model, tokenizer=tokenizer)
 
@@ -203,7 +214,7 @@ def load_pipeline(model_id: str) -> LocalModel:
 
 def messages_to_text(messages: list[dict[str, Any]]) -> str:
     """Flat rendering for tokenizers without a chat template or for pipelines."""
-    parts = []
+    parts: list[str] = []
     for msg in messages:
         role = msg.get("role", "user")
         content = str(msg.get("content", "")).strip()
@@ -222,7 +233,7 @@ def messages_to_text(messages: list[dict[str, Any]]) -> str:
 def _finalize(text: str) -> str:
     """Strip reasoning blocks, chat control tokens and echoed role markers."""
     text = re.sub(r"<\|im_end\|>|<\|im_start\|>\w*|<\|endoftext\|>|<\|eot_id\|>", "", text)
-    text = re.sub(r"^\s*<think>.*?</think>\s*", "", text, flags=re.DOTALL)
+    text = re.sub(r"^\s*\]\s*", "", text, flags=re.DOTALL)
     text = re.sub(r"^(Assistant|AI)\s*:\s*", "", text.strip())
     return text.strip()
 
@@ -247,7 +258,7 @@ def generate_reply(
     `stream` is called with `str` chunks and must not raise. Returns the final
     cleaned text (the extracted bash command when `command_only` is set).
     """
-    messages = history_messages(history)
+    messages: list[dict[str, Any]] = history_messages(history)
     if system and system.strip():
         messages.insert(0, {"role": "system", "content": system.strip()})
     if command_only:
@@ -268,10 +279,12 @@ def generate_reply(
     inputs, kwargs = model.prepare(
         messages, max_new_tokens, temperature, top_p, streamer=streamer
     )
-    worker = Thread(target=model.model.generate, kwargs={**inputs, **kwargs}, daemon=True)
+    worker: threading.Thread = threading.Thread(
+        target=model.model.generate, kwargs={**inputs, **kwargs}, daemon=True
+    )
     worker.start()
 
-    chunks = []
+    chunks: list[str] = []
     for piece in streamer:
         if not piece:
             continue
@@ -299,7 +312,8 @@ def embed_texts(model: Any, texts: list[str]) -> list[list[float]]:
     base = getattr(model, "model", None)
     if tokenizer is None or base is None:
         raise RuntimeError(
-            "model does not support embeddings (no encode method or HF tokenizer/model pair)")
+            "model does not support embeddings (no encode method or HF tokenizer/model pair)"
+        )
     import torch
 
     with torch.no_grad():
@@ -382,7 +396,7 @@ def batch_generate_with_timeout(
     daemon thread — a ``ThreadPoolExecutor`` would join it at interpreter exit
     and hang the process anyway.
     """
-    answers: queue.Queue[tuple[bool, Any]] = queue.Queue(maxsize=1)
+    answers: queue.Queue[tuple[bool, str]] = queue.Queue(maxsize=1)
 
     def worker() -> None:
         try:
@@ -391,9 +405,12 @@ def batch_generate_with_timeout(
                 batch_generate(model_id, full_prompt, max_new_tokens, temperature, top_p),
             ))
         except BaseException as exc:  # noqa: BLE001 - forward every failure to the caller
-            answers.put((False, exc))
+            answers.put((False, str(exc)))
 
-    Thread(target=worker, daemon=True, name="ai-local-generation").start()
+    worker_thread: threading.Thread = threading.Thread(
+        target=worker, daemon=True, name="ai-local-generation"
+    )
+    worker_thread.start()
     try:
         ok, value = answers.get(timeout=timeout)
     except queue.Empty:
@@ -401,8 +418,8 @@ def batch_generate_with_timeout(
             f"local model did not answer within {timeout}s; retry with --free"
         ) from None
     if not ok:
-        raise value
-    return cast(str, value)
+        raise RuntimeError(value)
+    return value
 
 
 # ---------------------------------------------------------------------------
