@@ -112,9 +112,10 @@ def migrate_config(data: dict[str, Any]) -> dict[str, Any]:
         version = 1
     if version < 2:
         for legacy, current in _LEGACY_KEYS.items():
-            if legacy in out:
-                out.setdefault(current, out.pop(legacy))
-                out.pop(legacy, None)
+            if legacy in out and current not in out:
+                out[current] = out.pop(legacy)
+            elif legacy in out:
+                out.pop(legacy)
     out.pop("version", None)
     out[VERSION_KEY] = CONFIG_VERSION
     return out

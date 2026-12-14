@@ -12,6 +12,7 @@ Tracks lightweight local usage stats (no uploads).
 import json
 import os
 import time
+import fcntl
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict, cast
 
@@ -27,16 +28,26 @@ DEFAULT_ORDER = ("local", "opencode", "blockrun")
 
 def _record(provider: str, ok: bool) -> None:
     try:
-        data = json.loads(USAGE_FILE.read_text(encoding="utf-8")) if USAGE_FILE.exists() else {}
-    except (OSError, ValueError):
-        data = {}
-    entry = data.setdefault(provider, {"ok": 0, "fail": 0, "calls": 0})
-    entry["calls"] += 1
-    entry["ok" if ok else "fail"] += 1
-    entry["last"] = int(time.time())
-    try:
         USAGE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        USAGE_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        # Use file locking to prevent race conditions
+        with open(USAGE_FILE, "a+", encoding="utf-8") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            try:
+                f.seek(0)
+                try:
+                    data = json.load(f)
+                except (OSError, ValueError, json.JSONDecodeError):
+                    data = {}
+            finally:
+                f.seek(0)
+                f.truncate()
+            entry = data.setdefault(provider, {"ok": 0, "fail": 0, "calls": 0})
+            entry["calls"] += 1
+            entry["ok" if ok else "fail"] += 1
+            entry["last"] = int(time.time())
+            json.dump(data, f, indent=2)
+            f.flush()
+            fcntl.flock(f, fcntl.LOCK_UN)
     except OSError:
         pass
 

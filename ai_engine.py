@@ -85,7 +85,7 @@ class LocalModel:
         self._render_cache_lock = threading.Lock()
         if tokenizer is not None and model is not None:
             if tokenizer.pad_token_id is None:
-                tokenizer.pad_token = tokenizer.eos_token
+                tokenizer.pad_token = tokenizer.eos_token if getattr(tokenizer, "eos_token", None) else "<pad>"
             if getattr(model, "generation_config", None) is not None:
                 model.generation_config.pad_token_id = tokenizer.pad_token_id
 

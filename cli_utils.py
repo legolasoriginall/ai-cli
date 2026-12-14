@@ -84,7 +84,7 @@ class FlagParser:
 
     def positional(self) -> list[str]:
         """Get remaining positional arguments (non-flags, non-consumed)."""
-        consumed_indices = {idx for _, idx in self._consumed if isinstance(_, tuple)}
+        consumed_indices = {idx for item, idx in self._consumed if isinstance(item, tuple)}
         consumed_flags = {flag for flag in self._consumed if isinstance(flag, str)}
         result = []
         i = 0

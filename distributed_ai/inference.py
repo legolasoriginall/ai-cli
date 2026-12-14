@@ -141,7 +141,7 @@ class ShardInferenceEngine:
                     padding_side="left"
                 )
                 if self.tokenizer.pad_token is None:
-                    self.tokenizer.pad_token = self.tokenizer.eos_token
+                    self.tokenizer.pad_token = self.tokenizer.eos_token or "<pad>"
 
                 # Load full model first (for now - later we'll load only shard layers)
                 # TODO: Implement actual layer sharding with pipeline parallelism
