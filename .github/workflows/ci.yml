@@ -38,11 +38,25 @@ jobs:
         run: python scripts/review_gate.py pyflakes
 
       - name: Lint (flake8)
-        # Output is echoed as ::error:: annotations so the exact findings
-        # are readable via the public API (artifact downloads need auth).
+        # Findings are re-emitted as file/line annotations so the exact
+        # errors are readable via the public check-runs API (plain
+        # ::error:: lines and artifact downloads are not).
         run: |
           python scripts/review_gate.py flake8 > flake8-output.txt 2>&1; rc=$?
-          while IFS= read -r line; do echo "::error::$line"; done < flake8-output.txt
+          python - <<'PYEOF'
+          import re
+          pat = re.compile(r"^(.+?):(\d+):(\d+): (.*)$")
+          matched = 0
+          for line in open("flake8-output.txt", encoding="utf-8", errors="replace"):
+              line = line.rstrip("\n")
+              m = pat.match(line)
+              if m:
+                  matched += 1
+                  print(f"::error file={m.group(1)},line={m.group(2)},col={m.group(3)}::{m.group(4)}")
+              elif line.strip():
+                  print(f"::error file=.github/workflows/ci.yml,line=1,col=1::flake8: {line}")
+          print(f"flake8 findings: {matched}")
+          PYEOF
           exit $rc
 
       - name: Types (mypy)
