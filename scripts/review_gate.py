@@ -37,13 +37,22 @@ def _files() -> list[str]:
 
 def _checks() -> dict[str, list[str]]:
     files = _files()
+    py = sys.executable  # the interpreter that has the tools installed
     return {
         # Guards the Python 3.11 matrix job against 3.12-only syntax.
-        "syntax": ["python3", "scripts/check_py311_syntax.py"],
-        "pyflakes": ["python3", "-m", "pyflakes", *files],
-        "flake8": ["python3", "-m", "flake8", "-j1", *files],
-        "mypy": ["python3", "-m", "mypy", *files],
-        "pytest": ["python3", "-m", "pytest", *UNIT_TESTS, "-q"],
+        "syntax": [py, "scripts/check_py311_syntax.py"],
+        "pyflakes": [py, "-m", "pyflakes", *files],
+        # Style limits are passed explicitly (mirrors .flake8) so the
+        # result never depends on config discovery in the cwd — in CI
+        # the default 79-char limit turned every long line into E501.
+        "flake8": [
+            py, "-m", "flake8", "-j1",
+            "--max-line-length=120",
+            "--extend-ignore=W291,W293",
+            *files,
+        ],
+        "mypy": [py, "-m", "mypy", *files],
+        "pytest": [py, "-m", "pytest", *UNIT_TESTS, "-q"],
         "bash": ["bash", "-c", "bash -n ai && bash -n install.sh"],
     }
 
