@@ -5,17 +5,19 @@ using mocked generation.
 """
 
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import pytest
+import pytest  # noqa: E402
 
 
-def _read_write_mock():
-    calls = {"n": 0}
+def _read_write_mock() -> Callable[[dict[str, Any]], str]:
+    calls: dict[str, int] = {"n": 0}
 
-    def mock_generate(payload: dict) -> str:
+    def mock_generate(payload: dict[str, Any]) -> str:
         calls["n"] += 1
         if calls["n"] == 1:
             return "```read\ntest.py\n```"
@@ -27,7 +29,7 @@ def _read_write_mock():
     return mock_generate
 
 
-def test_code_agent_read_write_cycle(tmp_path):
+def test_code_agent_read_write_cycle(tmp_path: Path) -> None:
     """Test read -> edit -> write cycle."""
     from code_agent import run_code_agent
 
@@ -53,7 +55,7 @@ def test_code_agent_read_write_cycle(tmp_path):
     assert exit_code == 0
 
 
-def test_code_agent_grep_tool(tmp_path):
+def test_code_agent_grep_tool(tmp_path: Path) -> None:
     """Test grep tool finds patterns."""
     from code_agent import run_code_agent
 
@@ -62,10 +64,10 @@ def test_code_agent_grep_tool(tmp_path):
     (tmp_path / "b.py").write_text("import json\nimport os\n")
     (tmp_path / "c.txt").write_text("no imports here\n")
 
-    call_log = []
-    _calls = {"n": 0}
+    call_log: list[str] = []
+    _calls: dict[str, int] = {"n": 0}
 
-    def mock_generate(payload: dict) -> str:
+    def mock_generate(payload: dict[str, Any]) -> str:
         call_log.append(payload.get("prompt", ""))
         _calls["n"] += 1
         if _calls["n"] == 1:
@@ -92,7 +94,7 @@ import
     assert exit_code == 0
 
 
-def test_code_agent_list_tool(tmp_path):
+def test_code_agent_list_tool(tmp_path: Path) -> None:
     """Test list tool shows directory contents."""
     from code_agent import run_code_agent
 
@@ -101,7 +103,7 @@ def test_code_agent_list_tool(tmp_path):
     (tmp_path / "subdir").mkdir()
     (tmp_path / "subdir" / "file3.py").write_text("# file3\n")
 
-    def mock_generate(payload: dict) -> str:
+    def mock_generate(payload: dict[str, Any]) -> str:
         prompt = payload.get("prompt", "")
         if "list" in prompt.lower() and "." in prompt:
             return '''```list
@@ -123,14 +125,14 @@ def test_code_agent_list_tool(tmp_path):
     assert exit_code == 0
 
 
-def test_code_agent_batch_tool(tmp_path):
+def test_code_agent_batch_tool(tmp_path: Path) -> None:
     """Test batch tool runs multiple commands."""
     from code_agent import run_code_agent
 
     (tmp_path / "file1.txt").write_text("a\n")
     (tmp_path / "file2.txt").write_text("b\n")
 
-    def mock_generate(payload: dict) -> str:
+    def mock_generate(payload: dict[str, Any]) -> str:
         prompt = payload.get("prompt", "")
         if "batch" in prompt.lower():
             return '''```batch
@@ -153,7 +155,7 @@ echo "second"
     assert exit_code == 0
 
 
-def test_code_agent_permission_gate(tmp_path):
+def test_code_agent_permission_gate(tmp_path: Path) -> None:
     """Test permission gate blocks outside access."""
     from code_agent import State, resolve_path
 
@@ -171,7 +173,7 @@ def test_code_agent_permission_gate(tmp_path):
         assert "ai grant" in str(e)
 
 
-def test_code_agent_session_persist(tmp_path):
+def test_code_agent_session_persist(tmp_path: Path) -> None:
     """Test session save/load roundtrip."""
     from code_agent import State, persist, load_resume
 
@@ -193,7 +195,7 @@ def test_code_agent_session_persist(tmp_path):
     assert new_state.session == state.session
 
 
-def test_code_agent_compact_history(tmp_path):
+def test_code_agent_compact_history(tmp_path: Path) -> None:
     """Test history compaction keeps tail."""
     from code_agent import compact_history
 
@@ -205,7 +207,7 @@ def test_code_agent_compact_history(tmp_path):
     assert "..." in compacted  # ellipsis marker
 
 
-def test_code_agent_slash_commands(tmp_path):
+def test_code_agent_slash_commands(tmp_path: Path) -> None:
     """Test slash command parsing."""
     from code_agent import apply_slash, State
 

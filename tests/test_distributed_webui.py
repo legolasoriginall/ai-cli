@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import pytest
@@ -12,26 +13,29 @@ import pytest
 pytest.importorskip("aiohttp", reason="aiohttp is an optional test dep")
 pytest.importorskip("pytest_asyncio", reason="pytest-asyncio is an optional test dep")
 
-from aiohttp import test_utils
+from aiohttp import test_utils  # noqa: E402
 
-from distributed_ai.web_ui import WebUI
+from distributed_ai.web_ui import WebUI  # noqa: E402
+from distributed_ai.coordinator import InferenceCoordinator  # noqa: E402
+from distributed_ai.network import P2PNetwork  # noqa: E402
+from distributed_ai.sharding import ModelRegistry  # noqa: E402
 
 
 class FakeNetwork:
     node_id = "node-test-1234"
-    peers = {}
+    peers: dict[str, Any] = {}
 
 
 class FakeRegistry:
-    def __init__(self):
-        self.models = {"m1": {"shards": [0]}}
+    def __init__(self) -> None:
+        self.models: dict[str, Any] = {"m1": {"shards": [0]}}
 
-    def get_shard_locations(self, model_id):
+    def get_shard_locations(self, model_id: str) -> dict[int, list[str]]:
         return {0: ["node-test-1234"]}
 
 
 class FakeCoordinator:
-    def __init__(self):
+    def __init__(self) -> None:
         self.coordinate_inference = AsyncMock(
             return_value=SimpleNamespace(
                 text="hello world",
@@ -45,14 +49,15 @@ class FakeCoordinator:
 
 
 @pytest.fixture
-def ui():
-    return WebUI(FakeNetwork(), FakeCoordinator(), FakeRegistry(), host="127.0.0.1", port=0)
+def ui() -> WebUI:
+    return WebUI(cast(P2PNetwork, FakeNetwork()), cast(InferenceCoordinator, FakeCoordinator()),
+                 cast(ModelRegistry, FakeRegistry()), host="127.0.0.1", port=0)
 
 
 @pytest.mark.asyncio
-async def test_api_status(ui):
+async def test_api_status(ui: WebUI) -> None:
     ui._register_routes()
-    async with test_utils.TestClient(test_utils.TestServer(ui.app)) as client:
+    async with test_utils.TestClient(test_utils.TestServer(cast(Any, ui.app))) as client:
         resp = await client.get("/api/status")
         assert resp.status == 200
         data = await resp.json()
@@ -62,9 +67,9 @@ async def test_api_status(ui):
 
 
 @pytest.mark.asyncio
-async def test_api_inference_success(ui):
+async def test_api_inference_success(ui: WebUI) -> None:
     ui._register_routes()
-    async with test_utils.TestClient(test_utils.TestServer(ui.app)) as client:
+    async with test_utils.TestClient(test_utils.TestServer(cast(Any, ui.app))) as client:
         resp = await client.post(
             "/api/inference",
             json={"prompt": "hi", "model": "m1", "params": {}},
@@ -77,9 +82,9 @@ async def test_api_inference_success(ui):
 
 
 @pytest.mark.asyncio
-async def test_api_infer_alias(ui):
+async def test_api_infer_alias(ui: WebUI) -> None:
     ui._register_routes()
-    async with test_utils.TestClient(test_utils.TestServer(ui.app)) as client:
+    async with test_utils.TestClient(test_utils.TestServer(cast(Any, ui.app))) as client:
         resp = await client.post(
             "/api/infer",
             json={"prompt": "hi", "model": "m1", "params": {}},
@@ -90,10 +95,10 @@ async def test_api_infer_alias(ui):
 
 
 @pytest.mark.asyncio
-async def test_cors_preflight_and_headers(ui):
+async def test_cors_preflight_and_headers(ui: WebUI) -> None:
     """Browser pages on other origins (GitHub Pages chat) must be able to call the node."""
     ui._register_routes()
-    async with test_utils.TestClient(test_utils.TestServer(ui.app)) as client:
+    async with test_utils.TestClient(test_utils.TestServer(cast(Any, ui.app))) as client:
         resp = await client.options(
             "/api/inference",
             headers={
@@ -117,9 +122,9 @@ async def test_cors_preflight_and_headers(ui):
 
 
 @pytest.mark.asyncio
-async def test_api_inference_missing_fields(ui):
+async def test_api_inference_missing_fields(ui: WebUI) -> None:
     ui._register_routes()
-    async with test_utils.TestClient(test_utils.TestServer(ui.app)) as client:
+    async with test_utils.TestClient(test_utils.TestServer(cast(Any, ui.app))) as client:
         # prompt is required
         resp = await client.post("/api/inference", json={"model": "m1"})
         assert resp.status == 400
@@ -130,5 +135,5 @@ async def test_api_inference_missing_fields(ui):
         assert resp2.status == 200
         body = await resp2.json()
         assert body["success"] is True
-        req = ui.coordinator.coordinate_inference.await_args.args[0]
+        req = cast(Any, cast(AsyncMock, ui.coordinator.coordinate_inference).await_args).args[0]
         assert req.model_id == "free-auto"
