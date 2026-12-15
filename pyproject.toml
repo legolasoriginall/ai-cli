@@ -54,6 +54,14 @@ addopts = "-q"
 strict = true
 ignore_missing_imports = true
 
+# Optional multimodal extras ship no musl wheels, so the dev sandbox
+# analyses them as Any. Skip their installed types in CI too — mypy then
+# behaves identically in every environment instead of failing only where
+# librosa/cv2/soundfile happen to be installed.
+[[tool.mypy.overrides]]
+module = ["librosa", "librosa.*", "cv2", "cv2.*", "soundfile", "soundfile.*"]
+follow_imports = "skip"
+
 # The whole tree — including the distributed_ai package — is
 # strict-clean: every module there was ratcheted in one by one
 # (closing 700+ findings and several latent bugs along the way).

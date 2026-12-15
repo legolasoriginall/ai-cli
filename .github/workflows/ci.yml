@@ -21,14 +21,30 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
+        # Tool versions are pinned to the ones the dev sandbox ships, so a
+        # red CI always means a real regression, never tool drift.
         run: |
           python -m pip install --upgrade pip
-          pip install pytest pytest-cov pyflakes flake8 mypy black isort
+          pip install pytest pytest-cov pyflakes==4.1.0 flake8==7.5.0 mypy==2.4.1
           pip install -e .[distributed,multimodal]
 
-      - name: Run review gate
-        run: |
-          python scripts/review_gate.py
+      - name: Syntax (Python 3.11 grammar)
+        run: python scripts/review_gate.py syntax
+
+      - name: Lint (pyflakes)
+        run: python scripts/review_gate.py pyflakes
+
+      - name: Lint (flake8)
+        run: python scripts/review_gate.py flake8
+
+      - name: Types (mypy)
+        run: python scripts/review_gate.py mypy
+
+      - name: Unit tests (no extras required)
+        run: python scripts/review_gate.py pytest
+
+      - name: Shell syntax (bash -n)
+        run: python scripts/review_gate.py bash
 
       - name: Coverage report
         # Baseline (2026-12): ~34% whole-tree. Gate at 30% so coverage
@@ -43,8 +59,3 @@ jobs:
         with:
           name: coverage-${{ matrix.python-version }}
           path: coverage.xml
-
-      - name: Check shell scripts
-        run: |
-          bash -n install.sh
-          bash -n ai

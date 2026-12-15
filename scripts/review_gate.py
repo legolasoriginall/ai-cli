@@ -2,7 +2,12 @@
 """Local review gate: runs the same checks as CI.
 
 Usage:
-    python3 scripts/review_gate.py
+    python3 scripts/review_gate.py             # every check, in order
+    python3 scripts/review_gate.py mypy pytest  # selected checks only
+
+Check names: syntax, pyflakes, flake8, mypy, pytest, bash.
+CI runs each check as its own workflow step, so a failure names the
+exact check instead of hiding inside one opaque "review gate" step.
 """
 import glob
 import subprocess
@@ -10,6 +15,16 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# Unit suites that must pass with no optional extras installed. The
+# multimodal/pwa/e2e suites need extras and run in the CI coverage step.
+UNIT_TESTS = [
+    "tests/test_marketplace.py",
+    "tests/test_web_ui.py",
+    "tests/test_webrtc.py",
+    "tests/test_sdk.py",
+    "tests/test_observability.py",
+]
 
 
 def _files() -> list[str]:
@@ -20,35 +35,36 @@ def _files() -> list[str]:
     )
 
 
-def run(cmd: list[str]) -> int:
-    print(f"$ {' '.join(cmd)}")
-    result = subprocess.run(cmd, cwd=ROOT)
-    return result.returncode
-
-
-def main() -> int:
+def _checks() -> dict[str, list[str]]:
     files = _files()
-    checks = [
-        ["python3", "-m", "pyflakes", *files],
-        ["python3", "-m", "flake8", "-j1", *files],
-        ["python3", "-m", "mypy", *files],
-        # Run unit tests only (marketplace, pwa, webrtc, sdk, observability).
-        # Multimodal tests are run in a separate gate with optional deps.
-        ["python3", "-m", "pytest", "tests/test_marketplace.py",
-         "tests/test_web_ui.py", "tests/test_webrtc.py",
-         "tests/test_sdk.py", "tests/test_observability.py", "-q"],
-        ["bash", "-n", "ai"],
-        ["bash", "-n", "install.sh"],
-    ]
-    for cmd in checks:
-        rc = run(cmd)
-        if rc != 0:
-            print(f"FAILED: {' '.join(cmd)} (exit {rc})")
-            return rc
-    print("All review-gate checks passed.")
+    return {
+        # Guards the Python 3.11 matrix job against 3.12-only syntax.
+        "syntax": ["python3", "scripts/check_py311_syntax.py"],
+        "pyflakes": ["python3", "-m", "pyflakes", *files],
+        "flake8": ["python3", "-m", "flake8", "-j1", *files],
+        "mypy": ["python3", "-m", "mypy", *files],
+        "pytest": ["python3", "-m", "pytest", *UNIT_TESTS, "-q"],
+        "bash": ["bash", "-c", "bash -n ai && bash -n install.sh"],
+    }
+
+
+def main(argv: list[str]) -> int:
+    checks = _checks()
+    unknown = [name for name in argv if name not in checks]
+    if unknown:
+        print(f"Unknown check(s): {', '.join(unknown)}")
+        print(f"Available: {', '.join(checks)}")
+        return 2
+    for name in argv or list(checks):
+        cmd = checks[name]
+        print(f"$ {' '.join(cmd)}")
+        code = subprocess.run(cmd, cwd=ROOT).returncode
+        if code != 0:
+            print(f"FAILED: {name} (exit {code})")
+            return code
+    print("Selected checks passed." if argv else "All review-gate checks passed.")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
-PY
+    sys.exit(main(sys.argv[1:]))
