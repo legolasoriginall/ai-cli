@@ -265,3 +265,103 @@ class TestLazyAiohttp:
         else:  # pragma: no cover - environment dependent
             api = MarketplaceAPI(marketplace)
             assert api.app is not None
+
+
+@pytest.mark.skipif(
+    importlib.util.find_spec("aiohttp") is None,
+    reason="requires aiohttp (pip install -e .[distributed])",
+)
+class TestMarketplaceApiHttp:
+    """Real HTTP tests for MarketplaceAPI via aiohttp test utilities."""
+
+    def test_crud_and_reviews_over_http(self, marketplace: ModelMarketplace) -> None:
+        from dataclasses import asdict
+
+        from aiohttp.test_utils import TestClient, TestServer
+
+        from distributed_ai.marketplace import MarketplaceAPI
+
+        api = MarketplaceAPI(marketplace)
+
+        async def scenario() -> None:
+            client = TestClient(TestServer(api.app))
+            await client.start_server()
+            try:
+                # Create: enum fields must be sent as their raw values.
+                payload = asdict(_metadata())
+                payload["category"] = ModelCategory.LLM.value
+                payload["format"] = ModelFormat.GGUF.value
+                payload["license"] = LicenseType.MIT.value
+                resp = await client.post("/api/models", json=payload)
+                assert resp.status == 200
+                assert (await resp.json())["model_id"] == "model-1"
+
+                # List + get
+                resp = await client.get("/api/models")
+                assert resp.status == 200
+                assert (await resp.json())["models"][0]["name"] == "Tiny LLM"
+                resp = await client.get("/api/models/model-1")
+                assert resp.status == 200
+                assert (await resp.json())["author"] == "alice"
+                resp = await client.get("/api/models/missing")
+                assert resp.status == 404
+
+                # Update (author only)
+                resp = await client.put(
+                    "/api/models/model-1",
+                    json={"description": "Updated desc", "author_address": "aiAliceSeller"},
+                )
+                assert resp.status == 200
+                resp = await client.get("/api/models/model-1")
+                assert (await resp.json())["description"] == "Updated desc"
+
+                # Review flow
+                resp = await client.post(
+                    "/api/models/model-1/reviews",
+                    json={
+                        "reviewer_address": "aiBobReviewer",
+                        "rating": 5,
+                        "title": "Great",
+                        "content": "Works well",
+                    },
+                )
+                assert resp.status == 200
+                resp = await client.get("/api/models/model-1/reviews")
+                reviews = (await resp.json())["reviews"]
+                assert reviews[0]["rating"] == 5
+
+                # Stats reflect the published model
+                resp = await client.get("/api/stats")
+                stats = await resp.json()
+                assert stats["total_models"] == 1
+            finally:
+                await client.close()
+
+        _run(scenario())
+
+    def test_delete_requires_author(self, marketplace: ModelMarketplace) -> None:
+        from aiohttp.test_utils import TestClient, TestServer
+
+        from distributed_ai.marketplace import MarketplaceAPI
+
+        marketplace.publish_model(_metadata())
+        api = MarketplaceAPI(marketplace)
+
+        async def scenario() -> None:
+            client = TestClient(TestServer(api.app))
+            await client.start_server()
+            try:
+                resp = await client.delete(
+                    "/api/models/model-1", headers={"X-User-Address": "aiMallory"}
+                )
+                assert resp.status == 403
+                resp = await client.delete(
+                    "/api/models/model-1", headers={"X-User-Address": "aiAliceSeller"}
+                )
+                assert resp.status == 200
+                resp = await client.get("/api/models/model-1")
+                assert resp.status == 404
+            finally:
+                await client.close()
+
+        _run(scenario())

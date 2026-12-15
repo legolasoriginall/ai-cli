@@ -2,34 +2,43 @@
 Web UI for Distributed AI Network
 """
 
+from __future__ import annotations
+
 import json
 import time
 import uuid
 from collections.abc import Awaitable, Callable
 
-from aiohttp import web
+try:
+    from aiohttp import web
+except ImportError:  # pragma: no cover - exercised only without aiohttp
+    web = None  # type: ignore[assignment]
 
 from .coordinator import InferenceCoordinator
 from .network import P2PNetwork
 from .sharding import ModelRegistry
 
 
-@web.middleware  # type: ignore[untyped-decorator]
-async def _cors_middleware(request: web.Request,
-                           handler: Callable[[web.Request], Awaitable[web.StreamResponse]]) -> web.StreamResponse:
-    """Allow browser pages on other origins (e.g. the GitHub Pages chat
-    widget) to call this node, including Chrome's Private Network Access
-    preflight for public-page -> loopback requests."""
-    if request.method == "OPTIONS":
-        response: web.StreamResponse = web.Response(status=204)
-    else:
-        response = await handler(request)
-    response.headers["Access-Control-Allow-Origin"] = "*"
-    response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
-    response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
-    if request.headers.get("Access-Control-Request-Private-Network"):
-        response.headers["Access-Control-Allow-Private-Network"] = "true"
-    return response
+if web is not None:
+
+    @web.middleware
+    async def _cors_middleware(request: web.Request,
+                               handler: Callable[[web.Request], Awaitable[web.StreamResponse]]) -> web.StreamResponse:
+        """Allow browser pages on other origins (e.g. the GitHub Pages chat
+        widget) to call this node, including Chrome's Private Network Access
+        preflight for public-page -> loopback requests."""
+        if request.method == "OPTIONS":
+            response: web.StreamResponse = web.Response(status=204)
+        else:
+            response = await handler(request)
+        response.headers["Access-Control-Allow-Origin"] = "*"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+        if request.headers.get("Access-Control-Request-Private-Network"):
+            response.headers["Access-Control-Allow-Private-Network"] = "true"
+        return response
+else:  # pragma: no cover - exercised only without aiohttp
+    _cors_middleware = None
 
 
 class WebUI:
@@ -46,6 +55,10 @@ class WebUI:
 
     def _register_routes(self) -> None:
         """Build the aiohttp application and register routes (testable)."""
+        if web is None:
+            raise ImportError(
+                "WebUI requires aiohttp; install with: pip install -e .[distributed]"
+            )
         self._start_time = time.time()
         self.app = web.Application(middlewares=[_cors_middleware])
         self.app.router.add_options("/api/inference", self._preflight)

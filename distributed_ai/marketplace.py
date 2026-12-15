@@ -25,7 +25,7 @@ from collections import defaultdict
 try:
     from aiohttp import web
 except ImportError:  # pragma: no cover - exercised only without aiohttp
-    web = None
+    web = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -940,6 +940,19 @@ class MarketplaceSmartContract:
 # Marketplace API Server
 # ============================================================================
 
+def _to_jsonable(obj: Any) -> Any:
+    """Convert dataclasses/enums to JSON-serializable values for API responses."""
+    if isinstance(obj, Enum):
+        return obj.value
+    if isinstance(obj, dict):
+        return {key: _to_jsonable(value) for key, value in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_to_jsonable(value) for value in obj]
+    if hasattr(obj, "__dataclass_fields__"):
+        return _to_jsonable(asdict(obj))
+    return obj
+
+
 class MarketplaceAPI:
     """REST API for marketplace"""
 
@@ -999,18 +1012,26 @@ class MarketplaceAPI:
             limit=limit,
             offset=offset
         )
-        return web.json_response({"models": [asdict(m) for m in models]})
+        return web.json_response({"models": [_to_jsonable(m) for m in models]})
 
     async def get_model(self, request: web.Request) -> web.Response:
         model_id = request.match_info["model_id"]
         model = self.marketplace.get_model(model_id)
         if not model:
             return web.json_response({"error": "Model not found"}, status=404)
-        return web.json_response(asdict(model))
+        return web.json_response(_to_jsonable(model))
 
     async def create_model(self, request: web.Request) -> web.Response:
         try:
             data = await request.json()
+            # JSON gives enum fields as raw strings; convert to enum members
+            # before constructing ModelMetadata (publish/index use .value).
+            if isinstance(data.get("category"), str):
+                data["category"] = ModelCategory(data["category"])
+            if isinstance(data.get("format"), str):
+                data["format"] = ModelFormat(data["format"])
+            if isinstance(data.get("license"), str):
+                data["license"] = LicenseType(data["license"])
             metadata = ModelMetadata(**data)
             model_id = self.marketplace.publish_model(metadata)
             return web.json_response({"model_id": model_id, "success": True})
@@ -1043,13 +1064,13 @@ class MarketplaceAPI:
     async def trending_models(self, request: web.Request) -> web.Response:
         limit = int(request.query.get("limit", 10))
         models = self.marketplace.get_trending_models(limit)
-        return web.json_response({"models": [asdict(m) for m in models]})
+        return web.json_response({"models": [_to_jsonable(m) for m in models]})
 
     async def get_reviews(self, request: web.Request) -> web.Response:
         model_id = request.match_info["model_id"]
         limit = int(request.query.get("limit", 20))
         reviews = self.marketplace.get_reviews(model_id, limit)
-        return web.json_response({"reviews": [asdict(r) for r in reviews]})
+        return web.json_response({"reviews": [_to_jsonable(r) for r in reviews]})
 
     async def add_review(self, request: web.Request) -> web.Response:
         model_id = request.match_info["model_id"]
@@ -1063,7 +1084,7 @@ class MarketplaceAPI:
                 content=data["content"],
                 verified_purchase=data.get("verified_purchase", False)
             )
-            return web.json_response(asdict(review))
+            return web.json_response(_to_jsonable(review))
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
 
@@ -1079,7 +1100,7 @@ class MarketplaceAPI:
                 data["buyer_address"],
                 data.get("purchase_type", "full")
             )
-            return web.json_response(asdict(purchase))
+            return web.json_response(_to_jsonable(purchase))
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
 
@@ -1091,7 +1112,7 @@ class MarketplaceAPI:
                 data["subscriber_address"],
                 data.get("plan_id", "default")
             )
-            return web.json_response(asdict(sub))
+            return web.json_response(_to_jsonable(sub))
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
 
@@ -1105,7 +1126,7 @@ class MarketplaceAPI:
 
     async def get_purchases(self, request: web.Request) -> web.Response:
         user = request.query.get("user")
-        purchases = [asdict(p) for p in self.marketplace.purchases.values()
+        purchases = [_to_jsonable(p) for p in self.marketplace.purchases.values()
                      if p.buyer_address == user or p.seller_address == user]
         return web.json_response({"purchases": purchases})
 

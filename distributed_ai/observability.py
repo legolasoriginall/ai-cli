@@ -178,7 +178,8 @@ class MetricsCollector:
                     count_le = sum(1 for v in values if v <= le)
                     le_labels = f'{labels_str[:-1]},le="{le}"}}' if labels_str != "{}" else f'{{le="{le}"}}'
                     lines.append(f"{name}_bucket{le_labels} {count_le}")
-                lines.append(f'{name}_bucket{labels_str[:-1]},le="+Inf"}} {count}')
+                inf_labels = f'{labels_str[:-1]},le="+Inf"}}' if labels_str != "{}" else '{le="+Inf"}'
+                lines.append(f"{name}_bucket{inf_labels} {count}")
 
             # Summaries
             for key, values in self.summaries.items():
