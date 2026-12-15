@@ -31,8 +31,11 @@ jobs:
           python scripts/review_gate.py
 
       - name: Coverage report
+        # Baseline (2026-12): ~34% whole-tree. Gate at 30% so coverage
+        # regressions fail CI without blocking the current tree; raise
+        # the threshold as new tests land.
         run: |
-          python -m pytest tests/ -q --cov=. --cov-report=term-missing --cov-report=xml
+          python -m pytest tests/ -q --cov=. --cov-report=term-missing --cov-report=xml --cov-fail-under=30
 
       - name: Upload coverage XML
         if: always()

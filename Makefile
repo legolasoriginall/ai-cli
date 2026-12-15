@@ -18,10 +18,10 @@ test: check
 test-all:
 	python3 scripts/review_gate.py
 
-# Coverage report (same flags as the CI coverage step).
+# Coverage report (same flags as the CI coverage step, incl. the 30% gate).
 coverage:
 	python3 -m pip install -q pytest-cov
-	python3 -m pytest tests/ -q --cov=. --cov-report=term-missing
+	python3 -m pytest tests/ -q --cov=. --cov-report=term-missing --cov-fail-under=30
 
 # Install the pre-commit hook that runs review_gate.py before every commit.
 hooks:

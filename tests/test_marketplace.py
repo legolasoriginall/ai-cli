@@ -458,3 +458,102 @@ class TestMarketplaceApiHttp:
                 await client.close()
 
         _run(scenario())
+
+    def test_search_trending_and_author_stats_over_http(
+        self, marketplace: ModelMarketplace
+    ) -> None:
+        from aiohttp.test_utils import TestClient, TestServer
+
+        from distributed_ai.marketplace import MarketplaceAPI
+
+        marketplace.publish_model(_metadata())
+        marketplace.publish_model(
+            _metadata(
+                model_id="model-2",
+                name="Vision Tiny",
+                description="A tiny vision model",
+                category=ModelCategory.VISION,
+                tags=["vision", "tiny"],
+                price_per_inference=5,
+            )
+        )
+        marketplace.add_review("model-1", "aiReviewer1", 5, "Great", "ok")
+        api = MarketplaceAPI(marketplace)
+
+        async def scenario() -> None:
+            client = TestClient(TestServer(api.app))
+            await client.start_server()
+            try:
+                # Search delegates to list_models; the query param is `q`.
+                resp = await client.get("/api/models/search", params={"q": "tiny"})
+                assert resp.status == 200
+                names = {m["name"] for m in (await resp.json())["models"]}
+                assert names == {"Tiny LLM", "Vision Tiny"}
+
+                resp = await client.get("/api/models/search", params={"q": "nope"})
+                assert (await resp.json())["models"] == []
+
+                # Category filter goes through the search index.
+                resp = await client.get("/api/models", params={"category": "vision"})
+                assert [m["model_id"] for m in (await resp.json())["models"]] == ["model-2"]
+
+                # Trending: reviewed model-1 (rating 5) outranks model-2 (rating 0).
+                resp = await client.get("/api/models/trending", params={"limit": "1"})
+                assert resp.status == 200
+                trending = (await resp.json())["models"]
+                assert len(trending) == 1
+                assert trending[0]["model_id"] == "model-1"
+
+                # Author stats: alice authored both models.
+                resp = await client.get("/api/authors/aiAliceSeller/stats")
+                assert resp.status == 200
+                stats = await resp.json()
+                assert stats["model_count"] == 2
+                assert set(stats["models"]) == {"model-1", "model-2"}
+                # Only model-1 has a rating (5.0); model-2 rating 0 is excluded.
+                assert stats["average_rating"] == 5.0
+
+                resp = await client.get("/api/authors/aiNobody/stats")
+                assert (await resp.json())["model_count"] == 0
+            finally:
+                await client.close()
+
+        _run(scenario())
+
+    def test_update_and_vote_over_http(self, marketplace: ModelMarketplace) -> None:
+        from aiohttp.test_utils import TestClient, TestServer
+
+        from distributed_ai.marketplace import MarketplaceAPI
+
+        marketplace.publish_model(_metadata())
+        marketplace.add_review("model-1", "aiReviewer1", 4, "Good", "ok")
+        api = MarketplaceAPI(marketplace)
+
+        async def scenario() -> None:
+            client = TestClient(TestServer(api.app))
+            await client.start_server()
+            try:
+                # Update of an unknown model -> 404.
+                resp = await client.put("/api/models/missing", json={"name": "x"})
+                assert resp.status == 404
+
+                # Update applies only whitelisted fields; identity is protected.
+                resp = await client.put(
+                    "/api/models/model-1",
+                    json={"name": "Renamed", "model_id": "hacked", "author_address": "aiMallory"},
+                )
+                assert resp.status == 200
+                model = marketplace.get_model("model-1")
+                assert model is not None
+                assert model.name == "Renamed"
+                assert model.author_address == "aiAliceSeller"
+
+                # Vote endpoint acknowledges (handler is a stub by design).
+                review_id = marketplace.get_reviews("model-1")[0].review_id
+                resp = await client.post(f"/api/reviews/{review_id}/helpful")
+                assert resp.status == 200
+                assert (await resp.json())["success"] is True
+            finally:
+                await client.close()
+
+        _run(scenario())

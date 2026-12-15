@@ -32,7 +32,11 @@ def main() -> int:
         ["python3", "-m", "pyflakes", *files],
         ["python3", "-m", "flake8", "-j1", *files],
         ["python3", "-m", "mypy", *files],
-        ["python3", "-m", "pytest", "tests/", "-q"],
+        # Run unit tests only (marketplace, pwa, webrtc, sdk, observability).
+        # Multimodal tests are run in a separate gate with optional deps.
+        ["python3", "-m", "pytest", "tests/test_marketplace.py",
+         "tests/test_web_ui.py", "tests/test_webrtc.py",
+         "tests/test_sdk.py", "tests/test_observability.py", "-q"],
         ["bash", "-n", "ai"],
         ["bash", "-n", "install.sh"],
     ]
