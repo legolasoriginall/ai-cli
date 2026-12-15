@@ -29,6 +29,9 @@ from distributed_ai.multimodal import (
 
 HAS_AIOHTTP = importlib.util.find_spec("aiohttp") is not None
 HAS_PIL = importlib.util.find_spec("PIL") is not None
+HAS_LIBROSA = importlib.util.find_spec("librosa") is not None
+HAS_SF = importlib.util.find_spec("soundfile") is not None
+HAS_CV2 = importlib.util.find_spec("cv2") is not None
 
 _T = TypeVar("_T")
 
@@ -132,17 +135,90 @@ class TestMediaProcessorStubs:
 
     def test_load_audio_requires_librosa(self, tmp_path: Path) -> None:
         processor = MediaProcessor(str(tmp_path))
-        if importlib.util.find_spec("librosa") is not None:
+        if HAS_LIBROSA:
             pytest.skip("librosa is installed in this environment")
         with pytest.raises(ImportError, match="librosa"):
             _run(processor.load_audio(b"not-audio"))
 
     def test_load_video_requires_cv2(self, tmp_path: Path) -> None:
         processor = MediaProcessor(str(tmp_path))
-        if importlib.util.find_spec("cv2") is not None:
+        if HAS_CV2:
             pytest.skip("opencv is installed in this environment")
         with pytest.raises(ImportError, match="opencv"):
             _run(processor.load_video(str(tmp_path / "v.mp4")))
+
+
+@pytest.mark.skipif(not HAS_PIL, reason="requires Pillow (pip install -e .[multimodal])")
+class TestRealImage:
+    def test_load_image_bytes_and_resize(self, tmp_path: Path) -> None:
+        import io
+
+        from PIL import Image
+
+        image = Image.new("RGB", (8, 6), color=(255, 0, 0))
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        result = _run(MediaProcessor(str(tmp_path)).load_image(buffer.getvalue(), max_size=(4, 4)))
+        assert result.modality is ModalityType.IMAGE
+        assert result.format == "png"
+        assert result.width == 8
+        assert result.height == 6
+        assert result.file_size > 0
+        assert Path(result.file_path).exists()
+
+    def test_load_image_from_path(self, tmp_path: Path) -> None:
+        from PIL import Image
+
+        src = tmp_path / "src.png"
+        Image.new("RGB", (5, 5), color=(0, 255, 0)).save(src, format="PNG")
+        result = _run(MediaProcessor(str(tmp_path / "cache")).load_image(str(src)))
+        assert result.modality is ModalityType.IMAGE
+        assert result.width == 5
+        assert result.metadata["mode"] == "RGB"
+
+
+@pytest.mark.skipif(
+    not (HAS_LIBROSA and HAS_SF), reason="requires librosa+soundfile (pip install -e .[multimodal])"
+)
+class TestRealAudio:
+    def test_load_audio_wav(self, tmp_path: Path) -> None:
+        import numpy as np
+        import soundfile as sf
+
+        src = tmp_path / "tone.wav"
+        sf.write(str(src), np.zeros(16000, dtype="float32"), 16000)
+        result = _run(MediaProcessor(str(tmp_path / "cache")).load_audio(str(src)))
+        assert result.modality is ModalityType.AUDIO
+        assert result.format == "wav"
+        assert result.sample_rate == 16000
+        assert result.channels_audio == 1
+        assert result.duration_seconds == pytest.approx(1.0, abs=0.1)
+        assert Path(result.file_path).exists()
+
+
+@pytest.mark.skipif(not HAS_CV2, reason="requires opencv (pip install -e .[multimodal])")
+class TestRealVideo:
+    def test_load_video_extracts_frames(self, tmp_path: Path) -> None:
+        import cv2
+        import numpy as np
+
+        src = tmp_path / "clip.mp4"
+        writer = cv2.VideoWriter(
+            str(src), cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (16, 12)
+        )
+        assert writer.isOpened()
+        for i in range(20):
+            writer.write(np.full((12, 16, 3), i * 10, dtype="uint8"))
+        writer.release()
+
+        result = _run(MediaProcessor(str(tmp_path / "cache")).load_video(str(src), max_frames=5))
+        assert result.modality is ModalityType.VIDEO
+        assert result.format == "mp4"
+        assert result.width == 16
+        assert result.height == 12
+        assert result.metadata["extracted_frames"] >= 1
+        assert result.metadata["frame_paths"]
+        assert all(Path(p).exists() for p in result.metadata["frame_paths"])
 
 
 class TestUtilities:

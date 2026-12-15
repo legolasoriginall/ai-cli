@@ -1,4 +1,4 @@
-.PHONY: install test test-all check lint clean hooks
+.PHONY: install test test-all check lint clean hooks coverage
 
 install:
 	bash install.sh
@@ -17,6 +17,11 @@ test: check
 # This is the same sequence CI runs (see scripts/review_gate.py).
 test-all:
 	python3 scripts/review_gate.py
+
+# Coverage report (same flags as the CI coverage step).
+coverage:
+	python3 -m pip install -q pytest-cov
+	python3 -m pytest tests/ -q --cov=. --cov-report=term-missing
 
 # Install the pre-commit hook that runs review_gate.py before every commit.
 hooks:

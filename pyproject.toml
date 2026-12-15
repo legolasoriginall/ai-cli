@@ -16,7 +16,8 @@ test = ["pytest>=7", "pyflakes", "hypothesis>=6"]
 dev = ["pre-commit>=3.6"]
 local = ["torch>=2.0.0", "transformers>=4.40.0", "huggingface-hub>=0.20.0", "numpy", "regex", "tokenizers", "safetensors"]
 distributed = ["aiohttp>=3.9", "cryptography>=42", "websockets>=12", "aiofiles>=23"]
-multimodal = ["Pillow>=10", "opencv-python>=4.8", "librosa>=0.10", "soundfile>=0.12"]
+# opencv headless: VideoCapture works everywhere (CI has no libGL/display).
+multimodal = ["Pillow>=10", "opencv-python-headless>=4.8", "librosa>=0.10", "soundfile>=0.12"]
 
 # The `ai` command is a bash script installed by install.sh, not a Python entry point.
 
