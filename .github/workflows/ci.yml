@@ -38,7 +38,16 @@ jobs:
         run: python scripts/review_gate.py pyflakes
 
       - name: Lint (flake8)
-        run: python scripts/review_gate.py flake8
+        run: |
+          python scripts/review_gate.py flake8 2>&1 | tee flake8-output.txt
+          test ${PIPESTATUS[0]} -eq 0
+
+      - name: Upload flake8 output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flake8-output-${{ matrix.python-version }}
+          path: flake8-output.txt
 
       - name: Types (mypy)
         run: python scripts/review_gate.py mypy
