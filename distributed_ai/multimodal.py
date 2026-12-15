@@ -5,6 +5,8 @@ Provides support for image, audio, and video processing capabilities
 in the distributed AI network.
 """
 
+from __future__ import annotations
+
 import asyncio
 import base64
 import io
@@ -17,8 +19,12 @@ from typing import BinaryIO
 import hashlib
 import time
 
-import aiohttp
-import aiofiles
+try:
+    import aiofiles
+    import aiohttp
+except ImportError:  # pragma: no cover - exercised only without the extras
+    aiofiles = None
+    aiohttp = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -175,6 +181,11 @@ class MediaProcessor:
     ) -> tuple[Any, str | None]:
         # Load image
         if isinstance(source, str) and source.startswith(("http://", "https://")):
+            if aiohttp is None:
+                raise ImportError(
+                    "URL image loading requires aiohttp; "
+                    "install with: pip install -e .[distributed]"
+                )
             # Download from URL
             async with aiohttp.ClientSession() as session:
                 async with session.get(source) as resp:
@@ -256,6 +267,11 @@ class MediaProcessor:
     ) -> tuple[Any, Any, str | None]:
         # Load audio
         if isinstance(source, str) and source.startswith(("http://", "https://")):
+            if aiohttp is None:
+                raise ImportError(
+                    "URL audio loading requires aiohttp; "
+                    "install with: pip install -e .[distributed]"
+                )
             async with aiohttp.ClientSession() as session:
                 async with session.get(source) as resp:
                     data = await resp.read()
@@ -367,6 +383,11 @@ class MediaProcessor:
     ) -> tuple[Union[str, Path], str | None]:
         file_id: str | None = None
         if isinstance(source, str) and source.startswith(("http://", "https://")):
+            if aiohttp is None or aiofiles is None:
+                raise ImportError(
+                    "URL video loading requires aiohttp/aiofiles; "
+                    "install with: pip install -e .[distributed]"
+                )
             # Download video
             async with aiohttp.ClientSession() as session:
                 async with session.get(source) as resp:
@@ -620,6 +641,11 @@ class MultiModalClient:
         self.session: aiohttp.ClientSession | None = None
 
     async def __aenter__(self) -> "MultiModalClient":
+        if aiohttp is None:
+            raise ImportError(
+                "MultiModalClient requires aiohttp; "
+                "install with: pip install -e .[distributed]"
+            )
         self.session = aiohttp.ClientSession()
         return self
 
@@ -726,11 +752,20 @@ async def stream_infer_multimodal(
 # Image utilities
 async def download_image(url: str, save_path: str | None = None) -> str:
     """Download image from URL"""
+    if aiohttp is None:
+        raise ImportError(
+            "download_image requires aiohttp; install with: pip install -e .[distributed]"
+        )
     async with aiohttp.ClientSession() as session:
         async with session.get(url) as resp:
             data = await resp.read()
 
     if save_path:
+        if aiofiles is None:
+            raise ImportError(
+                "Saving downloaded images requires aiofiles; "
+                "install with: pip install -e .[distributed]"
+            )
         async with aiofiles.open(save_path, "wb") as f:
             await f.write(data)
         return save_path

@@ -5,12 +5,18 @@ Provides a mobile-friendly, installable web app with offline support,
 push notifications, and background sync for the distributed AI network.
 """
 
+from __future__ import annotations
+
 import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from aiohttp import web
+
+try:
+    from aiohttp import web
+except ImportError:  # pragma: no cover - exercised only without aiohttp
+    web = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -506,6 +512,10 @@ class PWAServer:
 
     def setup_routes(self, app: web.Application) -> None:
         """Setup PWA routes"""
+        if web is None:
+            raise ImportError(
+                "PWAServer requires aiohttp; install with: pip install -e .[distributed]"
+            )
         app.router.add_get('/manifest.json', self.manifest)
         app.router.add_get('/sw.js', self.service_worker)
         app.router.add_get('/offline.html', self.offline_page)

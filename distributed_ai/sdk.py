@@ -5,6 +5,8 @@ Provides easy-to-use client libraries for integrating with the distributed AI ne
 Supports both synchronous and asynchronous usage patterns.
 """
 
+from __future__ import annotations
+
 import asyncio
 import secrets
 import json
@@ -14,8 +16,12 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any, AsyncGenerator, Callable
 
-import aiohttp
-import websockets
+try:
+    import aiohttp
+    import websockets
+except ImportError:  # pragma: no cover - exercised only without the extras
+    aiohttp = None  # type: ignore[assignment]
+    websockets = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +140,11 @@ class DistributedAIClient:
 
     async def connect(self, node_id: str | None = None) -> str:
         """Connect to the distributed AI network"""
+        if aiohttp is None or websockets is None:
+            raise ImportError(
+                "DistributedAIClient requires aiohttp/websockets; "
+                "install with: pip install -e .[distributed]"
+            )
         if self._connected:
             return self.node_id or ""
 

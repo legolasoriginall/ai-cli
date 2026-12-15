@@ -226,3 +226,44 @@ class TestWebUIHttp:
                 await client.close()
 
         _run(scenario())
+
+    def test_websocket_ping_status_echo_and_errors(self, registry: ModelRegistry) -> None:
+        import json
+
+        from aiohttp.test_utils import TestClient, TestServer
+
+        ui, _ = self._make_ui(registry)
+        assert ui.app is not None
+
+        async def scenario() -> None:
+            client = TestClient(TestServer(ui.app))  # type: ignore[arg-type]
+            await client.start_server()
+            try:
+                async with client.ws_connect("/ws") as ws:
+                    await ws.send_str(json.dumps({"type": "ping"}))
+                    msg = await ws.receive_json(timeout=5)
+                    assert msg == {"type": "pong"}
+
+                    await ws.send_str(json.dumps({"type": "status"}))
+                    msg = await ws.receive_json(timeout=5)
+                    assert msg["type"] == "status"
+                    assert msg["node_id"] == "test-node-123"
+                    assert msg["models"] == ["m1"]
+
+                    await ws.send_str(json.dumps({"type": "echo", "data": {"x": 1}}))
+                    msg = await ws.receive_json(timeout=5)
+                    assert msg == {"type": "echo", "data": {"x": 1}}
+
+                    await ws.send_str("not json at all")
+                    msg = await ws.receive_json(timeout=5)
+                    assert msg["type"] == "error"
+                    assert "invalid JSON" in msg["error"]
+
+                    await ws.send_str(json.dumps({"type": "bogus"}))
+                    msg = await ws.receive_json(timeout=5)
+                    assert msg["type"] == "error"
+                    assert "unknown message type" in msg["error"]
+            finally:
+                await client.close()
+
+        _run(scenario())

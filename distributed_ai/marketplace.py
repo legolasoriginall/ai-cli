@@ -1101,6 +1101,11 @@ class MarketplaceAPI:
                 data.get("purchase_type", "full")
             )
             return web.json_response(_to_jsonable(purchase))
+        except KeyError as e:
+            return web.json_response({"error": str(e)}, status=404)
+        except ValueError as e:
+            status = 404 if "not found" in str(e).lower() else 400
+            return web.json_response({"error": str(e)}, status=status)
         except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
 

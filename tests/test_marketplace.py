@@ -365,3 +365,96 @@ class TestMarketplaceApiHttp:
                 await client.close()
 
         _run(scenario())
+
+    def test_purchase_and_subscription_over_http(
+        self, marketplace: ModelMarketplace, economy: TokenEconomy
+    ) -> None:
+        from aiohttp.test_utils import TestClient, TestServer
+
+        from distributed_ai.marketplace import MarketplaceAPI
+
+        marketplace.publish_model(_metadata(price_per_inference=10))
+        buyer = _fund(economy, b"http-buyer-pubkey", amount=20_000_000)
+        seller_before = economy.accounts["aiAliceSeller"].balance
+        api = MarketplaceAPI(marketplace)
+
+        async def scenario() -> None:
+            client = TestClient(TestServer(api.app))
+            await client.start_server()
+            try:
+                # Purchase requires a funded buyer; price is charged in full.
+                resp = await client.post(
+                    "/api/purchase",
+                    json={"model_id": "model-1", "buyer_address": buyer},
+                )
+                assert resp.status == 200
+                purchase = await resp.json()
+                assert purchase["model_id"] == "model-1"
+                assert purchase["buyer_address"] == buyer
+                assert purchase["amount"] == 10_000_000
+
+                # Seller receives the full price (the 1% fee is charged to
+                # the buyer by TokenEconomy.transfer), plus the compute
+                # reward granted by purchase_model (1000 units).
+                assert economy.accounts["aiAliceSeller"].balance - seller_before == 10_000_000 + 1000
+
+                # Purchase history lists the buyer
+                resp = await client.get("/api/purchases", params={"user": buyer})
+                assert resp.status == 200
+                history = (await resp.json())["purchases"]
+                assert len(history) == 1
+                assert history[0]["model_id"] == "model-1"
+
+                # Subscription lifecycle: subscribe, then cancel.
+                resp = await client.post(
+                    "/api/subscribe",
+                    json={"model_id": "model-1", "subscriber_address": buyer, "plan_id": "pro"},
+                )
+                assert resp.status == 200
+                sub = await resp.json()
+                assert sub["subscriber_address"] == buyer
+                assert sub["model_id"] == "model-1"
+                assert marketplace.subscriptions[sub["subscription_id"]].subscriber_address == buyer
+
+                resp = await client.delete(
+                    f"/api/subscribe/{sub['subscription_id']}",
+                    headers={"X-User-Address": buyer},
+                )
+                assert resp.status == 200
+                # Cancellation deactivates the subscription (record retained).
+                assert marketplace.subscriptions[sub["subscription_id"]].active is False
+            finally:
+                await client.close()
+
+        _run(scenario())
+
+    def test_purchase_errors_over_http(self, marketplace: ModelMarketplace) -> None:
+        from aiohttp.test_utils import TestClient, TestServer
+
+        from distributed_ai.marketplace import MarketplaceAPI
+
+        marketplace.publish_model(_metadata())
+        api = MarketplaceAPI(marketplace)
+
+        async def scenario() -> None:
+            client = TestClient(TestServer(api.app))
+            await client.start_server()
+            try:
+                # Unknown model -> 404
+                resp = await client.post(
+                    "/api/purchase",
+                    json={"model_id": "missing", "buyer_address": "aiBob"},
+                )
+                assert resp.status == 404
+
+                # Own model -> 400
+                resp = await client.post(
+                    "/api/purchase",
+                    json={"model_id": "model-1", "buyer_address": "aiAliceSeller"},
+                )
+                assert resp.status == 400
+                assert "own model" in (await resp.json())["error"]
+            finally:
+                await client.close()
+
+        _run(scenario())

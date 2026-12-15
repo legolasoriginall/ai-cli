@@ -173,14 +173,38 @@ class WebUI:
             return web.json_response({"error": str(e)}, status=500)
 
     async def _websocket_handler(self, request: web.Request) -> web.WebSocketResponse:
-        """WebSocket for real-time updates"""
+        """WebSocket for real-time updates.
+
+        Protocol (JSON text frames):
+        - {"type": "ping"}            -> {"type": "pong"}
+        - {"type": "status"}          -> {"type": "status", ...} network snapshot
+        - {"type": "echo", "data": X} -> {"type": "echo", "data": X}
+        - invalid JSON                -> {"type": "error", "error": ...}
+        """
         ws = web.WebSocketResponse()
         await ws.prepare(request)
 
         async for msg in ws:
             if msg.type == web.WSMsgType.TEXT:
-                json.loads(msg.data)
-                # Handle client messages
+                try:
+                    data = json.loads(msg.data)
+                except (ValueError, TypeError):
+                    await ws.send_json({"type": "error", "error": "invalid JSON"})
+                    continue
+                msg_type = data.get("type") if isinstance(data, dict) else None
+                if msg_type == "ping":
+                    await ws.send_json({"type": "pong"})
+                elif msg_type == "status":
+                    await ws.send_json({
+                        "type": "status",
+                        "node_id": self.network.node_id,
+                        "peers": len(self.network.peers),
+                        "models": list(self.registry.models.keys()),
+                    })
+                elif msg_type == "echo":
+                    await ws.send_json({"type": "echo", "data": data.get("data")})
+                else:
+                    await ws.send_json({"type": "error", "error": f"unknown message type: {msg_type!r}"})
 
         return ws
 
