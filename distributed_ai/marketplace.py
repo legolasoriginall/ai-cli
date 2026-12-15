@@ -5,6 +5,8 @@ A decentralized marketplace for discovering, sharing, and monetizing AI models.
 Includes model registry, pricing, ratings, and smart contract integration.
 """
 
+from __future__ import annotations
+
 import asyncio
 import hashlib
 import json
@@ -20,7 +22,10 @@ if TYPE_CHECKING:
     from .network import P2PNetwork
 from collections import defaultdict
 
-from aiohttp import web
+try:
+    from aiohttp import web
+except ImportError:  # pragma: no cover - exercised only without aiohttp
+    web = None
 
 logger = logging.getLogger(__name__)
 
@@ -381,8 +386,8 @@ class ModelMarketplace:
         self._index_model(metadata)
         self._save_models()
 
-        # Broadcast to network
-        asyncio.create_task(self._broadcast_model_listing(metadata))
+        # Broadcast to network (best effort: sync callers may have no loop)
+        self._schedule_broadcast(self._broadcast_model_listing(metadata))
 
         logger.info(f"Published model: {metadata.model_id} by {metadata.author}")
         return metadata.model_id
@@ -399,6 +404,20 @@ class ModelMarketplace:
             for chunk in iter(lambda: f.read(8192), b""):
                 sha256.update(chunk)
         return sha256.hexdigest()
+
+    def _schedule_broadcast(self, coro: Any) -> None:
+        """Schedule a broadcast coroutine if an event loop is running.
+
+        `publish_model`/`update_model` are synchronous APIs, so callers may
+        not have a running loop. Without one the broadcast is skipped (and
+        the coroutine closed) instead of raising RuntimeError.
+        """
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            coro.close()
+            return
+        asyncio.create_task(coro)
 
     async def _broadcast_model_listing(self, metadata: ModelMetadata) -> None:
         """Broadcast model listing to network"""
@@ -430,7 +449,7 @@ class ModelMarketplace:
         self._index_model(model)
         self._save_models()
 
-        asyncio.create_task(self._broadcast_model_update(model))
+        self._schedule_broadcast(self._broadcast_model_update(model))
         return True
 
     async def _broadcast_model_update(self, model: ModelMetadata) -> None:
@@ -925,6 +944,10 @@ class MarketplaceAPI:
     """REST API for marketplace"""
 
     def __init__(self, marketplace: ModelMarketplace):
+        if web is None:
+            raise ImportError(
+                "MarketplaceAPI requires aiohttp; install with: pip install -e .[distributed]"
+            )
         self.marketplace = marketplace
         self.app = web.Application()
         self._setup_routes()

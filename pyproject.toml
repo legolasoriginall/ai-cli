@@ -15,6 +15,7 @@ dependencies = []
 test = ["pytest>=7", "pyflakes", "hypothesis>=6"]
 dev = ["pre-commit>=3.6"]
 local = ["torch>=2.0.0", "transformers>=4.40.0", "huggingface-hub>=0.20.0", "numpy", "regex", "tokenizers", "safetensors"]
+distributed = ["aiohttp>=3.9", "cryptography>=42"]
 
 # The `ai` command is a bash script installed by install.sh, not a Python entry point.
 

@@ -778,8 +778,44 @@ ai auto "کار موردنظر" --yes
 ```bash
 make check                      # bash -n + py_compile
 make test                       # pytest
+make test-all                   # review_gate کامل: pyflakes + flake8 + mypy + pytest + bash -n
+make hooks                      # نصب pre-commit hook (اجرای review_gate قبل از هر commit)
 python3 -m pyflakes *.py tests/*.py
 bash ai --version               # smoke test without installing
+```
+
+## API ماژول توزیع‌شده (`distributed_ai`)
+
+وابستگی‌های این بخش اختیاری‌اند و جدا نصب می‌شوند:
+
+```bash
+pip install -e .[distributed]   # aiohttp + cryptography (بازار و مشوق‌ها)
+```
+
+| ماژول | کلاس‌های کلیدی | کاربرد |
+|---|---|---|
+| `distributed_ai.marketplace` | `ModelMarketplace`, `ModelMetadata`, `MarketplaceAPI` | انتشار/جستجوی مدل، نقد و بررسی، خرید و اشتراک؛ `MarketplaceAPI` فقط با aiohttp در دسترس است و بقیه ماژول بدون آن هم import می‌شود |
+| `distributed_ai.incentives` | `TokenEconomy`, `IncentiveManager`, `Transaction`, `Block` | اقتصاد توکنی شبکه: حساب، انتقال، stake/unstake/slash، پاداش compute/storage/bandwidth و تولید بلاک |
+| `distributed_ai.sharding` | `ModelSharder`, `ModelRegistry` | تقسیم مدل به shard و رجیستری مکان shardها روی نودها |
+| `distributed_ai.network` | `P2PNetwork`, `NodeInfo`, `NodeRole` | شبکه همتا‌به‌همتا و اطلاعات نودها |
+| `distributed_ai.inference` | `ShardInferenceEngine`, `ModelManager` | استنتاج توزیع‌شده روی shardها (نیازمند torch/transformers) |
+| `distributed_ai.coordinator` | `InferenceCoordinator` | هماهنگی pipeline استنتاج بین نودها |
+
+نمونه سریع بازار و مشوق‌ها:
+
+```python
+from distributed_ai.incentives import TokenEconomy
+from distributed_ai.marketplace import ModelMarketplace, ModelMetadata, ModelCategory, ModelFormat, LicenseType
+
+economy = TokenEconomy()
+market = ModelMarketplace(economy, network, storage_dir="./marketplace")
+market.publish_model(ModelMetadata(
+    model_id="tiny-1", name="Tiny", description="…", version="1.0",
+    author="alice", author_address="aiAlice", category=ModelCategory.LLM,
+    format=ModelFormat.GGUF, license=LicenseType.MIT,
+))
+print(market.search_models(query="tiny"))
+print(economy.get_balance("genesis"))
 ```
 
 ## ساختار

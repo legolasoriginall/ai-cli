@@ -1,4 +1,4 @@
-.PHONY: install test check lint clean
+.PHONY: install test test-all check lint clean hooks
 
 install:
 	bash install.sh
@@ -12,6 +12,16 @@ check:
 test: check
 	python3 -m pip install -q pytest
 	python3 -m pytest -q tests
+
+# Full local gate in one command: lint + types + tests + shell syntax.
+# This is the same sequence CI runs (see scripts/review_gate.py).
+test-all:
+	python3 scripts/review_gate.py
+
+# Install the pre-commit hook that runs review_gate.py before every commit.
+hooks:
+	python3 -m pip install -q pre-commit
+	pre-commit install
 
 cache:
 	ai cache
