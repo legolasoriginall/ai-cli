@@ -7,14 +7,20 @@ import sys
 import threading
 import urllib.error
 import urllib.request
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from http.server import ThreadingHTTPServer
+from typing import Any
+
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import ai_server
-import errors
+import ai_server  # noqa: E402
+import errors  # noqa: E402
 
 
-def test_to_dict_shape_and_backcompat_error_key():
+def test_to_dict_shape_and_backcompat_error_key() -> None:
     err = errors.RateLimitError("rate limit exceeded", hint="wait")
     payload = err.to_dict()
     assert payload["error"] == "rate limit exceeded"  # old clients read this
@@ -24,13 +30,13 @@ def test_to_dict_shape_and_backcompat_error_key():
     assert err.exit_code == 7
 
 
-def test_every_code_has_a_unique_stable_string():
+def test_every_code_has_a_unique_stable_string() -> None:
     values = [c.value for c in errors.ErrorCode]
     assert len(values) == len(set(values))
     assert all(v == v.lower() and " " not in v for v in values)
 
 
-def test_subclass_defaults_are_consistent():
+def test_subclass_defaults_are_consistent() -> None:
     for cls in (errors.ConfigError, errors.ModelLoadError, errors.GenerationError,
                 errors.AuthError, errors.PermissionDeniedError, errors.ToolError):
         err = cls("boom")
@@ -39,7 +45,7 @@ def test_subclass_defaults_are_consistent():
         assert 1 <= err.exit_code <= 12
 
 
-def test_classify_maps_builtins_and_passes_through():
+def test_classify_maps_builtins_and_passes_through() -> None:
     assert errors.classify(ValueError("x")).http_status == 400
     assert errors.classify(FileNotFoundError("x")).code == errors.ErrorCode.NOT_FOUND
     assert errors.classify(PermissionError("x")).code == errors.ErrorCode.PERMISSION_DENIED
@@ -47,7 +53,7 @@ def test_classify_maps_builtins_and_passes_through():
     assert errors.classify(err) is err
 
 
-def test_pentest_scope_error_is_structured_and_backcompat():
+def test_pentest_scope_error_is_structured_and_backcompat() -> None:
     import pentest as pt
 
     err = pt.ScopeError("refusing to scan 'x': nope", hint="init first",
@@ -63,7 +69,7 @@ def test_pentest_scope_error_is_structured_and_backcompat():
     assert "refusing" in str(err)
 
 
-def test_render_includes_hint_only_when_present():
+def test_render_includes_hint_only_when_present() -> None:
     assert errors.ConfigError("bad").render() == "[config_invalid] bad"
     assert "Hint:" in errors.ConfigError("bad", hint="fix it").render()
 
@@ -71,22 +77,22 @@ def test_render_includes_hint_only_when_present():
 def _free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+        return int(sock.getsockname()[1])
 
 
-def _start():
+def _start() -> tuple[ThreadingHTTPServer, str]:
     port = _free_port()
     ai_server.MODEL = None
     ai_server.MODEL_ID = "fake"
     ai_server.STARTUP_ERROR = ""
     ai_server.RATE_LIMIT_ENABLED = True
     ai_server._rate_limit_buckets.clear()
-    server = ai_server.ThreadingHTTPServer(("127.0.0.1", port), ai_server.Handler)
+    server = ThreadingHTTPServer(("127.0.0.1", port), ai_server.Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{port}"
 
 
-def _status_and_body(fn):
+def _status_and_body(fn: Callable[[], AbstractContextManager[Any]]) -> tuple[int, dict[str, Any]]:
     try:
         with fn() as resp:
             return resp.status, json.loads(resp.read().decode())
@@ -94,7 +100,7 @@ def _status_and_body(fn):
         return exc.code, json.loads(exc.read().decode())
 
 
-def test_rate_limit_buckets_are_pruned_when_stale(monkeypatch):
+def test_rate_limit_buckets_are_pruned_when_stale(monkeypatch: pytest.MonkeyPatch) -> None:
     import time as time_mod
 
     ai_server._rate_limit_buckets.clear()
@@ -110,7 +116,7 @@ def test_rate_limit_buckets_are_pruned_when_stale(monkeypatch):
     ai_server._rate_limit_buckets.clear()
 
 
-def test_server_not_found_carries_code():
+def test_server_not_found_carries_code() -> None:
     server, url = _start()
     try:
         status, body = _status_and_body(lambda: urllib.request.urlopen(url + "/nope", timeout=5))
@@ -121,7 +127,7 @@ def test_server_not_found_carries_code():
         server.shutdown()
 
 
-def test_server_model_loading_carries_code():
+def test_server_model_loading_carries_code() -> None:
     server, url = _start()
     try:
         status, body = _status_and_body(lambda: urllib.request.urlopen(url + "/health", timeout=5))
@@ -132,7 +138,7 @@ def test_server_model_loading_carries_code():
         server.shutdown()
 
 
-def test_server_bad_json_carries_code():
+def test_server_bad_json_carries_code() -> None:
     server, url = _start()
     try:
         req = urllib.request.Request(

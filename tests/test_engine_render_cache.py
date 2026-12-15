@@ -2,36 +2,42 @@
 
 import os
 import sys
+from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from ai_engine import LocalModel
+from ai_engine import LocalModel  # noqa: E402
 
 
 class CountingTokenizer:
-    chat_template = "{{ messages }}"
-    pad_token_id = 0
-    pad_token = "<pad>"
-    eos_token = "<eos>"
+    chat_template: str = "{{ messages }}"
+    pad_token_id: int = 0
+    pad_token: str = "<pad>"
+    eos_token: str = "<eos>"
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.apply_calls = 0
 
-    def apply_chat_template(self, messages, tokenize=False, add_generation_prompt=True):
+    def apply_chat_template(
+        self,
+        messages: list[dict[str, Any]],
+        tokenize: bool = False,
+        add_generation_prompt: bool = True,
+    ) -> str:
         self.apply_calls += 1
         return "|".join(f"{m['role']}:{m['content']}" for m in messages)
 
 
 class FakeModelObject:
-    generation_config = None
+    generation_config: None = None
 
 
-def _model():
+def _model() -> tuple[LocalModel, CountingTokenizer]:
     tokenizer = CountingTokenizer()
     return LocalModel(model=FakeModelObject(), tokenizer=tokenizer), tokenizer
 
 
-def test_same_messages_rendered_twice_calls_template_once():
+def test_same_messages_rendered_twice_calls_template_once() -> None:
     model, tokenizer = _model()
     messages = [{"role": "user", "content": "hi"}]
     first = model.render(messages)
@@ -40,7 +46,7 @@ def test_same_messages_rendered_twice_calls_template_once():
     assert tokenizer.apply_calls == 1
 
 
-def test_different_messages_rerender():
+def test_different_messages_rerender() -> None:
     model, tokenizer = _model()
     model.render([{"role": "user", "content": "one"}])
     out = model.render([{"role": "user", "content": "two"}])
@@ -48,7 +54,7 @@ def test_different_messages_rerender():
     assert tokenizer.apply_calls == 2
 
 
-def test_render_cache_is_bounded():
+def test_render_cache_is_bounded() -> None:
     model, tokenizer = _model()
     first_messages = [{"role": "user", "content": "msg-0"}]
     for i in range(40):

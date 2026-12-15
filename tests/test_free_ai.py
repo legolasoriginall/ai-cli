@@ -6,6 +6,9 @@ where neither the opencode CLI nor BlockRun is available.
 """
 
 import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, NoReturn
 
 import pytest
 
@@ -13,7 +16,7 @@ import free_ai as fa
 
 
 @pytest.fixture(autouse=True)
-def isolated_state(tmp_path, monkeypatch):
+def isolated_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep discovery cache and usage counters out of the user's home."""
     monkeypatch.setattr(fa, "CACHE_FILE", tmp_path / "discovery.json")
     import router
@@ -22,14 +25,16 @@ def isolated_state(tmp_path, monkeypatch):
     monkeypatch.delenv("AI_OFFLINE", raising=False)
 
 
-def probe(name, available, latency, models, reason=""):
+def probe(
+    name: str, available: bool, latency: int | None, models: list[str], reason: str = ""
+) -> Callable[[], fa.Provider]:
     return lambda: fa.Provider(
         name=name, available=available, latency_ms=latency,
         models=models, reason=reason,
     )
 
 
-def test_discover_ranks_reachable_first_then_latency():
+def test_discover_ranks_reachable_first_then_latency() -> None:
     providers = fa.discover(probes={
         "slow": probe("slow", True, 900, ["m1"]),
         "fast": probe("fast", True, 40, ["m1", "m2"]),
@@ -39,10 +44,10 @@ def test_discover_ranks_reachable_first_then_latency():
     assert [p.rank for p in providers] == [1, 2, 3]
 
 
-def test_discover_caches_and_refresh_bypasses_it():
-    calls = []
+def test_discover_caches_and_refresh_bypasses_it() -> None:
+    calls: list[int] = []
 
-    def counting():
+    def counting() -> fa.Provider:
         calls.append(1)
         return fa.Provider(name="one", available=True, models=["m"])
 
@@ -53,8 +58,8 @@ def test_discover_caches_and_refresh_bypasses_it():
     assert len(calls) == 2
 
 
-def test_one_broken_probe_does_not_hide_the_others():
-    def explode():
+def test_one_broken_probe_does_not_hide_the_others() -> None:
+    def explode() -> fa.Provider:
         raise RuntimeError("catalogue endpoint timed out")
 
     providers = fa.discover(probes={
@@ -66,25 +71,27 @@ def test_one_broken_probe_does_not_hide_the_others():
     assert "probe failed" in providers[1].reason
 
 
-def test_discover_order_and_best_skip_unreachable():
+def test_discover_order_and_best_skip_unreachable() -> None:
     fa.discover(probes={
         "opencode": probe("opencode", False, None, [], "no CLI"),
         "blockrun": probe("blockrun", True, 80, ["m"]),
     })
     assert fa.discover_order() == ("blockrun",)
-    assert fa.best().name == "blockrun"
+    best = fa.best()
+    assert best is not None
+    assert best.name == "blockrun"
 
 
-def test_best_is_none_when_everything_is_down():
+def test_best_is_none_when_everything_is_down() -> None:
     fa.discover(probes={"a": probe("a", False, None, [])})
     assert fa.best() is None
     assert fa.discover_order() == ()
 
 
-def test_auto_generate_fails_over_to_the_next_provider(monkeypatch):
-    seen = []
+def test_auto_generate_fails_over_to_the_next_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
 
-    def fake_generate(name, model, prompt, system, history):
+    def fake_generate(name: str, model: str, prompt: str, system: str, history: str) -> tuple[str, str]:
         seen.append(name)
         if name == "fast":
             raise RuntimeError("free usage limit")
@@ -99,8 +106,8 @@ def test_auto_generate_fails_over_to_the_next_provider(monkeypatch):
     assert "free usage limit" in result["errors"]["fast"]
 
 
-def test_auto_generate_reports_all_failures(monkeypatch):
-    def fail(name, model, prompt, system, history):
+def test_auto_generate_reports_all_failures(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(name: str, model: str, prompt: str, system: str, history: str) -> tuple[str, str]:
         raise RuntimeError(f"{name} down")
 
     monkeypatch.setattr(fa, "_generate_one", fail)
@@ -110,10 +117,10 @@ def test_auto_generate_reports_all_failures(monkeypatch):
     assert set(result["errors"]) == {"a", "b"}
 
 
-def test_auto_generate_treats_empty_answer_as_failure(monkeypatch):
-    calls = []
+def test_auto_generate_treats_empty_answer_as_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
 
-    def sometimes_empty(name, model, prompt, system, history):
+    def sometimes_empty(name: str, model: str, prompt: str, system: str, history: str) -> tuple[str, str]:
         calls.append(name)
         return ("", "") if name == "first" else ("ok", "m")
 
@@ -123,10 +130,10 @@ def test_auto_generate_treats_empty_answer_as_failure(monkeypatch):
     assert calls == ["first", "second"]
 
 
-def test_generate_for_agent_returns_only_the_answer(monkeypatch):
-    seen = {}
+def test_generate_for_agent_returns_only_the_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
 
-    def fake_auto(prompt, system="", history="", refresh=False):
+    def fake_auto(prompt: str, system: str = "", history: str = "", refresh: bool = False) -> dict[str, Any]:
         seen.update(prompt=prompt, system=system, history=history, refresh=refresh)
         return {"answer": "```bash\nuptime\n```", "provider": "blockrun", "tried": ["blockrun"]}
 
@@ -135,7 +142,7 @@ def test_generate_for_agent_returns_only_the_answer(monkeypatch):
     assert seen == {"prompt": "task", "system": "sys", "history": "hist", "refresh": True}
 
 
-def test_generate_for_agent_raises_with_tried_and_errors(monkeypatch):
+def test_generate_for_agent_raises_with_tried_and_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fa, "auto_generate", lambda *a, **k: {
         "answer": "", "tried": ["opencode", "blockrun"],
         "errors": {"opencode": "usage limit", "blockrun": "timeout"},
@@ -147,7 +154,7 @@ def test_generate_for_agent_raises_with_tried_and_errors(monkeypatch):
     assert "usage limit" in message and "timeout" in message
 
 
-def test_generate_for_agent_handles_no_registered_provider(monkeypatch):
+def test_generate_for_agent_handles_no_registered_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fa, "auto_generate", lambda *a, **k: {
         "answer": "", "tried": [], "errors": {},
     })
@@ -155,11 +162,11 @@ def test_generate_for_agent_handles_no_registered_provider(monkeypatch):
         fa.generate_for_agent("task")
 
 
-def test_offline_mode_skips_network_probes(monkeypatch):
+def test_offline_mode_skips_network_probes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AI_OFFLINE", "1")
     monkeypatch.setattr("opencode_provider.is_available", lambda: False)
 
-    def must_not_run():
+    def must_not_run() -> fa.Provider:
         raise AssertionError("network probe ran in offline mode")
 
     providers = fa.discover(probes={"opencode": must_not_run, "blockrun": must_not_run})
@@ -169,7 +176,7 @@ def test_offline_mode_skips_network_probes(monkeypatch):
     assert "offline" in by_name["blockrun"].reason
 
 
-def test_format_discovery_shows_ranking_and_hint():
+def test_format_discovery_shows_ranking_and_hint() -> None:
     providers = fa.discover(probes={
         "opencode": probe("opencode", True, 40, ["a", "b"]),
         "blockrun": probe("blockrun", False, None, [], "down"),
@@ -180,22 +187,26 @@ def test_format_discovery_shows_ranking_and_hint():
     assert "ai free" in text
 
 
-def test_usage_counters_are_shared_with_router(monkeypatch):
+def test_usage_counters_are_shared_with_router(monkeypatch: pytest.MonkeyPatch) -> None:
     import router
 
-    recorded = []
+    recorded: list[tuple[str, bool]] = []
     monkeypatch.setattr(router, "record", lambda name, ok: recorded.append((name, ok)))
     monkeypatch.setattr(fa, "_generate_one", lambda *a: ("ok", "m"))
     fa.auto_generate("hi", order=("blockrun",))
     assert recorded == [("blockrun", True)]
 
 
-def test_router_uses_discovered_order_when_caller_did_not_choose(monkeypatch):
+def test_router_uses_discovered_order_when_caller_did_not_choose(monkeypatch: pytest.MonkeyPatch) -> None:
     import router
 
     monkeypatch.delenv("AI_OFFLINE", raising=False)
     monkeypatch.setattr(fa, "discover_order", lambda refresh=False: ("blockrun", "opencode"))
-    monkeypatch.setattr(router, "_generate_local", lambda *a: (_ for _ in ()).throw(AssertionError("local should be skipped")))
+
+    def _no_local(*a: Any) -> NoReturn:
+        raise AssertionError("local should be skipped")
+
+    monkeypatch.setattr(router, "_generate_local", _no_local)
     monkeypatch.setattr(router, "_generate_blockrun", lambda *a: "cloud answer")
     result = router.route("hi", order=router.DEFAULT_ORDER)
     assert result["answer"] == "cloud answer"
@@ -203,20 +214,23 @@ def test_router_uses_discovered_order_when_caller_did_not_choose(monkeypatch):
     assert result["tried"] == ["local", "blockrun"]
 
 
-def test_router_keeps_an_explicit_order(monkeypatch):
+def test_router_keeps_an_explicit_order(monkeypatch: pytest.MonkeyPatch) -> None:
     import router
 
-    monkeypatch.setattr(fa, "discover_order", lambda refresh=False: (_ for _ in ()).throw(AssertionError("should not discover")))
+    def _no_discover(refresh: bool = False) -> tuple[str, ...]:
+        raise AssertionError("should not discover")
+
+    monkeypatch.setattr(fa, "discover_order", _no_discover)
     monkeypatch.setattr(router, "_generate_opencode", lambda *a: "explicit")
     result = router.route("hi", order=("opencode",))
     assert result["answer"] == "explicit"
 
 
-def test_cache_expiry_forces_a_new_probe(tmp_path, monkeypatch):
+def test_cache_expiry_forces_a_new_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fa, "CACHE_FILE", tmp_path / "old.json")
-    calls = []
+    calls: list[int] = []
 
-    def counting():
+    def counting() -> fa.Provider:
         calls.append(1)
         return fa.Provider(name="a", available=True, models=["m"])
 
@@ -241,7 +255,7 @@ def test_cache_expiry_forces_a_new_probe(tmp_path, monkeypatch):
     '[]',
     'not json at all',
 ])
-def test_malformed_cache_is_ignored(payload):
+def test_malformed_cache_is_ignored(payload: str) -> None:
     fa.CACHE_FILE.write_text(payload)
     assert fa._load_cache() is None
     # discovery falls back to probing instead of raising
@@ -249,7 +263,7 @@ def test_malformed_cache_is_ignored(payload):
     assert [p.name for p in providers] == ["x"]
 
 
-def test_string_latency_in_cache_does_not_break_ranking():
+def test_string_latency_in_cache_does_not_break_ranking() -> None:
     provider = fa.Provider.from_dict({"name": "a", "available": True,
                                       "latency_ms": "120", "models": ["m"]})
     assert provider.latency_ms == 120
@@ -260,31 +274,31 @@ def test_string_latency_in_cache_does_not_break_ranking():
 # Model choice follows the catalog when the catalog has moved on
 # ---------------------------------------------------------------------------
 
-def test_default_model_is_kept_while_the_provider_still_lists_it():
+def test_default_model_is_kept_while_the_provider_still_lists_it() -> None:
     catalog = {"opencode": fa.Provider("opencode", True, [fa.DEFAULT_MODELS["opencode"]])}
     assert fa.model_for("opencode", catalog) == fa.DEFAULT_MODELS["opencode"]
 
 
-def test_a_retired_default_falls_back_to_the_catalog():
+def test_a_retired_default_falls_back_to_the_catalog() -> None:
     """Pinning a model the provider dropped means every request 404s."""
     catalog = {"opencode": fa.Provider("opencode", True, ["opencode/new-free-model"])}
     assert fa.model_for("opencode", catalog) == "opencode/new-free-model"
 
 
-def test_an_empty_catalog_keeps_the_default():
+def test_an_empty_catalog_keeps_the_default() -> None:
     assert fa.model_for("blockrun", {}) == fa.DEFAULT_MODELS["blockrun"]
     assert fa.model_for("blockrun", None) == fa.DEFAULT_MODELS["blockrun"]
 
 
-def test_a_catalog_without_models_keeps_the_default():
+def test_a_catalog_without_models_keeps_the_default() -> None:
     catalog = {"opencode": fa.Provider("opencode", True, [])}
     assert fa.model_for("opencode", catalog) == fa.DEFAULT_MODELS["opencode"]
 
 
-def test_auto_generate_asks_for_a_model_the_provider_advertises(monkeypatch):
-    asked = {}
+def test_auto_generate_asks_for_a_model_the_provider_advertises(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: dict[str, str] = {}
 
-    def fake_generate(name, model, prompt, system, history):
+    def fake_generate(name: str, model: str, prompt: str, system: str, history: str) -> tuple[str, str]:
         asked[name] = model
         return "answer", model
 
@@ -299,7 +313,7 @@ def test_auto_generate_asks_for_a_model_the_provider_advertises(monkeypatch):
     assert result["model"] == "opencode/fresh-free"
 
 
-def test_auto_generate_with_an_explicit_order_does_not_discover(monkeypatch):
+def test_auto_generate_with_an_explicit_order_does_not_discover(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fa, "discover_catalog", lambda **k: pytest.fail("must not discover"))
     monkeypatch.setattr(fa, "_generate_one", lambda name, model, *a: ("ok", model))
     monkeypatch.setattr(fa, "_record_usage", lambda *a, **k: None)
