@@ -42,7 +42,8 @@ jobs:
         # errors are readable via the public check-runs API (plain
         # ::error:: lines and artifact downloads are not).
         run: |
-          python scripts/review_gate.py flake8 > flake8-output.txt 2>&1; rc=$?
+          rc=0
+          python scripts/review_gate.py flake8 > flake8-output.txt 2>&1 || rc=$?
           python - <<'PYEOF'
           import re
           pat = re.compile(r"^(.+?):(\d+):(\d+): (.*)$")
