@@ -20,14 +20,17 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install dependencies
+      - name: Install tools
         # Tool versions are pinned to the ones the dev sandbox ships, so a
         # red CI always means a real regression, never tool drift.
         run: |
           python -m pip install --upgrade pip
           pip install pytest pytest-cov pyflakes==4.1.0 flake8==7.5.0 mypy==2.4.1
-          pip install -e .[distributed,multimodal]
 
+      # Lint/type checks run BEFORE the optional extras: with librosa/cv2
+      # installed, flake8/mypy analyse different code than the sandbox
+      # (Any vs real types), which made CI red for reasons invisible
+      # locally (runs 235-237). Same environment everywhere = same result.
       - name: Syntax (Python 3.11 grammar)
         run: python scripts/review_gate.py syntax
 
@@ -40,11 +43,14 @@ jobs:
       - name: Types (mypy)
         run: python scripts/review_gate.py mypy
 
-      - name: Unit tests (no extras required)
-        run: python scripts/review_gate.py pytest
-
       - name: Shell syntax (bash -n)
         run: python scripts/review_gate.py bash
+
+      - name: Install extras
+        run: pip install -e .[distributed,multimodal]
+
+      - name: Unit tests (no extras required)
+        run: python scripts/review_gate.py pytest
 
       - name: Coverage report
         # Baseline (2026-12): ~34% whole-tree. Gate at 30% so coverage

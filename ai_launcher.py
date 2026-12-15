@@ -251,9 +251,11 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
         # Bare `ai` in TTY -> coding agent
         mode = "code"
 
-    # Build prompt from positional args
-    prompt = " ".join(args.prompt) if args.prompt else ""
-    if args.prompt is not None and not args.prompt:
+    # Build prompt from positional args. `-p` stores a single string,
+    # the positional REMAINDER stores a list — handle both.
+    if args.prompt:
+        prompt = args.prompt if isinstance(args.prompt, str) else " ".join(args.prompt)
+    else:
         prompt = ""
 
     return {

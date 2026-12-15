@@ -14,8 +14,10 @@ class TestNodeLazyImport:
         import distributed_ai.network as net_mod
         assert hasattr(net_mod, "NodeRole")
 
-    def test_get_memory_gb_fallback_without_psutil(self) -> None:
+    def test_get_memory_gb_fallback_without_psutil(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """_get_memory_gb should return 8.0 when psutil is not available."""
+        import sys
+
         from distributed_ai.node import DistributedAI
         # Create a minimal DistributedAI instance without starting it
         node = DistributedAI.__new__(DistributedAI)
@@ -25,8 +27,9 @@ class TestNodeLazyImport:
         node.bootstrap_nodes = []
         node.web_port = 8080
         node.model_dir = MagicMock()
-        # _get_memory_gb imports psutil internally
-        # Without psutil, it should return the fallback value
+        # _get_memory_gb imports psutil internally; make the import fail
+        # deterministically (psutil may be installed in some envs).
+        monkeypatch.setitem(sys.modules, "psutil", None)
         result = node._get_memory_gb()
         assert result == 8.0
 
