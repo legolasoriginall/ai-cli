@@ -133,7 +133,7 @@ def _ai_inpaint(image_path: Path, inpainter: Callable[..., Any] | None = None, m
             inpaint = pipeline(
                 "image-inpainting",
                 model=model or os.environ.get("AI_INPAINT_MODEL", "runwayml/stable-diffusion-inpainting"),
-            )
+            )  # type: ignore[call-overload]
             generated = inpaint(prompt="reconstruct damaged image", image=img, mask_image=mask)
             first = generated[0] if isinstance(generated, (list, tuple)) and generated else generated
             result_image = first.get("image") if isinstance(first, dict) and first.get("image") else first

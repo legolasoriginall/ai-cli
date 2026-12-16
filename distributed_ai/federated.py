@@ -16,7 +16,7 @@ import secrets
 import time
 from dataclasses import asdict, dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, cast
 
 if TYPE_CHECKING:
     from .network import P2PNetwork
@@ -30,10 +30,10 @@ try:
 
     HAS_TORCH = True
 except ImportError:  # pragma: no cover - optional runtime dep
-    torch = None
-    nn = None
-    F = None
-    DataLoader = None
+    torch = cast(Any, None)
+    nn = cast(Any, None)
+    F = cast(Any, None)
+    DataLoader = cast(Any, None)  # type: ignore[misc]
     HAS_TORCH = False
 
 logger = logging.getLogger(__name__)
@@ -406,7 +406,7 @@ class FederatedClient:
     def __init__(self,
                  client_id: str,
                  model: nn.Module,
-                 train_loader: DataLoader,
+                 train_loader: DataLoader[Any],
                  config: FederatedConfig | None = None,
                  device: str = "auto"):
 
@@ -451,7 +451,7 @@ class FederatedClient:
 
                 # FedProx regularization
                 if self.config.algorithm == FederatedAlgorithm.FEDPROX:
-                    proximal_term = 0
+                    proximal_term: Any = 0
                     for name, param in self.local_model.named_parameters():
                         proximal_term += (param - self.global_weights[name].to(self.device)).pow(2).sum()
                     loss += (self.config.proximal_mu / 2) * proximal_term
@@ -538,7 +538,7 @@ class FederatedLearningManager:
         self.is_coordinator = True
         self.server = FederatedServer(model, self.config, device)
 
-    def set_as_client(self, model: nn.Module, train_loader: DataLoader, device: str = "auto") -> None:
+    def set_as_client(self, model: nn.Module, train_loader: DataLoader[Any], device: str = "auto") -> None:
         """Set this node as a federated learning client"""
         self.is_coordinator = False
         self.client = FederatedClient(self.network.node_id, model, train_loader, self.config, device)
@@ -645,12 +645,12 @@ class FedProx:
     @staticmethod
     def proximal_term(local_weights: dict[str, torch.Tensor], global_weights: dict[str, torch.Tensor], mu: float) -> float:  # noqa: E501
         """Compute proximal regularization term"""
-        proximal = 0
+        proximal: Any = 0
         for name in global_weights:
             if name in local_weights:
                 diff = local_weights[name] - global_weights[name]
                 proximal += (diff ** 2).sum()
-        return (mu / 2) * proximal
+        return float((mu / 2) * proximal)
 
 
 class SCAFFOLD:
@@ -743,8 +743,11 @@ def save_federated_checkpoint(server: FederatedServer, path: str) -> None:
 
 def load_federated_checkpoint(path: str, model: nn.Module, device: str = "auto") -> FederatedServer:
     """Load federated learning checkpoint"""
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu") if device == "auto" else torch.device(device)
-    checkpoint = torch.load(path, map_location=device)
+    resolved_device = (
+        torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        if device == "auto" else torch.device(device)
+    )
+    checkpoint = torch.load(path, map_location=resolved_device)
 
     config = FederatedConfig(**checkpoint["config"])
     server = FederatedServer(model.to(device), config)

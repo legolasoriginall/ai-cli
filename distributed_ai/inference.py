@@ -32,11 +32,11 @@ try:
 
     HAS_TRANSFORMERS = True
 except ImportError:  # pragma: no cover - optional runtime dep
-    AutoModelForCausalLM = None
-    AutoTokenizer = None
-    PreTrainedModel = None
-    PreTrainedTokenizer = None
-    TextIteratorStreamer = None
+    AutoModelForCausalLM = cast(Any, None)  # type: ignore[misc]
+    AutoTokenizer = cast(Any, None)  # type: ignore[misc]
+    PreTrainedModel = cast(Any, None)  # type: ignore[misc]
+    PreTrainedTokenizer = cast(Any, None)
+    TextIteratorStreamer = cast(Any, None)  # type: ignore[misc]
     HAS_TRANSFORMERS = False
 from threading import Thread
 
@@ -137,12 +137,12 @@ class ShardInferenceEngine:
                 device, torch_dtype = self._resolve_device_and_dtype()
 
                 # Load tokenizer
-                self.tokenizer = AutoTokenizer.from_pretrained(
+                self.tokenizer = cast(Any, AutoTokenizer.from_pretrained(
                     model_path,
                     trust_remote_code=True,
                     padding_side="left"
-                )
-                if self.tokenizer.pad_token is None:
+                ))
+                if self.tokenizer is not None and self.tokenizer.pad_token is None:
                     self.tokenizer.pad_token = self.tokenizer.eos_token or "<pad>"
 
                 # Load full model first (for now - later we'll load only shard layers)
@@ -155,8 +155,8 @@ class ShardInferenceEngine:
                     low_cpu_mem_usage=True,
                 )
 
-                if device == "cpu":
-                    self.model = self.model.to(device)
+                if device == "cpu" and self.model is not None:
+                    self.model = cast(Any, self.model).to(device)
 
                 self.model.eval()
                 self.loaded = True
@@ -286,7 +286,7 @@ class ShardInferenceEngine:
                 # Generate
                 input_ids = model_input.get("input_ids")
                 if input_ids is not None:
-                    generated = self.model.generate(input_ids, **gen_config)
+                    generated = cast(Any, cast(Any, self.model).generate(input_ids, **gen_config))
                     new_tokens = generated[0][input_ids.shape[1]:]
                     output_text = self.tokenizer.decode(new_tokens, skip_special_tokens=True)
                     tokens = len(new_tokens)
@@ -295,13 +295,13 @@ class ShardInferenceEngine:
                     tokens = 0
             else:
                 # Return hidden states for next shard (serialized)
-                output_text = hidden_states.cpu().numpy().tobytes()
+                output_text = cast(Any, hidden_states).cpu().numpy().tobytes()
                 tokens = 0
 
             latency_ms = (time.time() - start_time) * 1000
 
             return InferenceResult(
-                output=output_text,
+                output=str(output_text),
                 tokens=tokens,
                 latency_ms=latency_ms,
                 success=True
@@ -364,7 +364,7 @@ class ShardInferenceEngine:
             **gen_config
         )
 
-        thread = Thread(target=self.model.generate, kwargs=generation_kwargs)
+        thread = Thread(target=cast(Any, self.model.generate), kwargs=generation_kwargs)
         thread.start()
 
         for token in streamer:
@@ -438,20 +438,20 @@ class PipelineParallelModel:
         """Split model into pipeline stages"""
         # Get all transformer layers
         if hasattr(self.model, 'transformer'):
-            layers = self.model.transformer.h  # GPT-style
+            layers = cast(Any, self.model).transformer.h  # GPT-style
         elif hasattr(self.model, 'model'):
-            layers = self.model.model.layers  # LLaMA-style
+            layers = cast(Any, self.model).model.layers  # LLaMA-style
         else:
             raise ValueError("Unknown model architecture")
 
-        total_layers = len(layers)
+        total_layers = len(cast(Any, layers))
         layers_per_stage = (total_layers + self.num_stages - 1) // self.num_stages
 
         stages = []
         for i in range(self.num_stages):
             start = i * layers_per_stage
             end = min((i + 1) * layers_per_stage, total_layers)
-            stage_layers = nn.ModuleList(layers[start:end])
+            stage_layers = nn.ModuleList(cast(Any, layers)[start:end])
             stages.append(stage_layers)
 
         return stages

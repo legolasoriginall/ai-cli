@@ -208,7 +208,7 @@ def load_model(model_id: str, progress: bool = True) -> LocalModel:
         except Exception as err:  # noqa: BLE001
             LOGGER.error("could not load model '%s': %s", model_id, err)
             raise SystemExit(1) from None
-    model.eval()
+    cast(Any, model).eval()
     return LocalModel(model=model, tokenizer=tokenizer)
 
 
