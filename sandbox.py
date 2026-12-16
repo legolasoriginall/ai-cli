@@ -20,11 +20,15 @@ presence on PATH — a `bwrap` binary that cannot create namespaces must not
 be trusted. `AI_SANDBOX=off|auto|bwrap|systemd|rlimit` picks a backend;
 `auto` (the default when sandboxing is on) tries them in order.
 
-Sandboxing is **off by default** (`AI_SANDBOX` unset): model commands keep
-running exactly as before. `--sandbox` / `AI_SANDBOX=auto` turn it on.
-Trusted, user-authored commands (lifecycle hooks) pass `trusted=True` and
+Sandboxing is **on by default** for model-proposed commands: with
+``AI_SANDBOX`` unset the policy is ``auto`` (strongest backend that works,
+degrading to rlimit). ``AI_SANDBOX=off`` (or ``--no-sandbox``) turns it off;
+``auto|bwrap|systemd|rlimit`` pick a backend explicitly. Trusted,
+user-authored commands (lifecycle hooks) pass an explicit off policy and
 skip the sandbox entirely — they are the user's own configuration, not
-model output.
+model output. Granted paths from ``permissions.list_permissions()`` are
+merged into the policy at prepare time, so the sandbox sees exactly what
+the static gate allows.
 """
 
 from __future__ import annotations
@@ -78,9 +82,9 @@ class SandboxPolicy:
     write_paths: tuple[str, ...] = ()
     env: dict[str, str] = field(default_factory=dict)
     cpu_seconds: int = 0  # 0 = no explicit cap beyond the wall-clock timeout
-    memory_mb: int = 512
-    max_processes: int = 64
-    max_file_mb: int = 64
+    memory_mb: int = 2048
+    max_processes: int = 256
+    max_file_mb: int = 512
     trusted: bool = False  # user-authored command: skip sandboxing entirely
 
 
@@ -109,9 +113,14 @@ def _safe_env(base: dict[str, str] | None) -> dict[str, str]:
     source = dict(os.environ) if base is None else dict(base)
     out: dict[str, str] = {}
     for key, value in source.items():
-        if _SECRET_ENV_RE.search(key):
+        # Allowlisted variables pass even when their name merely *contains*
+        # a credential-looking substring (SSH_AUTH_SOCK, XAUTHORITY): the
+        # allowlist is explicit and safe, so it wins over the heuristic.
+        if key in _ENV_ALLOWLIST:
+            out[key] = value
+        elif _SECRET_ENV_RE.search(key):
             continue
-        if key in _ENV_ALLOWLIST or key.startswith("AI_"):
+        elif key.startswith("AI_"):
             out[key] = value
     out.setdefault("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
     return out
@@ -267,8 +276,10 @@ def _probe_systemd() -> bool:
 
 
 def _requested_backend() -> str:
-    raw = (os.environ.get("AI_SANDBOX") or "auto").strip().lower()
-    return raw if raw in ("off", "auto", "bwrap", "systemd", "rlimit") else "auto"
+    raw = (os.environ.get("AI_SANDBOX") or "").strip().lower()
+    if raw in ("off", "0", "false", "no"):
+        return "off"
+    return raw if raw in ("auto", "bwrap", "systemd", "rlimit") else "auto"
 
 
 def _clear_probe_cache() -> None:
@@ -298,11 +309,68 @@ def _select_backend(policy: SandboxPolicy) -> tuple[Backend, str]:
     return "rlimit", "rlimit fallback (no filesystem isolation)"
 
 
+def _granted_paths() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Granted read/write paths from the permissions store (best-effort).
+
+    The sandbox must see exactly what the static gate allows, so the
+    explicit grants in ``permissions.list_permissions()`` are merged into
+    every policy at prepare time. Any failure (no permissions module, no
+    file, corrupt data) yields empty tuples — the sandbox then binds only
+    the working directory, which is the safe direction.
+    """
+    try:
+        import permissions as _perms
+
+        listing = _perms.list_permissions()
+    except Exception:  # noqa: BLE001 - sandboxing must never crash on grants
+        return (), ()
+    read_paths: list[str] = []
+    write_paths: list[str] = []
+    for path, flags in listing.items():
+        if path == "system" or not isinstance(flags, dict):
+            continue
+        if flags.get("read"):
+            read_paths.append(path)
+        if flags.get("write"):
+            write_paths.append(path)
+    return tuple(read_paths), tuple(write_paths)
+
+
+def _with_grants(policy: SandboxPolicy) -> SandboxPolicy:
+    """Return ``policy`` with permission grants merged in (deduplicated)."""
+    read_grants, write_grants = _granted_paths()
+    if not read_grants and not write_grants:
+        return policy
+    merged_read = tuple(dict.fromkeys((*policy.read_paths, *read_grants)))
+    merged_write = tuple(dict.fromkeys((*policy.write_paths, *write_grants)))
+    if merged_read == policy.read_paths and merged_write == policy.write_paths:
+        return policy
+    return SandboxPolicy(
+        enabled=policy.enabled,
+        backend=policy.backend,
+        network=policy.network,
+        read_paths=merged_read,
+        write_paths=merged_write,
+        env=policy.env,
+        cpu_seconds=policy.cpu_seconds,
+        memory_mb=policy.memory_mb,
+        max_processes=policy.max_processes,
+        max_file_mb=policy.max_file_mb,
+        trusted=policy.trusted,
+    )
+
+
 def prepare_sandbox(policy: SandboxPolicy, cwd: Path | None) -> PreparedSandbox:
-    """Resolve a policy against a working directory (no process spawned)."""
+    """Resolve a policy against a working directory (no process spawned).
+
+    Permission grants are merged in here so every execution path
+    (``run_sandboxed``, ``popen_sandboxed``, ``run_argv_sandboxed``) sees
+    the same view the static gate enforces.
+    """
     workdir = (cwd or Path.cwd()).expanduser().resolve()
-    backend, note = _select_backend(policy)
-    return PreparedSandbox(policy=policy, backend=backend, cwd=workdir, note=note)
+    effective = _with_grants(policy)
+    backend, note = _select_backend(effective)
+    return PreparedSandbox(policy=effective, backend=backend, cwd=workdir, note=note)
 
 
 def build_argv(prepared: PreparedSandbox, command: str) -> list[str]:
@@ -312,6 +380,15 @@ def build_argv(prepared: PreparedSandbox, command: str) -> list[str]:
     if prepared.backend == "systemd":
         return _systemd_argv(prepared.policy, command, prepared.cwd)
     return ["/bin/sh", "-c", command]
+
+
+def build_run_argv(prepared: PreparedSandbox, argv: list[str]) -> list[str]:
+    """Full argv for a prepared sandbox running a ready argv (no shell)."""
+    if prepared.backend == "bwrap":
+        return _bwrap_argv(prepared.policy, "", prepared.cwd)[:-3] + list(argv)
+    if prepared.backend == "systemd":
+        return _systemd_argv(prepared.policy, "", prepared.cwd)[:-3] + list(argv)
+    return list(argv)
 
 
 def _kill_group(proc: subprocess.Popen[str]) -> None:
@@ -370,10 +447,46 @@ def popen_sandboxed(
     )
 
 
+def run_argv_sandboxed(
+    argv: list[str],
+    policy: SandboxPolicy,
+    timeout: int,
+    env: dict[str, str] | None = None,
+    cwd: str | os.PathLike[str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run a ready argv (no shell) under ``policy``.
+
+    Plugins are argv-shaped already; routing them through here keeps their
+    arguments intact (no ``shlex.join`` round-trip through a shell) while
+    still getting the namespace/rlimit boundary.
+    """
+    workdir = Path(cwd).expanduser().resolve() if cwd else Path.cwd()
+    prepared = prepare_sandbox(policy, workdir)
+    full_argv = build_run_argv(prepared, argv)
+    run_env = _safe_env(env)
+    run_env.update(prepared.policy.env)
+    if prepared.backend == "rlimit":
+        return subprocess.run(
+            full_argv, capture_output=True, text=True, timeout=timeout,
+            env=run_env, cwd=str(workdir),
+            preexec_fn=lambda: _apply_limits(prepared.policy),
+        )
+    return subprocess.run(
+        full_argv, capture_output=True, text=True, timeout=timeout,
+        env=run_env, cwd=str(workdir), start_new_session=True,
+    )
+
+
 def policy_from_env() -> SandboxPolicy:
-    """Default policy from ``AI_SANDBOX`` (off unless explicitly enabled)."""
+    """Default policy from ``AI_SANDBOX`` (on unless explicitly disabled).
+
+    Unset/unknown values mean ``auto``: the strongest backend that works
+    on this machine, degrading to rlimit. ``off`` (or ``0/false/no``)
+    disables sandboxing entirely — the escape hatch for environments
+    where even rlimit is too weak a fit.
+    """
     raw = os.environ.get("AI_SANDBOX", "").strip().lower()
-    if raw in ("", "off", "0", "false", "no"):
+    if raw in ("off", "0", "false", "no"):
         return SandboxPolicy(enabled=False, backend="off")
     backend = raw if raw in ("auto", "bwrap", "systemd", "rlimit") else "auto"
     network = os.environ.get("AI_SANDBOX_NETWORK", "").strip().lower() in ("1", "true", "yes", "on")

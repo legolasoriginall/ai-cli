@@ -13,12 +13,22 @@ All notable changes to this project are documented here.
   **systemd-run** (`DynamicUser`, `ProtectSystem=strict`, resource caps),
   and an **rlimit fallback** (CPU/memory/file/process caps + scrubbed
   environment). Selection is by live probe, never by binary presence.
-- Opt-in: `--sandbox` on `ai auto`/`ai code`, or `AI_SANDBOX=auto|bwrap|
-  systemd|rlimit`; `--no-sandbox` forces it off. Off by default, so existing
-  behaviour is unchanged. User-authored lifecycle hooks stay trusted and
-  are never sandboxed.
+- **On by default** for model commands: with `AI_SANDBOX` unset the policy
+  is `auto` (strongest working backend, degrading to rlimit);
+  `AI_SANDBOX=off` / `--no-sandbox` opts out. User-authored lifecycle hooks
+  pass an explicit off policy and stay trusted/unsandboxed.
 - Wired into `autopilot.run_command` (autopilot loop, verify check,
   coding-agent `bash`/`bg` tools) and covered by `tests/test_sandbox.py`.
+- `plugins.run_plugin()` now runs through the sandbox too (argv form, no
+  shell round-trip; plugin dir bind-mounted read-only; audit record per
+  invocation) — closes SEC-07.
+- Permission grants from `permissions.list_permissions()` are merged into
+  every sandbox policy at prepare time, so bwrap/systemd binds mirror
+  exactly what the static gate allows. Default resource caps raised
+  (2 GB RAM / 256 processes / 512 MB files) so real builds (`node`,
+  `make -j`) survive the rlimit fallback.
+- Dedicated `security` CI job gates `tests/test_security.py` +
+  `tests/test_sandbox.py` on Python 3.11/3.12 (lite env, no extras).
 
 ### macOS fixes from the one-off CI run
 

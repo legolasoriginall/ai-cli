@@ -67,3 +67,5 @@ HTTPS. Verify with `git status -sb` — it should read `## main...origin/main`.
 | `AI_RATE_LIMIT_MAX_REQUESTS` | int (default `10`) | Max requests per window per IP. |
 | `AI_DTYPE` | `float32`, `bfloat16`, `float16` | Compute dtype for local models (requires torch). |
 | `AI_MODEL`, `AI_PROVIDER`, `AI_TEMPERATURE`, `AI_TOP_P`, `AI_MAX_TOKENS`, `AI_SYSTEM`, `AI_LANGUAGE` | various | Default model parameters for CLI and server. |
+| `AI_SANDBOX` | `auto` (default), `bwrap`, `systemd`, `rlimit`, `off` | OS sandbox for model commands (`sandbox.py`); on by default, `off` opts out. |
+| `AI_SANDBOX_NETWORK` | `1`, `0` (default) | Allow network inside the sandbox. |

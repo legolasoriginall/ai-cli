@@ -766,8 +766,8 @@ ai auto "کار موردنظر" --yes
 | `--command-only` | فقط چاپ دستور | خاموش |
 | `--dry-run` | پیش‌نمایش با `--execute` یا `ai auto` | خاموش |
 | `--yes, -y` | تأیید دستورهای خطرناک در `ai auto` | خاموش |
-| `--sandbox` | اجرای فرمان‌های مدل در sandbox سیستم‌عامل (bwrap/systemd/rlimit) | خاموش |
-| `--no-sandbox` | اجبار خاموش‌کردن sandbox (روی `AI_SANDBOX` غلبه می‌کند) | — |
+| `--sandbox` | اجبار روشن‌کردن sandbox فرمان‌های مدل (پیش‌فرض روشن است) | — |
+| `--no-sandbox` | خاموش‌کردن sandbox (معادل `AI_SANDBOX=off`) | — |
 | `--free` / `--local` | منبع generation در `ai do` / `ai auto` | محلی |
 | `--json` | خروجی JSON (provider محلی) | خاموش |
 | `--agent-max-iter` | حداکثر تکرار Agent | `10` |

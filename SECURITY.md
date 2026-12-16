@@ -209,7 +209,7 @@ MCP server definitions are frequently copy-pasted from a README, so this is a re
 
 `plugins.run_plugin()` executed files from `~/.ai-cli/tools/` without the permission check that `ai agent` and `ai auto` apply. Since the model can invoke `PLUGIN`, a plugin could reach paths the user never granted.
 
-**Status:** The plugin directory is user-owned and executable-only, which limits exposure, but plugins are still not covered by `check_command()`. **Documented as a known limitation** — plugins are arbitrary user code and are trusted by design. Recommended follow-up: route plugin invocation through `ai_helper.py guard` so the audit trail captures it.
+**Status:** Fixed. `plugins.run_plugin()` now runs every plugin through the OS sandbox (`sandbox.run_argv_sandboxed`, argv form — no shell round-trip), bind-mounts the plugin directory read-only inside bwrap, merges `permissions.list_permissions()` grants into the policy, and writes an audit record for every invocation. Plugins remain user-installed code, but they no longer execute with the agent's full ambient authority by default.
 
 ---
 
@@ -369,8 +369,8 @@ Wheel build verified in a clean venv: `redaction`, `server_auth`, `audit` and `m
 ## 6. Recommended next steps
 
  **Now**
-1. Route `plugins.run_plugin()` through `ai_helper.py guard` so plugin calls are permission-checked and audited (SEC-07).
-2. ~~Add a `--sandbox` mode for `ai auto` that runs commands under `bwrap`/`systemd-run` when available — heuristic guarding has a ceiling; namespaces do not.~~ **Done:** `sandbox.py` + `--sandbox` / `AI_SANDBOX` (bwrap → systemd-run → rlimit), wired into `autopilot.run_command`, the verify check and the coding agent's `bash`/`bg` tools; covered by `tests/test_sandbox.py`. Still opt-in — making it the default once the rlimit fallback is proven on more distros is the follow-up.
+1. ~~Route `plugins.run_plugin()` through `ai_helper.py guard` so plugin calls are permission-checked and audited (SEC-07).~~ **Done:** plugins run through `sandbox.run_argv_sandboxed` with audit records (see SEC-07).
+2. ~~Add a `--sandbox` mode for `ai auto` that runs commands under `bwrap`/`systemd-run` when available — heuristic guarding has a ceiling; namespaces do not.~~ **Done:** `sandbox.py` + `--sandbox` / `AI_SANDBOX` (bwrap → systemd-run → rlimit), wired into `autopilot.run_command`, the verify check, the coding agent's `bash`/`bg` tools and `plugins.run_plugin()`; covered by `tests/test_sandbox.py`. **Sandboxing is now on by default** for model commands (`AI_SANDBOX=off` / `--no-sandbox` opts out); trusted lifecycle hooks pass an explicit off policy. Permission grants are merged into the sandbox policy at prepare time, and a dedicated `security` CI job gates `test_security.py` + `test_sandbox.py`.
 
 **Next sprint**
 3. Publish a threat-model doc for the skill system (`LOAD_SKILL`) — skills can influence the prompt, so they are a prompt-injection surface.

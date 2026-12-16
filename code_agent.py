@@ -800,7 +800,7 @@ def tool_bg(state: State, body: str) -> str:
                 shlex.split(command), stdout=handle,
                 stderr=subprocess.STDOUT, cwd=state.cwd, text=True,
             )
-    except OSError as exc:
+    except (OSError, sandbox_mod.SandboxUnavailable) as exc:
         handle.close()
         raise ValueError(f"bg failed: {exc}") from exc
     JOBS[job_id] = {"command": command, "process": process, "log": log}

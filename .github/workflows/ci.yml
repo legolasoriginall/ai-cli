@@ -104,3 +104,28 @@ jobs:
         with:
           name: coverage-${{ matrix.python-version }}
           path: coverage.xml
+
+  security:
+    # Hard gate for the security-critical suites: they must stay green even
+    # if the main test job's extras/coverage steps are skipped or flaky.
+    # Lite environment (pytest only) — both files import stdlib + local
+    # modules only, so no extras are needed here.
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install pytest (lite, no extras)
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest
+
+      - name: Security tests
+        run: python -m pytest tests/test_security.py tests/test_sandbox.py -q

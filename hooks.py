@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 import audit
+import sandbox as sandbox_mod
 from autopilot import evaluate, run_command
 from redaction import redact
 
@@ -100,7 +101,13 @@ def run_hook(
     env = hook_environment(name, context, cwd)
     timeout_ms = int(hooks.get("pre_tool_timeout_ms", DEFAULT_TIMEOUT_MS))
     started = time.monotonic()
-    output, code = run_command(command, timeout=max(1, timeout_ms // 1000), env=env)
+    # Hooks are the user's own trusted configuration, not model output:
+    # they inherit the terminal environment and run unsandboxed (explicit
+    # off, so a future default change cannot silently sandbox them).
+    output, code = run_command(
+        command, timeout=max(1, timeout_ms // 1000), env=env,
+        sandbox=sandbox_mod.SandboxPolicy(enabled=False, backend="off", trusted=True),
+    )
     result["elapsed_ms"] = int((time.monotonic() - started) * 1000)
     result["ran"] = True
     return classify_result(result, command, name, output, code, timeout_ms)

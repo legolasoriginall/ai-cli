@@ -21,7 +21,17 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     sb._clear_probe_cache()
 
 
-def test_policy_from_env_off_by_default() -> None:
+def test_policy_from_env_on_by_default() -> None:
+    # Sandboxing is on by default for model commands; AI_SANDBOX=off is the
+    # explicit escape hatch.
+    policy = sb.policy_from_env()
+    assert policy.enabled is True
+    assert policy.backend == "auto"
+    assert policy.network is False
+
+
+def test_policy_from_env_off_explicit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AI_SANDBOX", "off")
     policy = sb.policy_from_env()
     assert policy.enabled is False
     assert policy.backend == "off"
@@ -129,6 +139,18 @@ def test_safe_env_keeps_ai_flags() -> None:
     assert "OPENAI_API_KEY" not in env
 
 
+def test_safe_env_allowlist_wins_over_secret_heuristic() -> None:
+    # SSH_AUTH_SOCK / XAUTHORITY contain "auth" but are explicitly
+    # allowlisted: commands must keep working ssh-agent / X11 access.
+    env = sb._safe_env({
+        "SSH_AUTH_SOCK": "/run/user/1000/agent.sock",
+        "XAUTHORITY": "/home/u/.Xauthority",
+        "PATH": "/bin",
+    })
+    assert env["SSH_AUTH_SOCK"] == "/run/user/1000/agent.sock"
+    assert env["XAUTHORITY"] == "/home/u/.Xauthority"
+
+
 def test_rlimit_run_executes_and_limits(tmp_path: Path) -> None:
     policy = sb.SandboxPolicy(enabled=True, backend="rlimit", memory_mb=512)
     result = sb.run_sandboxed("echo SANDBOX_OK", policy, timeout=10, cwd=str(tmp_path))
@@ -162,8 +184,13 @@ def test_run_autopilot_accepts_sandbox() -> None:
 
 
 def test_describe_backend_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("AI_SANDBOX", raising=False)
+    monkeypatch.setenv("AI_SANDBOX", "off")
     assert sb.describe_backend().startswith("sandbox: off")
+
+
+def test_describe_backend_on_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("AI_SANDBOX", raising=False)
+    assert sb.describe_backend().startswith("sandbox: ")
 
 
 def test_bwrap_probe_honest() -> None:
@@ -180,6 +207,68 @@ def test_auto_backend_executes(tmp_path: Path) -> None:
     result = sb.run_sandboxed("echo AUTO_OK", policy, timeout=15, cwd=str(tmp_path))
     assert result.returncode == 0
     assert "AUTO_OK" in result.stdout
+
+
+def test_granted_paths_merged_into_prepared_policy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # prepare_sandbox must merge permissions.list_permissions() grants so
+    # the bwrap binds mirror exactly what the static gate allows.
+    import permissions as perms
+
+    granted_read = tmp_path / "shared"
+    granted_read.mkdir()
+    granted_write = tmp_path / "out"
+    granted_write.mkdir()
+    monkeypatch.setattr(
+        perms, "list_permissions",
+        lambda: {
+            str(granted_read): {"read": True, "write": False},
+            str(granted_write): {"read": True, "write": True},
+            "system": False,
+        },
+    )
+    policy = sb.SandboxPolicy(enabled=True, backend="rlimit")
+    prepared = sb.prepare_sandbox(policy, tmp_path)
+    assert str(granted_read) in prepared.policy.read_paths
+    assert str(granted_write) in prepared.policy.write_paths
+
+
+def test_bwrap_argv_binds_granted_paths(tmp_path: Path) -> None:
+    (tmp_path / "out").mkdir()
+    policy = sb.SandboxPolicy(
+        enabled=True, backend="bwrap",
+        read_paths=("/etc/hostname",), write_paths=(str(tmp_path / "out"),),
+    )
+    argv = sb._bwrap_argv(policy, "echo hi", tmp_path)
+    joined = " ".join(argv)
+    assert "--ro-bind /etc/hostname /etc/hostname" in joined
+    assert f"--bind {tmp_path / 'out'} {tmp_path / 'out'}" in joined
+
+
+def test_run_argv_sandboxed_executes_without_shell(tmp_path: Path) -> None:
+    # Plugins are argv-shaped: arguments with spaces/metacharacters must
+    # survive intact (no shlex.join round-trip through a shell).
+    policy = sb.SandboxPolicy(enabled=True, backend="rlimit")
+    result = sb.run_argv_sandboxed(
+        ["python3", "-c", "import sys; print(sys.argv[1])", "a b; rm -rf /"],
+        policy, timeout=15, cwd=str(tmp_path),
+    )
+    assert result.returncode == 0
+    assert result.stdout.strip() == "a b; rm -rf /"
+
+
+def test_plugin_runs_sandboxed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # SEC-07: run_plugin must go through the sandbox (rlimit here) and
+    # still execute the plugin with its arguments.
+    import plugins as plug
+
+    tool = tmp_path / "hello"
+    tool.write_text("#!/bin/sh\necho PLUGIN_OK \"$1\"\n", encoding="utf-8")
+    tool.chmod(0o755)
+    monkeypatch.setattr(plug, "PLUGIN_DIR", tmp_path)
+    policy = sb.SandboxPolicy(enabled=True, backend="rlimit")
+    out, code = plug.run_plugin("hello", ["world"], sandbox=policy)
+    assert code == 0
+    assert "PLUGIN_OK world" in out
 
 
 def test_popen_sandboxed_rlimit(tmp_path: Path) -> None:

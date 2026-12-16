@@ -41,6 +41,9 @@ import subprocess
 from typing import Any, cast
 from pathlib import Path
 
+import audit
+import sandbox as sandbox_mod
+
 PLUGIN_DIR = Path(
     os.environ.get(
         "AI_PLUGIN_DIR",
@@ -157,17 +160,56 @@ def find_plugin(name: str) -> Path | None:
     return None
 
 
-def run_plugin(name: str, args: list[str] | None = None, timeout: int = 60) -> tuple[str, int]:
-    """Run a plugin. Returns (output, exit_code)."""
+def run_plugin(
+    name: str,
+    args: list[str] | None = None,
+    timeout: int = 60,
+    sandbox: sandbox_mod.SandboxPolicy | None = None,
+) -> tuple[str, int]:
+    """Run a plugin. Returns (output, exit_code).
+
+    Plugins are arbitrary executables the model can name (``PLUGIN <name>``),
+    so they run under the same OS sandbox as shell commands (SEC-07): the
+    plugin directory is bind-mounted read-only (it must stay executable
+    inside bwrap), permission grants are merged in by ``prepare_sandbox``,
+    and every invocation lands in the audit log. ``sandbox=None`` resolves
+    the ambient policy (``AI_SANDBOX``, on by default); pass an explicit
+    off policy only for trusted local invocation.
+    """
     path = find_plugin(name)
     if not path:
         return f"plugin '{name}' not found", 1
     cmd = [str(path)] + [str(a) for a in (args or [])]
+    policy = sandbox if sandbox is not None else sandbox_mod.policy_from_env()
+    if policy.enabled and not policy.trusted:
+        # The executable itself lives under PLUGIN_DIR; without this bind
+        # bwrap would hide $HOME and the plugin could not even start.
+        plugin_dir = str(PLUGIN_DIR.resolve())
+        if plugin_dir not in policy.read_paths:
+            policy = sandbox_mod.SandboxPolicy(
+                enabled=policy.enabled,
+                backend=policy.backend,
+                network=policy.network,
+                read_paths=(*policy.read_paths, plugin_dir),
+                write_paths=policy.write_paths,
+                env=policy.env,
+                cpu_seconds=policy.cpu_seconds,
+                memory_mb=policy.memory_mb,
+                max_processes=policy.max_processes,
+                max_file_mb=policy.max_file_mb,
+                trusted=policy.trusted,
+            )
+    audit.record("plugin", name, meta={"args": cmd[1:], "sandbox": policy.enabled})
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        if policy.enabled and not policy.trusted:
+            result = sandbox_mod.run_argv_sandboxed(cmd, policy, timeout)
+        else:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         return (result.stdout + result.stderr).strip(), result.returncode
     except subprocess.TimeoutExpired:
         return "plugin timed out", 124
+    except sandbox_mod.SandboxUnavailable as exc:
+        return f"plugin sandbox unavailable: {exc}", 1
     except Exception as exc:  # noqa: BLE001
         return str(exc), 1
 

@@ -86,13 +86,14 @@ def _first_prose_line(text: str) -> str:
     return ""
 
 
-def verify_completion(goal: str, steps: list["Step"], generate: Callable[..., str], timeout: int = 60) -> tuple[bool, str, str]:  # noqa: E501
+def verify_completion(goal: str, steps: list["Step"], generate: Callable[..., str], timeout: int = 60, sandbox: sandbox_mod.SandboxPolicy | None = None) -> tuple[bool, str, str]:  # noqa: E501
     """Confirm a TASK_COMPLETE claim by running a read-only check.
 
     Returns `(verified, check_command, detail)`. The check never modifies the
     machine: it goes through the same permission gate and dangerous-command
     matcher as any other step, and a check that needs confirmation is skipped
-    rather than executed.
+    rather than executed. ``sandbox`` defaults to the ambient policy so the
+    check runs under the same boundary as the steps it verifies.
     """
     try:
         response = generate(build_verify_prompt(goal, steps), system=VERIFY_SYSTEM)
@@ -122,7 +123,8 @@ def verify_completion(goal: str, steps: list["Step"], generate: Callable[..., st
     if dangerous_reason(command):
         return (True, command, "verification skipped (the check itself is destructive)")
 
-    output, code = run_command(command, timeout, sandbox=sandbox_mod.policy_from_env())
+    effective_sandbox = sandbox if sandbox is not None else sandbox_mod.policy_from_env()
+    output, code = run_command(command, timeout, sandbox=effective_sandbox)
     detail = f"check exited {code}" + (f": {output[:200]}" if output else "")
     return (code == 0, command, detail)
 
@@ -942,6 +944,7 @@ def _verify_claim(
     generate: Callable[..., str],
     on_step: Callable[[Step], Any] | None,
     save: Callable[..., None],
+    sandbox: sandbox_mod.SandboxPolicy | None = None,
 ) -> tuple[str, bool]:
     """Run the read-only check behind a TASK_COMPLETE claim.
 
@@ -950,7 +953,7 @@ def _verify_claim(
     whether to believe it.
     """
     save("PRECHECK", i, context, action="verify")
-    verified, check, detail = verify_completion(result.goal, result.steps, generate)
+    verified, check, detail = verify_completion(result.goal, result.steps, generate, sandbox=sandbox)
     result.verified = verified
     result.verify_command = check
     result.verify_detail = detail
@@ -1016,6 +1019,7 @@ def _handle_task_complete(
     dry_run: bool,
     on_step: Callable[[Step], Any] | None,
     save: Callable[..., None],
+    sandbox: sandbox_mod.SandboxPolicy | None = None,
 ) -> tuple[str, str]:
     """Handle a TASK_COMPLETE claim. Returns `(new_context, action)`.
 
@@ -1033,7 +1037,7 @@ def _handle_task_complete(
         return _reject_premature_claim(i, result, context, session, save), "continue"
 
     if verify and not dry_run:
-        context, passed = _verify_claim(i, result, context, session, generate, on_step, save)
+        context, passed = _verify_claim(i, result, context, session, generate, on_step, save, sandbox=sandbox)
         if not passed:
             return context, "continue"
 
@@ -1139,7 +1143,8 @@ def run_autopilot(
 
             if "TASK_COMPLETE" in upper:
                 context, action = _handle_task_complete(
-                    i, result, context, session, generate, verify, dry_run, on_step, save
+                    i, result, context, session, generate, verify, dry_run, on_step, save,
+                    sandbox=sandbox,
                 )
                 if action == "break":
                     break
