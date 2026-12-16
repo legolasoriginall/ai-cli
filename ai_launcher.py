@@ -178,6 +178,10 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
     parser.add_argument("--session", help="Cloud session id")
     parser.add_argument("--no-failover", action="store_true")
     parser.add_argument("--yes", "-y", action="store_true")
+    parser.add_argument("--sandbox", action="store_true",
+                        help="Run model commands in the OS sandbox (bwrap/systemd/rlimit)")
+    parser.add_argument("--no-sandbox", action="store_true",
+                        help="Disable the sandbox even if AI_SANDBOX is set")
     parser.add_argument("--free", action="store_true")
     parser.add_argument("--local", action="store_true")
     parser.add_argument("--agent-max-iter", type=int)
@@ -281,6 +285,8 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
             "session": args.session,
             "no_failover": args.no_failover,
             "yes": args.yes,
+            "sandbox": args.sandbox,
+            "no_sandbox": args.no_sandbox,
             "free": args.free,
             "local": args.local,
             "agent_max_iter": args.agent_max_iter,

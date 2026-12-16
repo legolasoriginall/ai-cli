@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING, Any, Callable, cast
 import audit
 import permissions
 import recover
+import sandbox as sandbox_mod
 from autopilot import evaluate, run_command
 from session import list_sessions, load_session, save_session
 
@@ -318,6 +319,7 @@ class State:
     todo: str = ""
     last_goal: str = ""
     hooks: dict[str, Any] | None = None
+    sandbox: sandbox_mod.SandboxPolicy | None = None
     auto_poke: bool = False
     pokes: int = 0
     ledger: evidence.Ledger | None = None
@@ -785,11 +787,19 @@ def tool_bg(state: State, body: str) -> str:
     job_id = f"job{len(JOBS) + 1}"
     log = JOB_DIR / f"{job_id}.log"
     handle = log.open("wb")
+    effective_sandbox = state.sandbox if state.sandbox is not None else sandbox_mod.policy_from_env()
+    process: subprocess.Popen[str]
     try:
-        process = subprocess.Popen(
-            shlex.split(command), stdout=handle,
-            stderr=subprocess.STDOUT, cwd=state.cwd,
-        )
+        if effective_sandbox.enabled:
+            process = sandbox_mod.popen_sandboxed(
+                command, effective_sandbox, stdout=handle,
+                stderr=subprocess.STDOUT, cwd=str(state.cwd),
+            )
+        else:
+            process = subprocess.Popen(
+                shlex.split(command), stdout=handle,
+                stderr=subprocess.STDOUT, cwd=state.cwd, text=True,
+            )
     except OSError as exc:
         handle.close()
         raise ValueError(f"bg failed: {exc}") from exc
@@ -845,7 +855,8 @@ def tool_bash(state: State, command: str) -> str:
     if not decision.allowed:
         audit.record("blocked", command, ok=False, meta={"reason": decision.reason, "source": "code"})
         return f"blocked: {decision.reason}"
-    output, code = run_command(command, cwd=str(state.cwd))
+    effective_sandbox = state.sandbox if state.sandbox is not None else sandbox_mod.policy_from_env()
+    output, code = run_command(command, cwd=str(state.cwd), sandbox=effective_sandbox)
     audit.record("shell", command, ok=(code == 0), meta={"exit": code, "source": "code"})
     return f"{output}\n[exit {code}]" if output else f"[exit {code}]"
 
@@ -1732,9 +1743,10 @@ def run_code_agent(
     short: bool = False,
     fmt: str = "",
     session: str = "",
+    sandbox: sandbox_mod.SandboxPolicy | None = None,
 ) -> int:
     """Entry point. One-shot with a task or piped stdin; REPL on a TTY."""
-    state = State(model=model, provider=provider, cwd=Path(cwd or Path.cwd()), yes=yes, short=short)
+    state = State(model=model, provider=provider, cwd=Path(cwd or Path.cwd()), yes=yes, short=short, sandbox=sandbox)
     if session:
         state.session = session
     state.hooks, state.auto_poke = load_agent_config()

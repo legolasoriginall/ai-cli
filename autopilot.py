@@ -26,6 +26,7 @@ from typing import Any, Callable
 
 import audit
 import permissions
+import sandbox as sandbox_mod
 from ai_utils import extract_bash_command
 
 # Optional structured logging
@@ -121,7 +122,7 @@ def verify_completion(goal: str, steps: list["Step"], generate: Callable[..., st
     if dangerous_reason(command):
         return (True, command, "verification skipped (the check itself is destructive)")
 
-    output, code = run_command(command, timeout)
+    output, code = run_command(command, timeout, sandbox=sandbox_mod.policy_from_env())
     detail = f"check exited {code}" + (f": {output[:200]}" if output else "")
     return (code == 0, command, detail)
 
@@ -720,7 +721,8 @@ def build_context(goal: str) -> str:
 
 
 def run_command(command: str, timeout: int = 120, env: dict[str, str] | None = None,
-                cwd: str | os.PathLike[str] | None = None) -> tuple[str, int]:
+                cwd: str | os.PathLike[str] | None = None,
+                sandbox: sandbox_mod.SandboxPolicy | None = None) -> tuple[str, int]:
     """Run a shell command and return (output, exit_code).
 
     ``env`` is optional; when given it replaces the environment (used by
@@ -728,15 +730,20 @@ def run_command(command: str, timeout: int = 120, env: dict[str, str] | None = N
     ``cwd`` is optional; when given the command runs in that directory
     (the coding agent passes its project directory) instead of inheriting
     this process's working directory.
+    ``sandbox`` optionally runs the command under an OS-level sandbox
+    (see ``sandbox.py``); ``None`` keeps the legacy direct execution.
     """
     if telemetry and _log:
         _log.debug("shell.exec", command=command[:200], timeout=timeout, cwd=str(cwd) if cwd else "")
     try:
         with telemetry.timed("autopilot.shell.duration_ms", {"cmd": command.split()[0] if command.split() else "unknown"}) if telemetry else nullcontext():  # noqa: E501
-            result = subprocess.run(
-                command, shell=True, capture_output=True, text=True,
-                timeout=timeout, env=env, cwd=cwd,
-            )
+            if sandbox is not None and sandbox.enabled:
+                result = sandbox_mod.run_sandboxed(command, sandbox, timeout, env=env, cwd=cwd)
+            else:
+                result = subprocess.run(
+                    command, shell=True, capture_output=True, text=True,
+                    timeout=timeout, env=env, cwd=cwd,
+                )
         output = (result.stdout + result.stderr).strip()
         if telemetry:
             telemetry.record_metric("autopilot.shell.exit_code", result.returncode, {
@@ -1054,6 +1061,7 @@ def run_autopilot(
     confirmer: Callable[[str, str], bool] | None = None,
     verify: bool = True,
     max_time: int = 0,
+    sandbox: sandbox_mod.SandboxPolicy | None = None,
 ) -> AutoResult:
     """Autonomously execute a goal using `generate(prompt, system=...)`.
 
@@ -1064,6 +1072,8 @@ def run_autopilot(
     when the permissions file exists, dangerous commands require confirmation
     (unless `assume_yes`), every action is written to the audit log, and
     `dry_run=True` previews the first action without executing anything.
+    When `sandbox` is enabled (or `AI_SANDBOX` is set), commands additionally
+    run inside the OS-level sandbox from `sandbox.py`.
 
     Completion: `TASK_COMPLETE` is a claim, not proof. With `verify=True` the
     model is asked for one read-only check that must exit 0 before the goal
@@ -1303,7 +1313,8 @@ def run_autopilot(
             # ALLOW: precheck, permissions and confirmation all passed.
             save("ALLOW", i, context, action=command)
             audit.record("allow", command, session=session, meta={"step": i, "dangerous": decision.danger})
-            output, code = run_command(command, timeout)
+            effective_sandbox = sandbox if sandbox is not None else sandbox_mod.policy_from_env()
+            output, code = run_command(command, timeout, sandbox=effective_sandbox)
             audit.record(
                 "shell",
                 command,

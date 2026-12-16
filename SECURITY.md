@@ -368,9 +368,9 @@ Wheel build verified in a clean venv: `redaction`, `server_auth`, `audit` and `m
 
 ## 6. Recommended next steps
 
-**Now**
+ **Now**
 1. Route `plugins.run_plugin()` through `ai_helper.py guard` so plugin calls are permission-checked and audited (SEC-07).
-2. Add a `--sandbox` mode for `ai auto` that runs commands under `bwrap`/`systemd-run` when available — heuristic guarding has a ceiling; namespaces do not.
+2. ~~Add a `--sandbox` mode for `ai auto` that runs commands under `bwrap`/`systemd-run` when available — heuristic guarding has a ceiling; namespaces do not.~~ **Done:** `sandbox.py` + `--sandbox` / `AI_SANDBOX` (bwrap → systemd-run → rlimit), wired into `autopilot.run_command`, the verify check and the coding agent's `bash`/`bg` tools; covered by `tests/test_sandbox.py`. Still opt-in — making it the default once the rlimit fallback is proven on more distros is the follow-up.
 
 **Next sprint**
 3. Publish a threat-model doc for the skill system (`LOAD_SKILL`) — skills can influence the prompt, so they are a prompt-injection surface.

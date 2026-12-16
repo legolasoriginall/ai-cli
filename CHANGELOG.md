@@ -4,6 +4,22 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### OS-level sandbox for model commands
+
+- New `sandbox.py`: model-proposed shell commands can now run inside a real
+  OS sandbox instead of relying only on the static permission gate.
+  Backends, strongest first: **bubblewrap** (private namespaces, read-only
+  system dirs, writable cwd/grants only, network off by default),
+  **systemd-run** (`DynamicUser`, `ProtectSystem=strict`, resource caps),
+  and an **rlimit fallback** (CPU/memory/file/process caps + scrubbed
+  environment). Selection is by live probe, never by binary presence.
+- Opt-in: `--sandbox` on `ai auto`/`ai code`, or `AI_SANDBOX=auto|bwrap|
+  systemd|rlimit`; `--no-sandbox` forces it off. Off by default, so existing
+  behaviour is unchanged. User-authored lifecycle hooks stay trusted and
+  are never sandboxed.
+- Wired into `autopilot.run_command` (autopilot loop, verify check,
+  coding-agent `bash`/`bg` tools) and covered by `tests/test_sandbox.py`.
+
 ### macOS fixes from the one-off CI run
 
 - Permissions paths are now canonicalised with `Path.resolve()` on

@@ -1334,6 +1334,21 @@ def main(argv: list[str] | None = None) -> int:
 # Entry points for Python launcher (ai_launcher.py)
 # ---------------------------------------------------------------------------
 
+def _sandbox_policy(opts: dict[str, Any]) -> Any:
+    """Resolve the sandbox policy for this invocation.
+
+    `--no-sandbox` always wins; `--sandbox` forces it on; otherwise the
+    `AI_SANDBOX` environment decides (see `sandbox.policy_from_env`).
+    """
+    import sandbox as sandbox_mod
+
+    if opts.get("no_sandbox"):
+        return sandbox_mod.SandboxPolicy(enabled=False, backend="off")
+    if opts.get("sandbox"):
+        return sandbox_mod.SandboxPolicy(enabled=True, backend="auto")
+    return sandbox_mod.policy_from_env()
+
+
 def code_agent_entry(task: str, opts: dict[str, Any], resume: str, lib_dir: str) -> int:
     """Entry point for `ai code` / `ai run`."""
     import code_agent
@@ -1350,6 +1365,7 @@ def code_agent_entry(task: str, opts: dict[str, Any], resume: str, lib_dir: str)
         resume=resume,
         short=opts.get("short", False),
         fmt="json" if opts.get("json") else ("ndjson" if opts.get("ndjson") else ""),
+        sandbox=_sandbox_policy(opts),
     )
 
 
@@ -1492,6 +1508,7 @@ def auto_entry(task: str, opts: dict[str, Any], lib_dir: str) -> int:
         checkpoint_file=os.environ.get("AI_CHECKPOINT_FILE"),
         provider=provider, model=model, dry_run=dry_run,
         assume_yes=assume_yes, verify=verify, max_time=max_time, timeout=timeout,
+        sandbox=_sandbox_policy(opts),
     )
     print("\n" + result.summary)
     return 0 if result.done else 1

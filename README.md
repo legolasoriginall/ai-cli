@@ -766,6 +766,8 @@ ai auto "کار موردنظر" --yes
 | `--command-only` | فقط چاپ دستور | خاموش |
 | `--dry-run` | پیش‌نمایش با `--execute` یا `ai auto` | خاموش |
 | `--yes, -y` | تأیید دستورهای خطرناک در `ai auto` | خاموش |
+| `--sandbox` | اجرای فرمان‌های مدل در sandbox سیستم‌عامل (bwrap/systemd/rlimit) | خاموش |
+| `--no-sandbox` | اجبار خاموش‌کردن sandbox (روی `AI_SANDBOX` غلبه می‌کند) | — |
 | `--free` / `--local` | منبع generation در `ai do` / `ai auto` | محلی |
 | `--json` | خروجی JSON (provider محلی) | خاموش |
 | `--agent-max-iter` | حداکثر تکرار Agent | `10` |
@@ -845,6 +847,7 @@ autopilot.py        حالت `ai auto` با checkpoint
 recover*.py         نسخه‌برداری و بازیابی
 tests/              تست‌های واحد + تست‌های واقعی لانچر
 permissions.py      مجوز مسیرهای خواندن/نوشتن
+sandbox.py          sandbox سیستم‌عامل برای فرمان‌های مدل (bwrap/systemd/rlimit)
 audit.py            لاگ JSONL اقدام‌ها
 tests/              تست‌های واحد + تست‌های واقعی لانچر
 llmfit/             کپی ابزار llmfit برای تشخیص سخت‌افزار

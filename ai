@@ -161,6 +161,9 @@ STDIN_IS_TTY=1
 [[ -t 0 ]] || STDIN_IS_TTY=0
 # `ai agent --yes` skips the per-command confirmation prompt.
 AUTO_YES=0
+# --sandbox runs model commands under the OS sandbox (sandbox.py);
+# --no-sandbox forces it off. Empty = let AI_SANDBOX decide.
+SANDBOX=""
 # `ai auto` verifies a TASK_COMPLETE claim with one read-only check by default;
 # --no-verify skips that. AUTO_MAX_TIME=0 means no wall-clock limit.
 AUTO_VERIFY=1
@@ -217,6 +220,8 @@ MODEL & PROVIDER
   --session <id>                    Cloud session id (opencode continuity)
   --no-failover                     Do not fall back to a free cloud model
   --yes, -y                         Approve dangerous commands (auto/agent/linux)
+  --sandbox                         Run model commands in the OS sandbox
+  --no-sandbox                      Force the sandbox off (overrides AI_SANDBOX)
   --free, --local                   Provider choice for ai auto/ai do (opt-in free)
   --agent-max-iter <n>              Max agent iterations (default 10)
 
@@ -469,8 +474,10 @@ while [[ $# -gt 0 ]]; do
                                    --json)   CODE_FMT=json; shift ;;
                                    --ndjson) CODE_FMT=ndjson; shift ;;
                                    -m|--model) need_value "$1" "${2:-}"; MODEL="$2"; shift 2 ;;
-                                   --yes|-y) AUTO_YES=1; shift ;;
-                                   *) PROMPT="$*"; break ;;
+                                    --yes|-y) AUTO_YES=1; shift ;;
+                                    --sandbox) SANDBOX=1; shift ;;
+                                    --no-sandbox) SANDBOX=0; shift ;;
+                                    *) PROMPT="$*"; break ;;
                                esac
                            done ;;
         chat)              MODE="chat"; shift ;;
@@ -483,6 +490,8 @@ while [[ $# -gt 0 ]]; do
                 case "$1" in
                     --dry-run) DRY_RUN=1; shift ;;
                     --yes|-y) AUTO_YES=1; shift ;;
+                    --sandbox) SANDBOX=1; shift ;;
+                    --no-sandbox) SANDBOX=0; shift ;;
                     --free) AUTO_FREE=1; shift ;;
                     --local) AUTO_FREE=0; shift ;;
                     --no-verify) AUTO_VERIFY=0; shift ;;
@@ -589,6 +598,8 @@ while [[ $# -gt 0 ]]; do
         --session)         need_value "$1" "${2:-}"; OC_SESSION="$2"; shift 2 ;;
         --no-failover)     FAILOVER=0; shift ;;
         --yes|-y)          AUTO_YES=1; shift ;;
+        --sandbox)         SANDBOX=1; shift ;;
+        --no-sandbox)      SANDBOX=0; shift ;;
         -m|--model)        need_value "$1" "${2:-}"; MODEL="$2"; shift 2 ;;
         -p|--prompt)       need_value "$1" "${2:-}"; PROMPT="$2"; shift 2 ;;
         -s|--system)       need_value "$1" "${2:-}"; SYSTEM="$2"; shift 2 ;;
@@ -619,6 +630,12 @@ if [[ ${#EXTRA_PROMPT_WORDS[@]} -gt 0 ]]; then
     joined="$(printf '%s ' "${EXTRA_PROMPT_WORDS[@]}")"
     PROMPT="${PROMPT:+$PROMPT }${joined% }"
 fi
+
+# Sandbox selection reaches Python via the environment (sandbox.py reads it).
+case "$SANDBOX" in
+    1) export AI_SANDBOX="${AI_SANDBOX:-auto}" ;;
+    0) export AI_SANDBOX=off ;;
+esac
 
 # Numeric flags must be valid before they reach the model.
 [[ "$MAX_TOKENS" =~ ^[0-9]+$ ]] || die "--max-tokens must be a positive integer"
@@ -896,7 +913,7 @@ PY
         "$PYTHON" -m pytest -q "$TEST_DIR"
         ;;
     auto)
-        [[ -z "$PROMPT" ]] && die 'usage: ai auto "task" [steps] [--dry-run] [--yes] [--no-verify] [--max-time N] [--free|--local]'
+        [[ -z "$PROMPT" ]] && die 'usage: ai auto "task" [steps] [--dry-run] [--yes] [--sandbox|--no-sandbox] [--no-verify] [--max-time N] [--free|--local]'
         # Free providers need no local model or server; starting one is exactly
         # the slow path this option exists to avoid.
         [[ "$AUTO_FREE" == "1" ]] || is_cloud || start_server_if_needed || true
