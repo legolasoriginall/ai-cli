@@ -45,6 +45,17 @@ registered as "ai-cli automation"). The GitHub CLI OAuth token lacks `workflow`
 scope and cannot push CI file changes, so do not switch the remote back to
 HTTPS. Verify with `git status -sb` — it should read `## main...origin/main`.
 
+## Working preferences (user)
+
+- **Never delete anything until certain.** Deletion requires evidence
+  (no references in code/tests/CI/docs, not part of packaging) plus the
+  checks still passing afterwards. When in doubt, keep the file and say why.
+- **Write advanced, optimised code.** Prefer clean, efficient, well-typed
+  implementations over quick patches; measure before/after when it matters.
+- **Use many agents for independent work.** Split parallelisable jobs
+  (status checks, exploration, review, tests) across sub-agents in one
+  round instead of doing them serially.
+
 ## Environment Variables for Development
 
 | Variable | Values | Description |
