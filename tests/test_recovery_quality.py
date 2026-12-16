@@ -1,13 +1,15 @@
+from typing import Any, cast
+from pathlib import Path
 import recover as rec
 import recover_advanced as ra
 
 
-def _setup(tmp_path, monkeypatch):
+def _setup(tmp_path: Path, monkeypatch: Any) -> None:
     monkeypatch.setattr(rec, "BACKUP_DIR", tmp_path / "backups")
     monkeypatch.setattr(rec, "RECOVERY_AUDIT_FILE", tmp_path / "audit.jsonl")
 
 
-def test_protect_keep_retention(tmp_path, monkeypatch):
+def test_protect_keep_retention(tmp_path: Path, monkeypatch: Any) -> None:
     _setup(tmp_path, monkeypatch)
     f = tmp_path / "a.txt"
     f.write_text("v1")
@@ -22,7 +24,7 @@ def test_protect_keep_retention(tmp_path, monkeypatch):
     assert f.read_text() == "v3"
 
 
-def test_backups_prune_and_gc(tmp_path, monkeypatch):
+def test_backups_prune_and_gc(tmp_path: Path, monkeypatch: Any) -> None:
     _setup(tmp_path, monkeypatch)
     f = tmp_path / "a.txt"
     f.write_text("x")
@@ -39,7 +41,7 @@ def test_backups_prune_and_gc(tmp_path, monkeypatch):
     assert len(rec.list_backups(str(f))) == 1
 
 
-def test_backups_diff_versions(tmp_path, monkeypatch):
+def test_backups_diff_versions(tmp_path: Path, monkeypatch: Any) -> None:
     _setup(tmp_path, monkeypatch)
     f = tmp_path / "a.txt"
     f.write_text("hello\nworld\n")
@@ -54,7 +56,7 @@ def test_backups_diff_versions(tmp_path, monkeypatch):
     assert any("world" in line for line in diff["diff"])
 
 
-def test_recover_rollback_ready_and_hashes(tmp_path, monkeypatch):
+def test_recover_rollback_ready_and_hashes(tmp_path: Path, monkeypatch: Any) -> None:
     _setup(tmp_path, monkeypatch)
     f = tmp_path / "a.txt"
     f.write_text("original")
@@ -82,7 +84,7 @@ def test_recover_rollback_ready_and_hashes(tmp_path, monkeypatch):
     assert event["rollback_ready"] is True
 
 
-def test_rollback_restores_pre_recovery_snapshot(tmp_path, monkeypatch):
+def test_rollback_restores_pre_recovery_snapshot(tmp_path: Path, monkeypatch: Any) -> None:
     _setup(tmp_path, monkeypatch)
     f = tmp_path / "a.txt"
     f.write_text("original")
@@ -95,7 +97,7 @@ def test_rollback_restores_pre_recovery_snapshot(tmp_path, monkeypatch):
     assert f.read_text() == "damaged"
 
 
-def test_recover_all_restores_once(tmp_path, monkeypatch):
+def test_recover_all_restores_once(tmp_path: Path, monkeypatch: Any) -> None:
     _setup(tmp_path, monkeypatch)
     f = tmp_path / "a.txt"
     f.write_text("original")
@@ -107,7 +109,7 @@ def test_recover_all_restores_once(tmp_path, monkeypatch):
     assert result["restored_count"] == 1
 
 
-def test_verify_matches_any_retained_backup(tmp_path, monkeypatch):
+def test_verify_matches_any_retained_backup(tmp_path: Path, monkeypatch: Any) -> None:
     _setup(tmp_path, monkeypatch)
     f = tmp_path / "a.txt"
     f.write_text("original")
@@ -118,7 +120,7 @@ def test_verify_matches_any_retained_backup(tmp_path, monkeypatch):
     assert rec.verify(str(f))["matches_backup"] is True
 
 
-def test_protect_hardlinked_retention(tmp_path, monkeypatch):
+def test_protect_hardlinked_retention(tmp_path: Path, monkeypatch: Any) -> None:
     _setup(tmp_path, monkeypatch)
     f = tmp_path / "a.txt"
     f.write_text("same")
@@ -129,7 +131,7 @@ def test_protect_hardlinked_retention(tmp_path, monkeypatch):
     assert len(rec.list_backups(str(f))) == 2
 
 
-def test_honest_reconstruction_without_backup(tmp_path, monkeypatch):
+def test_honest_reconstruction_without_backup(tmp_path: Path, monkeypatch: Any) -> None:
     _setup(tmp_path, monkeypatch)
     f = tmp_path / "damaged.bin"
     f.write_bytes(b"\x89PNG\r\n\x1a\npartial")
@@ -140,7 +142,7 @@ def test_honest_reconstruction_without_backup(tmp_path, monkeypatch):
     assert "not" in result["note"].lower()
 
 
-def test_watch_scheduled_hardlink_retention_and_encryption(tmp_path, monkeypatch):
+def test_watch_scheduled_hardlink_retention_and_encryption(tmp_path: Path, monkeypatch: Any) -> None:
     _setup(tmp_path, monkeypatch)
     root = tmp_path / "watch"
     root.mkdir()
@@ -148,10 +150,10 @@ def test_watch_scheduled_hardlink_retention_and_encryption(tmp_path, monkeypatch
     target.write_text("before")
     encrypted_dir = tmp_path / "encrypted"
 
-    def fake_sleep(_seconds):
+    def fake_sleep(_seconds: Any) -> None:
         target.write_text("after")
 
-    monkeypatch.setattr(ra.time, "sleep", fake_sleep)
+    monkeypatch.setattr(cast(Any, ra).time, "sleep", fake_sleep)
     ra.watch(
         str(root),
         interval=0.01,
@@ -165,7 +167,7 @@ def test_watch_scheduled_hardlink_retention_and_encryption(tmp_path, monkeypatch
     assert len(list(encrypted_dir.glob("*.enc"))) == 1
 
 
-def test_encrypted_backup_roundtrip(tmp_path):
+def test_encrypted_backup_roundtrip(tmp_path: Path) -> None:
     source = tmp_path / "secret.txt"
     source.write_text("secret data")
     encrypted = tmp_path / "secret.enc"
@@ -178,7 +180,7 @@ def test_encrypted_backup_roundtrip(tmp_path):
     assert decrypted.read_text() == "secret data"
 
 
-def test_openssl_password_is_not_in_argv(tmp_path, monkeypatch):
+def test_openssl_password_is_not_in_argv(tmp_path: Path, monkeypatch: Any) -> None:
     """The passphrase must travel over an fd, never via -pass pass:..."""
     source = tmp_path / "secret.txt"
     source.write_text("data")
@@ -189,12 +191,12 @@ def test_openssl_password_is_not_in_argv(tmp_path, monkeypatch):
         stdout = b""
         stderr = b""
 
-    def fake_run(args, **kwargs):
+    def fake_run(args: Any, **kwargs: Any) -> Any:
         captured["args"] = list(args)
         captured["pass_fds"] = kwargs.get("pass_fds", ())
         return FakeResult()
 
-    monkeypatch.setattr(ra.subprocess, "run", fake_run)
+    monkeypatch.setattr(cast(Any, ra).subprocess, "run", fake_run)
     result = ra.encrypt_backup(str(source), "super-secret-pw", str(tmp_path / "out.enc"))
 
     assert result["ok"] is True
@@ -205,7 +207,7 @@ def test_openssl_password_is_not_in_argv(tmp_path, monkeypatch):
     assert captured["pass_fds"], "openssl must inherit the passphrase fd"
 
 
-def test_hash_chained_recovery_audit_detects_tampering(tmp_path, monkeypatch):
+def test_hash_chained_recovery_audit_detects_tampering(tmp_path: Path, monkeypatch: Any) -> None:
     _setup(tmp_path, monkeypatch)
     f = tmp_path / "audit.txt"
     f.write_text("original", encoding="utf-8")

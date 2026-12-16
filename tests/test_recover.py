@@ -1,14 +1,16 @@
 import struct
 import zlib
 import binascii
+from pathlib import Path
+from typing import Any
 
 import recover as rec
 
 
-def make_png(path, w=4, h=4):
+def make_png(path: str, w: int = 4, h: int = 4) -> int:
     sig = b"\x89PNG\r\n\x1a\n"
 
-    def chunk(t, d):
+    def chunk(t: bytes, d: bytes) -> bytes:
         return struct.pack(">I", len(d)) + t + d + struct.pack(">I", binascii.crc32(t + d) & 0xFFFFFFFF)
 
     ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
@@ -19,7 +21,7 @@ def make_png(path, w=4, h=4):
     return len(data)
 
 
-def test_detect_type():
+def test_detect_type() -> None:
     assert rec.detect_type(b"\x89PNG\r\n\x1a\n" + b"x") == "png"
     assert rec.detect_type(b"\xff\xd8\xff" + b"x") == "jpeg"
     assert rec.detect_type(b"%PDF-1.7") == "pdf"
@@ -27,7 +29,7 @@ def test_detect_type():
     assert rec.detect_type(b"random stuff here") == "unknown"
 
 
-def test_protect_verify_recover_roundtrip(tmp_path, monkeypatch):
+def test_protect_verify_recover_roundtrip(tmp_path: Path, monkeypatch: Any) -> None:
     monkeypatch.setattr(rec, "BACKUP_DIR", tmp_path / "backups")
     img = tmp_path / "img.png"
     make_png(str(img))
@@ -53,7 +55,7 @@ def test_protect_verify_recover_roundtrip(tmp_path, monkeypatch):
     assert v2.get("matches_backup") is True
 
 
-def test_recover_without_backup_is_honest(tmp_path, monkeypatch):
+def test_recover_without_backup_is_honest(tmp_path: Path, monkeypatch: Any) -> None:
     monkeypatch.setattr(rec, "BACKUP_DIR", tmp_path / "backups")
     target = tmp_path / "nobackup.png"
     target.write_bytes(b"\x89PNG\r\n\x1a\npartial")
@@ -62,7 +64,7 @@ def test_recover_without_backup_is_honest(tmp_path, monkeypatch):
     assert "no backup" in result["error"]
 
 
-def test_salvage_copies_readable_bytes(tmp_path):
+def test_salvage_copies_readable_bytes(tmp_path: Path) -> None:
     src = tmp_path / "broken.bin"
     dst = tmp_path / "salvaged.bin"
     src.write_bytes(b"\x89PNG\r\n\x1a\nHELLO" + b"junk" * 4)
@@ -73,7 +75,7 @@ def test_salvage_copies_readable_bytes(tmp_path):
     assert "missing data cannot be recreated" in result["note"]
 
 
-def test_list_backups(tmp_path, monkeypatch):
+def test_list_backups(tmp_path: Path, monkeypatch: Any) -> None:
     monkeypatch.setattr(rec, "BACKUP_DIR", tmp_path / "backups")
     f = tmp_path / "f.txt"
     f.write_text("hello")

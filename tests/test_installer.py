@@ -16,12 +16,12 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_installer_shell_syntax():
+def test_installer_shell_syntax() -> None:
     assert subprocess.run(["bash", "-n", str(ROOT / "install.sh")],
                           capture_output=True).returncode == 0
 
 
-def test_lite_install_is_usable_and_offline(tmp_path):
+def test_lite_install_is_usable_and_offline(tmp_path: Path) -> None:
     """A local, lite install needs no index at all and still runs the CLI."""
     prefix = tmp_path / "prefix"
     env = {
@@ -53,7 +53,7 @@ def test_lite_install_is_usable_and_offline(tmp_path):
     assert probe.returncode != 0
 
 
-def test_release_archive_excludes_the_rust_subproject():
+def test_release_archive_excludes_the_rust_subproject() -> None:
     """35 MB of llmfit used to travel with a CLI that never installs it."""
     if not (ROOT / ".git").exists():
         pytest.skip("no git checkout")
@@ -71,7 +71,7 @@ def test_release_archive_excludes_the_rust_subproject():
     assert any(name.endswith("skills/pentest/SKILL.md") for name in names)
 
 
-def test_piped_install_accepts_an_archive_without_a_top_level_folder(tmp_path):
+def test_piped_install_accepts_an_archive_without_a_top_level_folder(tmp_path: Path) -> None:
     """A plain `git archive` tarball has no ai-cli-main/ wrapper directory."""
     if not (ROOT / ".git").exists():
         pytest.skip("no git checkout")

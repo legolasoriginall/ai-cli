@@ -10,11 +10,11 @@ import pytest
 SOURCE = Path(__file__).resolve().parent.parent / "distributed_ai" / "multimodal.py"
 
 
-def test_multimodal_source_parses():
+def test_multimodal_source_parses() -> None:
     ast.parse(SOURCE.read_text(encoding="utf-8"))
 
 
-def test_multimodal_all_exports_exist():
+def test_multimodal_all_exports_exist() -> None:
     pytest.importorskip("aiohttp")
     pytest.importorskip("aiofiles")
     import sys

@@ -7,20 +7,27 @@ the reads themselves genuinely overlap.
 
 import threading
 import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
 
 import code_agent
 
 
-def make_state(tmp_path, **kw):
+def make_state(tmp_path: Path, **kw: Any) -> code_agent.State:
     return code_agent.State(
         model="opencode/big-pickle", provider="opencode", cwd=tmp_path, **kw
     )
 
 
-def _generate(first_reply, prompts=None):
-    calls = {"n": 0}
+def _generate(
+    first_reply: str, prompts: list[str] | None = None
+) -> Callable[[dict[str, Any]], str]:
+    calls: dict[str, int] = {"n": 0}
 
-    def generate(payload):
+    def generate(payload: dict[str, Any]) -> str:
         calls["n"] += 1
         if prompts is not None:
             prompts.append(payload["prompt"])
@@ -29,12 +36,17 @@ def _generate(first_reply, prompts=None):
     return generate
 
 
-def _line_index(lines, needle):
+def _line_index(lines: list[str], needle: str) -> int:
     return next(i for i, line in enumerate(lines) if needle in line)
 
 
-def _tracking_execute(real, tracker, lock, executed=None):
-    def tracking(state, call):
+def _tracking_execute(
+    real: Callable[[code_agent.State, code_agent.ToolCall], str],
+    tracker: dict[str, int],
+    lock: threading.Lock,
+    executed: list[str] | None = None,
+) -> Callable[[code_agent.State, code_agent.ToolCall], str]:
+    def tracking(state: code_agent.State, call: code_agent.ToolCall) -> str:
         with lock:
             tracker["active"] += 1
             tracker["max"] = max(tracker["max"], tracker["active"])
@@ -50,11 +62,13 @@ def _tracking_execute(real, tracker, lock, executed=None):
     return tracking
 
 
-def _tool_events(events):
+def _tool_events(
+    events: list[tuple[str, dict[str, Any]]],
+) -> list[dict[str, Any]]:
     return [data for kind, data in events if kind == "tool"]
 
 
-def test_parallel_reads_preserve_output_and_context_order(tmp_path):
+def test_parallel_reads_preserve_output_and_context_order(tmp_path: Path) -> None:
     (tmp_path / "a.txt").write_text("alpha", encoding="utf-8")
     (tmp_path / "b.txt").write_text("beta", encoding="utf-8")
     (tmp_path / "c.txt").write_text("gamma", encoding="utf-8")
@@ -62,9 +76,11 @@ def test_parallel_reads_preserve_output_and_context_order(tmp_path):
         "```read\na.txt\n```\n```read\nb.txt\n```\n"
         "```bash\necho hi\n```\n```read\nc.txt\n```"
     )
-    prompts, lines, events = [], [], []
+    prompts: list[str] = []
+    lines: list[str] = []
+    events: list[tuple[str, dict[str, Any]]] = []
 
-    def emit(kind, **data):
+    def emit(kind: str, **data: Any) -> None:
         events.append((kind, data))
 
     code_agent.run_turn(
@@ -92,44 +108,67 @@ def test_parallel_reads_preserve_output_and_context_order(tmp_path):
     assert [t["target"] for t in tools] == ["a.txt", "b.txt", "echo hi", "c.txt"]
 
 
-def test_readonly_run_runs_concurrently(tmp_path, monkeypatch):
+def test_readonly_run_runs_concurrently(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     for name in ("a.txt", "b.txt", "c.txt"):
         (tmp_path / name).write_text(name, encoding="utf-8")
-    tracker, lock = {"active": 0, "max": 0}, threading.Lock()
+    tracker: dict[str, int] = {"active": 0, "max": 0}
+    lock = threading.Lock()
     monkeypatch.setattr(
         code_agent, "execute", _tracking_execute(code_agent.execute, tracker, lock)
     )
     reply = "```read\na.txt\n```\n```read\nb.txt\n```\n```read\nc.txt\n```"
+
+    def sink(line: str) -> None:
+        return None
+
     code_agent.run_turn(
-        make_state(tmp_path, yes=True), _generate(reply), "inspect", lambda s: None, 5
+        make_state(tmp_path, yes=True), _generate(reply), "inspect", sink, 5
     )
     assert tracker["max"] >= 2
 
 
-def test_mutating_call_breaks_parallel_run(tmp_path, monkeypatch):
+def test_mutating_call_breaks_parallel_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     (tmp_path / "a.txt").write_text("alpha", encoding="utf-8")
-    tracker, lock = {"active": 0, "max": 0}, threading.Lock()
+    tracker: dict[str, int] = {"active": 0, "max": 0}
+    lock = threading.Lock()
     monkeypatch.setattr(
         code_agent, "execute", _tracking_execute(code_agent.execute, tracker, lock)
     )
     reply = "```bash\necho hi\n```\n```read\na.txt\n```"
+
+    def sink(line: str) -> None:
+        return None
+
     code_agent.run_turn(
-        make_state(tmp_path, yes=True), _generate(reply), "inspect", lambda s: None, 5
+        make_state(tmp_path, yes=True), _generate(reply), "inspect", sink, 5
     )
     assert tracker["max"] == 1
 
 
-def test_pre_tool_block_inside_parallel_group(tmp_path, monkeypatch):
+def test_pre_tool_block_inside_parallel_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     (tmp_path / "a.txt").write_text("alpha", encoding="utf-8")
     (tmp_path / "b.txt").write_text("beta", encoding="utf-8")
     (tmp_path / "c.txt").write_text("gamma", encoding="utf-8")
-    hook_calls, executed = [], []
+    hook_calls: list[tuple[str, str]] = []
+    executed: list[str] = []
 
-    def spy_hook(state, name, emit, context=""):
+    def spy_hook(
+        state: code_agent.State,
+        name: str,
+        emit: Callable[..., None] | None,
+        context: str = "",
+    ) -> bool:
         hook_calls.append((name, context))
         return name == "pre_tool" and context == "b.txt"
 
-    tracker, lock = {"active": 0, "max": 0}, threading.Lock()
+    tracker: dict[str, int] = {"active": 0, "max": 0}
+    lock = threading.Lock()
     monkeypatch.setattr(code_agent, "fire_hook", spy_hook)
     monkeypatch.setattr(
         code_agent, "execute",
@@ -138,9 +177,11 @@ def test_pre_tool_block_inside_parallel_group(tmp_path, monkeypatch):
     state = make_state(
         tmp_path, yes=True, hooks={"pre_tool": "gate", "post_tool": "notify"}
     )
-    prompts, lines, events = [], [], []
+    prompts: list[str] = []
+    lines: list[str] = []
+    events: list[tuple[str, dict[str, Any]]] = []
 
-    def emit(kind, **data):
+    def emit(kind: str, **data: Any) -> None:
         events.append((kind, data))
 
     reply = "```read\na.txt\n```\n```read\nb.txt\n```\n```read\nc.txt\n```"

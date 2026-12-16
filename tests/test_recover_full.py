@@ -1,9 +1,10 @@
+from pathlib import Path
 import recover as rec
 import recover_advanced as ra
 import recover_full_test
 
 
-def test_recover_test_full_end_to_end(tmp_path):
+def test_recover_test_full_end_to_end(tmp_path: Path) -> None:
     old_backup_dir = rec.BACKUP_DIR
     old_audit_file = rec.RECOVERY_AUDIT_FILE
     old_checkpoint_file = ra.CHECKPOINT_FILE

@@ -35,10 +35,10 @@ def _imports(path: Path) -> set[str]:
     return found
 
 
-def test_every_module_imported_by_shipped_code_is_declared():
+def test_every_module_imported_by_shipped_code_is_declared() -> None:
     declared = _declared_modules()
     local = _local_module_names()
-    missing = set()
+    missing: set[tuple[str, str]] = set()
     for name in declared:
         for imported in _imports(ROOT / f"{name}.py"):
             if imported in local and imported not in declared:
@@ -46,12 +46,12 @@ def test_every_module_imported_by_shipped_code_is_declared():
     assert not missing, f"imported but not in py-modules: {sorted(missing)}"
 
 
-def test_declared_modules_all_exist():
+def test_declared_modules_all_exist() -> None:
     for name in _declared_modules():
         assert (ROOT / f"{name}.py").is_file(), f"{name}.py is declared but missing"
 
 
-def test_autopilot_accepts_the_flags_the_cli_passes():
+def test_autopilot_accepts_the_flags_the_cli_passes() -> None:
     # `ai auto` forwards dry_run/assume_yes; a mismatch is an immediate
     # TypeError at runtime, not at import time.
     import inspect
@@ -63,7 +63,7 @@ def test_autopilot_accepts_the_flags_the_cli_passes():
     assert "assume_yes" in params
 
 
-def test_ci_matrix_matches_requires_python():
+def test_ci_matrix_matches_requires_python() -> None:
     """CI must not test a version the package refuses to install on.
 
     tomllib (stdlib on 3.11+) is imported by this very test module, so a 3.10
@@ -75,6 +75,6 @@ def test_ci_matrix_matches_requires_python():
     assert requires == ">=3.11", requires
 
     ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    assert "'3.10'" not in ci
+    assert '"3.10"' not in ci and "'3.10'" not in ci
     for version in ("3.11", "3.12"):
-        assert f"'{version}'" in ci
+        assert f'"{version}"' in ci or f"'{version}'" in ci
