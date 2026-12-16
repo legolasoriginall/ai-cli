@@ -40,6 +40,7 @@ def test_report_survives_minimal_input() -> None:
                                  "server": {"running": False, "url": "http://x"}})
     assert "ai-cli doctor" in text
     assert "Knowledge:" not in text
+    assert "Sandbox:" not in text
 
 
 def test_knowledge_lists_guides_and_skills() -> None:
@@ -82,3 +83,14 @@ def test_hardware_reports_ram_without_proc(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(os, "sysconf", lambda name: 4096 if name == "SC_PAGE_SIZE" else 1_048_576)
     info = doctor.check_hardware()
     assert info["ram_gb"] == 4.0
+
+
+def test_report_includes_sandbox_section() -> None:
+    """`ai doctor` must show whether model commands run sandboxed, and how."""
+    info = doctor.check_sandbox()
+    assert {"enabled", "requested", "network", "status"} <= set(info)
+    assert info["status"].startswith("sandbox: ")
+    report = doctor.format_report({"python": doctor.check_python(), "modules": {},
+                                   "server": {"running": False, "url": "http://x"},
+                                   "sandbox": info})
+    assert "Sandbox:" in report

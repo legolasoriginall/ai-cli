@@ -206,6 +206,14 @@ class TestAuthorized:
         ai_server.SERVER_TOKEN = ""
         ai_server.RATE_LIMIT_ENABLED = False
 
+    def teardown_method(self) -> None:
+        # The wrong-token test leaves SERVER_TOKEN="secret" behind; without
+        # this restore every later module that starts a real server gets 401
+        # (that is exactly what turned CI's coverage step red).
+        import ai_server
+
+        ai_server.SERVER_TOKEN = ""
+
     def _make_handler(self, headers: dict[str, str]) -> Any:
         import ai_server
 

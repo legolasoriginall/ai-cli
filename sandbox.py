@@ -230,9 +230,21 @@ def _systemd_argv(policy: SandboxPolicy, command: str, cwd: Path) -> list[str]:
     ]
     if not policy.network:
         argv.append("--property=PrivateNetwork=yes")
-    rw = [str(cwd)] + [_resolved(p) for p in policy.write_paths]
-    for path in dict.fromkeys(rw):
+    rw = list(dict.fromkeys([str(cwd)] + [_resolved(p) for p in policy.write_paths]))
+    for path in rw:
         argv.append(f"--property=ReadWritePaths={path}")
+    # Granted read paths become explicitly read-only. ProtectSystem=strict
+    # already keeps the tree read-only, but ProtectHome HIDES /home entirely;
+    # ReadOnlyPaths re-exposes exactly the grants the static gate allows and
+    # nothing else. Existing paths only — a vanished grant must not fail the
+    # whole unit — and never for a path that is already writable.
+    seen = set(rw)
+    for raw in policy.read_paths:
+        target = _resolved(raw)
+        if target in seen or not Path(target).exists():
+            continue
+        seen.add(target)
+        argv.append(f"--property=ReadOnlyPaths={target}")
     argv += ["--working-directory", str(cwd), "--", "/bin/sh", "-c", command]
     return argv
 
@@ -441,6 +453,14 @@ def popen_sandboxed(
     workdir = Path(cwd).expanduser().resolve() if cwd else Path.cwd()
     prepared = prepare_sandbox(policy, workdir)
     argv = build_argv(prepared, command)
+    if prepared.backend == "rlimit":
+        # Background jobs must carry the same caps as synchronous runs:
+        # without this, `tool_bg` was the one path running uncapped.
+        return subprocess.Popen(
+            argv, stdout=stdout, stderr=stderr, cwd=str(workdir),
+            env=_safe_env(None), start_new_session=True, text=True,
+            preexec_fn=lambda: _apply_limits(prepared.policy),
+        )
     return subprocess.Popen(
         argv, stdout=stdout, stderr=stderr, cwd=str(workdir),
         env=_safe_env(None), start_new_session=True, text=True,
@@ -501,7 +521,8 @@ def describe_backend() -> str:
     """Human-readable one-liner for `--help` / status output."""
     policy = policy_from_env()
     if not policy.enabled:
-        return "sandbox: off (set AI_SANDBOX=auto or pass --sandbox)"
+        # Sandbox is on by default now: seeing "off" means it was turned off.
+        return "sandbox: off (AI_SANDBOX=off is set — unset it to re-enable)"
     try:
         backend, note = _select_backend(policy)
     except SandboxUnavailable as exc:

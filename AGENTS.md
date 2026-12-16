@@ -56,6 +56,15 @@ HTTPS. Verify with `git status -sb` — it should read `## main...origin/main`.
   (status checks, exploration, review, tests) across sub-agents in one
   round instead of doing them serially.
 
+## Dev sandbox pitfalls
+
+- The workspace `.git` is a stub, not a real repository: terminal `git
+  status` fails and tests that run `git archive` (`tests/test_installer.py`)
+  fail locally but pass on CI. Commit through the app's commit tool only.
+- Recovery/encryption tests need the `openssl` binary; run `apk add
+  openssl` once in a fresh sandbox or `tests/test_recovery_quality.py` and
+  `tests/test_recover_full.py` fail.
+
 ## Environment Variables for Development
 
 | Variable | Values | Description |

@@ -276,3 +276,50 @@ def test_popen_sandboxed_rlimit(tmp_path: Path) -> None:
     proc = sb.popen_sandboxed("echo BG_OK", policy, stdout=None, stderr=None, cwd=str(tmp_path))
     out, _err = proc.communicate(timeout=10)
     assert proc.returncode == 0
+
+
+def test_popen_sandboxed_applies_rlimits(tmp_path: Path) -> None:
+    # Regression: the background-job path had no preexec, so `tool_bg` was
+    # the one execution path running without any resource cap.
+    import subprocess
+
+    policy = sb.SandboxPolicy(enabled=True, backend="rlimit", memory_mb=512)
+    proc = sb.popen_sandboxed(
+        'python3 -c "import resource;print(resource.getrlimit(resource.RLIMIT_AS)[0])"',
+        policy, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(tmp_path),
+    )
+    out, err = proc.communicate(timeout=20)
+    assert proc.returncode == 0, err
+    assert out is not None and out.strip() == str(512 * 1024 * 1024)
+
+
+def test_systemd_argv_marks_granted_reads_read_only(tmp_path: Path) -> None:
+    # ProtectHome HIDES /home entirely: ReadOnlyPaths is what re-exposes a
+    # granted read path under systemd, exactly like --ro-bind does for bwrap.
+    granted = tmp_path / "docs"
+    granted.mkdir()
+    policy = sb.SandboxPolicy(enabled=True, backend="systemd", read_paths=(str(granted),))
+    joined = " ".join(sb._systemd_argv(policy, "echo hi", tmp_path))
+    assert f"ReadOnlyPaths={granted}" in joined
+
+
+def test_systemd_argv_write_grants_stay_writable(tmp_path: Path) -> None:
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    policy = sb.SandboxPolicy(
+        enabled=True, backend="systemd",
+        read_paths=(str(out_dir),), write_paths=(str(out_dir),),
+    )
+    joined = " ".join(sb._systemd_argv(policy, "echo hi", tmp_path))
+    assert f"ReadWritePaths={out_dir}" in joined
+    # A writable grant must never be demoted to read-only.
+    assert f"ReadOnlyPaths={out_dir}" not in joined
+
+
+def test_systemd_argv_skips_vanished_read_grants(tmp_path: Path) -> None:
+    # systemd fails the whole unit for a missing path: a grant that vanished
+    # between the permissions file and the run must not break execution.
+    ghost = tmp_path / "ghost"
+    policy = sb.SandboxPolicy(enabled=True, backend="systemd", read_paths=(str(ghost),))
+    joined = " ".join(sb._systemd_argv(policy, "echo hi", tmp_path))
+    assert "ReadOnlyPaths=" not in joined

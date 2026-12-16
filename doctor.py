@@ -86,6 +86,28 @@ def check_install() -> dict[str, Any]:
     }
 
 
+def check_sandbox() -> dict[str, Any]:
+    """Report the OS sandbox that wraps model-generated commands.
+
+    `describe_backend()` probes the backends (bwrap/systemd-run) and reports
+    what would actually run here, so this section answers "is the sandbox
+    really on, and under which backend?" without reading the source.
+    """
+    try:
+        import sandbox
+
+        policy = sandbox.policy_from_env()
+        return {
+            "enabled": policy.enabled,
+            "requested": policy.backend,
+            "network": policy.network,
+            "status": sandbox.describe_backend(),
+        }
+    except Exception as exc:  # noqa: BLE001 - diagnostics must never crash
+        return {"enabled": False, "requested": "?", "network": False,
+                "status": f"sandbox: unavailable ({exc})"}
+
+
 def check_disk(paths: list[str]) -> dict[str, Any]:
     out: dict[str, dict[str, object]] = {}
     for path in paths:
@@ -227,6 +249,7 @@ def run_doctor() -> dict[str, Any]:
         "modules": check_modules(),
         "server": check_server(),
         "install": check_install(),
+        "sandbox": check_sandbox(),
         "knowledge": check_knowledge(),
         "tools": check_tools(),
         "hardware": check_hardware(),
@@ -255,6 +278,19 @@ def _format_knowledge(knowledge: dict[str, Any]) -> list[str]:
         lines.append(f"  skills     {knowledge['skills']} available")
     if knowledge.get("guides"):
         lines.append(f"  guides     {knowledge['guides']} expert guides")
+    return lines
+
+
+def _format_sandbox(info: dict[str, Any]) -> list[str]:
+    """Render the sandbox line; nothing when the section is absent."""
+    if not info:
+        return []
+    detail = str(info.get("status", "")).removeprefix("sandbox: ").strip()
+    if not detail:
+        return []
+    lines = [f"Sandbox:    {detail}"]
+    if info.get("enabled") and info.get("network"):
+        lines.append("  network:  allowed (AI_SANDBOX_NETWORK=1)")
     return lines
 
 
@@ -319,6 +355,9 @@ def format_report(report: dict[str, Any]) -> str:
     if install:
         lines.extend(["Install:", f"  launcher   {install.get('launcher')}",
                       f"  modules    {install.get('lib_dir')}", f"  config     {install.get('config')}", ""])
+    sandbox_info = report.get("sandbox") or {}
+    if sandbox_info:
+        lines += _format_sandbox(sandbox_info) + [""]
     knowledge = _format_knowledge(report.get("knowledge", {}))
     if knowledge:
         lines += knowledge + [""]
