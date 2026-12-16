@@ -1,20 +1,21 @@
 import os
 import sys
+from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import ai_client
-from ai_engine import generate_with_pipe
+import ai_client  # noqa: E402
+from ai_engine import generate_with_pipe  # noqa: E402
 
 
 class FakePipeline:
     """Minimal pipeline stub for testing the shared generation helper."""
 
-    def __call__(self, prompt, **kwargs):
+    def __call__(self, prompt: Any, **kwargs: Any) -> list[dict[str, Any]]:
         return [{"generated_text": prompt + " RESPONSE"}]
 
 
-def test_server_url_default():
+def test_server_url_default() -> None:
     old = os.environ.pop("AI_SERVER_URL", None)
     try:
         assert ai_client.server_url() == "http://127.0.0.1:8787"
@@ -23,7 +24,7 @@ def test_server_url_default():
             os.environ["AI_SERVER_URL"] = old
 
 
-def test_server_url_from_env():
+def test_server_url_from_env() -> None:
     old = os.environ.get("AI_SERVER_URL")
     os.environ["AI_SERVER_URL"] = "http://127.0.0.1:9999/"
     try:
@@ -35,7 +36,7 @@ def test_server_url_from_env():
             os.environ["AI_SERVER_URL"] = old
 
 
-def test_is_running_when_server_absent():
+def test_is_running_when_server_absent() -> None:
     old = os.environ.get("AI_SERVER_URL")
     os.environ["AI_SERVER_URL"] = "http://127.0.0.1:1"
     try:
@@ -47,14 +48,14 @@ def test_is_running_when_server_absent():
             os.environ["AI_SERVER_URL"] = old
 
 
-def test_generate_with_pipe_strips_prompt():
+def test_generate_with_pipe_strips_prompt() -> None:
     text = generate_with_pipe(
         FakePipeline(), "hello", max_new_tokens=10, temperature=0.8, top_p=0.95
     )
     assert text.strip() == "RESPONSE"
 
 
-def test_generate_with_pipe_keeps_prompt_when_disabled():
+def test_generate_with_pipe_keeps_prompt_when_disabled() -> None:
     text = generate_with_pipe(
         FakePipeline(),
         "hello",
