@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -154,7 +155,7 @@ if [[ "${1:-}" == "-m" && "${2:-}" == "pip" ]]; then
     exit 0
 fi
 # get-pip.py is executed as a script path, not with -m.
-if [[ "${1:-}" == *get-pip*.py ]]; then
+if [[ "${1:-}" == *get-pip* ]]; then
     [[ -n "$MARK" ]] && touch "$MARK"
     exit 0
 fi
@@ -257,7 +258,7 @@ def _run_installer(
     skip_preflight: bool = False,
     real_venv: bool = False,
     lite: str | None = None,
-) -> tuple[subprocess.CompletedProcess, str]:
+) -> tuple[subprocess.CompletedProcess[str], str]:
     _installer_fakebin(tmp_path, real_venv)
     log = tmp_path / "calls.log"
     if old_venv:
@@ -407,8 +408,8 @@ def test_installer_fails_fast_when_pip_cannot_be_restored(tmp_path: Path) -> Non
 
 
 def _run_guard(
-    tmp_path: Path, command: str, *extra: str, perms: dict | None = None
-) -> subprocess.CompletedProcess:
+    tmp_path: Path, command: str, *extra: str, perms: dict[str, Any] | None = None
+) -> subprocess.CompletedProcess[str]:
     home = tmp_path / "home"
     (home / ".ai-cli").mkdir(parents=True)
     if perms is not None:

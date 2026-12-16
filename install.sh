@@ -177,7 +177,8 @@ bootstrap_venv_pip() {
 
     # 2) PyPA's get-pip.py — network is already required for the dependencies.
     if command -v curl >/dev/null 2>&1; then
-        TEMP_BOOTSTRAP="$(mktemp "${TMPDIR:-/tmp}/ai-cli-get-pip.XXXXXX.py")"
+        TEMP_BOOTSTRAP="$(mktemp "${TMPDIR:-/tmp}/ai-cli-get-pip.XXXXXX")"
+        # busybox mktemp rejects templates with a suffix after the X's.
         if curl -fsSL --retry 3 --retry-delay 2 https://bootstrap.pypa.io/get-pip.py \
                 -o "$TEMP_BOOTSTRAP" >/dev/null 2>&1 && \
            "$VENV_PY" "$TEMP_BOOTSTRAP" >/dev/null 2>&1 && venv_has_pip; then

@@ -8,19 +8,23 @@ nothing — a release would ship with no version section in CHANGELOG.md.
 import importlib.util
 import sys
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 _SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "version_bump.py"
 
 
-def _load_module():
+def _load_module() -> ModuleType:
     spec = importlib.util.spec_from_file_location("version_bump", _SCRIPT)
+    assert spec is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules["version_bump"] = module
+    assert spec.loader is not None
     spec.loader.exec_module(module)
     return module
 
 
-def test_update_changelog_inserts_version_heading(tmp_path, monkeypatch):
+def test_update_changelog_inserts_version_heading(tmp_path: Path, monkeypatch: Any) -> None:
     version_bump = _load_module()
     changelog = tmp_path / "CHANGELOG.md"
     changelog.write_text(
@@ -37,7 +41,7 @@ def test_update_changelog_inserts_version_heading(tmp_path, monkeypatch):
     assert text.index("## [1.3.0]") < text.index("- thing") < text.index("## [1.2.3]")
 
 
-def test_write_version_keeps_bash_assignment_unspaced(tmp_path, monkeypatch):
+def test_write_version_keeps_bash_assignment_unspaced(tmp_path: Path, monkeypatch: Any) -> None:
     """`ai` is bash: VERSION = "x" (spaced) runs VERSION as a command."""
     version_bump = _load_module()
     ai_file = tmp_path / "ai"
