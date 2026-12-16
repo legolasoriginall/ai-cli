@@ -1,6 +1,12 @@
 """Unit tests for distributed_ai.incentives (TokenEconomy + IncentiveManager)."""
 
 import pytest
+
+try:
+    pytest.importorskip("cryptography", reason="incentives tests need cryptography (absent in CI lite env)")
+except ImportError:
+    pytest.skip("cryptography is present but unusable in this environment", allow_module_level=True)
+
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
 from distributed_ai.incentives import (

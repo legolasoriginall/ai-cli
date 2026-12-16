@@ -2,6 +2,12 @@
 import tempfile
 
 import pytest
+
+try:
+    pytest.importorskip("cryptography", reason="encryption tests need cryptography (absent in CI lite env)")
+except ImportError:
+    pytest.skip("cryptography is present but unusable in this environment", allow_module_level=True)
+
 from cryptography.exceptions import InvalidTag
 
 from distributed_ai.encryption import (

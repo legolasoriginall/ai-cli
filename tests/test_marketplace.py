@@ -7,6 +7,11 @@ from typing import Any
 
 import pytest
 
+try:
+    pytest.importorskip("cryptography", reason="marketplace tests need cryptography (absent in CI lite env)")
+except ImportError:
+    pytest.skip("cryptography is present but unusable in this environment", allow_module_level=True)
+
 from distributed_ai.incentives import Account, TokenEconomy
 from distributed_ai.marketplace import (
     LicenseType,
