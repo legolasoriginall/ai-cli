@@ -61,7 +61,26 @@ jobs:
           exit $rc
 
       - name: Types (mypy)
-        run: python scripts/review_gate.py mypy
+        # Same annotation trick as flake8: mypy findings become check-run
+        # annotations readable via the public API.
+        run: |
+          rc=0
+          python scripts/review_gate.py mypy > mypy-output.txt 2>&1 || rc=$?
+          python - <<'PYEOF'
+          import re
+          pat = re.compile(r"^(.+?):(\d+)(?::\d+)?: (.*)$")
+          matched = 0
+          for line in open("mypy-output.txt", encoding="utf-8", errors="replace"):
+              line = line.rstrip("\n")
+              m = pat.match(line)
+              if m and "error:" in m.group(3):
+                  matched += 1
+                  print(f"::error file={m.group(1)},line={m.group(2)}::{m.group(3)}")
+              elif line.strip() and ("error:" in line or "FAILED" in line):
+                  print(f"::error file=.github/workflows/ci.yml,line=1,col=1::mypy: {line}")
+          print(f"mypy findings: {matched}")
+          PYEOF
+          exit $rc
 
       - name: Shell syntax (bash -n)
         run: python scripts/review_gate.py bash
