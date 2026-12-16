@@ -11,6 +11,7 @@ import json
 import os
 import socket
 import sys
+from typing import Any, cast
 import threading
 import urllib.request
 
@@ -18,12 +19,14 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import ai_server
+from http.server import ThreadingHTTPServer  # noqa: E402
+
+import ai_server  # noqa: E402
 
 _VECTORS = {"a": [1.0, 0.0], "b": [0.0, 1.0], "c": [1.0, 1.0]}
 
 
-def _vector_for(text):
+def _vector_for(text: Any) -> list[float]:
     if text in _VECTORS:
         return list(_VECTORS[text])
     if text.startswith("hello"):
@@ -32,15 +35,15 @@ def _vector_for(text):
 
 
 class FakeModel:
-    def __init__(self, delay=0.0, fail=False, embed_raises=False):
+    def __init__(self, delay: Any = 0.0, fail: Any = False, embed_raises: Any = False) -> None:
         self.delay = delay
         self.fail = fail
         self.embed_raises = embed_raises
-        self.complete_prompts = []
-        self.encode_calls = []
+        self.complete_prompts: list[str] = []
+        self.encode_calls: list[list[str]] = []
         self._lock = threading.Lock()
 
-    def complete(self, messages, max_new_tokens, temperature, top_p):
+    def complete(self, messages: Any, max_new_tokens: Any, temperature: Any, top_p: Any) -> str:
         prompt = str(messages[-1].get("content", "")) if messages else ""
         with self._lock:
             self.complete_prompts.append(prompt)
@@ -50,7 +53,7 @@ class FakeModel:
             raise RuntimeError("boom")
         return f"reply:{prompt}"
 
-    def embeddings(self, texts):
+    def embeddings(self, texts: Any) -> list[list[float]]:
         with self._lock:
             self.encode_calls.append(list(texts))
         if self.embed_raises:
@@ -58,7 +61,7 @@ class FakeModel:
         return [_vector_for(text) for text in texts]
 
 
-def _reset_caches():
+def _reset_caches() -> None:
     ai_server.CACHE.clear()
     ai_server.EMBED_CACHE.clear()
     ai_server.SEMANTIC_CACHE.clear()
@@ -70,29 +73,29 @@ def _reset_caches():
 def _free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+        return int(sock.getsockname()[1])
 
 
-def _start_sync(model):
+def _start_sync(model: Any) -> tuple[Any, str]:
     port = _free_port()
     ai_server.MODEL = model
     ai_server.MODEL_ID = "fake-model"
     ai_server.STARTUP_ERROR = ""
     _reset_caches()
-    server = ai_server.ThreadingHTTPServer(("127.0.0.1", port), ai_server.Handler)
+    server = ThreadingHTTPServer(("127.0.0.1", port), ai_server.Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{port}"
 
 
-def _post(url, path, payload):
+def _post(url: str, path: str, payload: Any) -> dict[str, Any]:
     body = json.dumps(payload).encode()
     req = urllib.request.Request(url + path, data=body,
                                  headers={"Content-Type": "application/json"}, method="POST")
     with urllib.request.urlopen(req, timeout=10) as resp:
-        return json.loads(resp.read().decode())
+        return cast(dict[str, Any], json.loads(resp.read().decode()))
 
 
-def teardown_function():
+def teardown_function() -> None:
     ai_server.MODEL = None
     _reset_caches()
     ai_server.SEMANTIC_CACHE_ENABLED = False
@@ -100,7 +103,7 @@ def teardown_function():
 
 # --- request coalescing -------------------------------------------------------
 
-def test_concurrent_identical_generate_coalesces():
+def test_concurrent_identical_generate_coalesces() -> None:
     model = FakeModel(delay=0.5)
     server, url = _start_sync(model)
     try:
@@ -115,11 +118,11 @@ def test_concurrent_identical_generate_coalesces():
         server.shutdown()
 
 
-def test_coalesced_followers_reraise_leader_error():
+def test_coalesced_followers_reraise_leader_error() -> None:
     model = FakeModel(delay=0.4, fail=True)
     _reset_caches()
 
-    def _run():
+    def _run() -> Any:
         data = {"prompt": "boom prompt"}
         return ai_server._generate_via_caches(model, data, "coalesce-error-key")
 
@@ -132,8 +135,8 @@ def test_coalesced_followers_reraise_leader_error():
     assert ai_server._INFLIGHT == {}
 
 
-def test_generate_via_caches_coalesces_under_asyncio_to_thread():
-    async def main():
+def test_generate_via_caches_coalesces_under_asyncio_to_thread() -> None:
+    async def main() -> None:
         model = FakeModel(delay=0.4)
         _reset_caches()
         data = {"prompt": "hi"}
@@ -149,7 +152,7 @@ def test_generate_via_caches_coalesces_under_asyncio_to_thread():
 
 # --- per-text embeddings cache ------------------------------------------------
 
-def test_embeddings_cache_only_encodes_misses():
+def test_embeddings_cache_only_encodes_misses() -> None:
     model = FakeModel()
     server, url = _start_sync(model)
     try:
@@ -162,7 +165,7 @@ def test_embeddings_cache_only_encodes_misses():
         server.shutdown()
 
 
-def test_embeddings_cache_dedupes_within_one_request():
+def test_embeddings_cache_dedupes_within_one_request() -> None:
     model = FakeModel()
     server, url = _start_sync(model)
     try:
@@ -175,7 +178,7 @@ def test_embeddings_cache_dedupes_within_one_request():
 
 # --- opt-in semantic cache -----------------------------------------------------
 
-def test_semantic_cache_hit_params_partition_and_dissimilar_miss(monkeypatch):
+def test_semantic_cache_hit_params_partition_and_dissimilar_miss(monkeypatch: Any) -> None:
     monkeypatch.setattr(ai_server, "SEMANTIC_CACHE_ENABLED", True)
     model = FakeModel()
     server, url = _start_sync(model)
@@ -204,7 +207,7 @@ def test_semantic_cache_hit_params_partition_and_dissimilar_miss(monkeypatch):
         server.shutdown()
 
 
-def test_semantic_cache_disabled_by_default_regenerates(monkeypatch):
+def test_semantic_cache_disabled_by_default_regenerates(monkeypatch: Any) -> None:
     assert ai_server.SEMANTIC_CACHE_ENABLED is False
     monkeypatch.setattr(ai_server, "SEMANTIC_CACHE_ENABLED", False)
     model = FakeModel()
@@ -222,7 +225,7 @@ def test_semantic_cache_disabled_by_default_regenerates(monkeypatch):
         server.shutdown()
 
 
-def test_semantic_embedding_failure_falls_through_to_generation(monkeypatch):
+def test_semantic_embedding_failure_falls_through_to_generation(monkeypatch: Any) -> None:
     monkeypatch.setattr(ai_server, "SEMANTIC_CACHE_ENABLED", True)
     model = FakeModel(embed_raises=True)
     server, url = _start_sync(model)
@@ -237,7 +240,7 @@ def test_semantic_embedding_failure_falls_through_to_generation(monkeypatch):
         server.shutdown()
 
 
-def test_cosine_similarity_zero_vector_safe():
+def test_cosine_similarity_zero_vector_safe() -> None:
     assert ai_server._cosine_similarity([0.0, 0.0], [1.0, 0.0]) == 0.0
     assert ai_server._cosine_similarity([], []) == 0.0
     assert ai_server._cosine_similarity([1.0], [1.0, 2.0]) == 0.0

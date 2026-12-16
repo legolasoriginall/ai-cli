@@ -4,24 +4,27 @@ import json
 import os
 import socket
 import sys
+from typing import Any, cast
 import threading
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import ai_server
+from http.server import ThreadingHTTPServer  # noqa: E402
+
+import ai_server  # noqa: E402
 
 
 class FakeModel:
-    def complete(self, messages, max_new_tokens, temperature, top_p):
+    def complete(self, messages: Any, max_new_tokens: Any, temperature: Any, top_p: Any) -> str:
         prompt = str(messages[-1].get("content", "")) if messages else ""
         return f"reply:{prompt}"
 
-    def embeddings(self, texts):
+    def embeddings(self, texts: Any) -> list[list[float]]:
         return [[1.0, 0.0] if t.startswith("hello") else [0.0, 1.0] for t in texts]
 
 
-def _reset():
+def _reset() -> None:
     ai_server.CACHE.clear()
     ai_server.EMBED_CACHE.clear()
     ai_server.SEMANTIC_CACHE.clear()
@@ -34,40 +37,40 @@ def _reset():
 def _free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+        return int(sock.getsockname()[1])
 
 
-def _start(model):
+def _start(model: Any) -> tuple[Any, str]:
     port = _free_port()
     ai_server.MODEL = model
     ai_server.MODEL_ID = "fake-model"
     ai_server.STARTUP_ERROR = ""
     _reset()
-    server = ai_server.ThreadingHTTPServer(("127.0.0.1", port), ai_server.Handler)
+    server = ThreadingHTTPServer(("127.0.0.1", port), ai_server.Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{port}"
 
 
-def _get(url, path):
+def _get(url: str, path: str) -> dict[str, Any]:
     with urllib.request.urlopen(url + path, timeout=10) as resp:
-        return json.loads(resp.read().decode())
+        return cast(dict[str, Any], json.loads(resp.read().decode()))
 
 
-def _post(url, path, payload):
+def _post(url: str, path: str, payload: Any) -> dict[str, Any]:
     body = json.dumps(payload).encode()
     req = urllib.request.Request(url + path, data=body,
                                  headers={"Content-Type": "application/json"}, method="POST")
     with urllib.request.urlopen(req, timeout=10) as resp:
-        return json.loads(resp.read().decode())
+        return cast(dict[str, Any], json.loads(resp.read().decode()))
 
 
-def teardown_function():
+def teardown_function() -> None:
     ai_server.MODEL = None
     _reset()
     ai_server.SEMANTIC_CACHE_ENABLED = False
 
 
-def test_cache_stats_shape_and_defaults(monkeypatch):
+def test_cache_stats_shape_and_defaults(monkeypatch: Any) -> None:
     monkeypatch.setattr(ai_server, "SEMANTIC_CACHE_ENABLED", False)
     server, url = _start(FakeModel())
     try:
@@ -79,7 +82,7 @@ def test_cache_stats_shape_and_defaults(monkeypatch):
         server.shutdown()
 
 
-def test_cache_stats_count_semantic_hit_and_miss(monkeypatch):
+def test_cache_stats_count_semantic_hit_and_miss(monkeypatch: Any) -> None:
     monkeypatch.setattr(ai_server, "SEMANTIC_CACHE_ENABLED", True)
     server, url = _start(FakeModel())
     try:
@@ -92,7 +95,7 @@ def test_cache_stats_count_semantic_hit_and_miss(monkeypatch):
         server.shutdown()
 
 
-def test_cache_stats_disabled_semantic_not_counted(monkeypatch):
+def test_cache_stats_disabled_semantic_not_counted(monkeypatch: Any) -> None:
     monkeypatch.setattr(ai_server, "SEMANTIC_CACHE_ENABLED", False)
     server, url = _start(FakeModel())
     try:

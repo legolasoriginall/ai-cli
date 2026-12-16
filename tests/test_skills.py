@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+from typing import Any, cast
 from pathlib import Path
 
 import pytest
@@ -29,15 +30,16 @@ Run {AI_BIN} from {SKILL_DIR}.
 """
 
 
-def make_skill(tmp_path, body=SAMPLE, dirname="sample-skill"):
+def make_skill(tmp_path: Any, body: Any = SAMPLE, dirname: Any = "sample-skill") -> Path:
     path = tmp_path / dirname
     path.mkdir(parents=True)
     (path / "SKILL.md").write_text(body, encoding="utf-8")
-    return path
+    return cast(Path, path)
 
 
-def test_front_matter_parsing(tmp_path):
+def test_front_matter_parsing(tmp_path: Any) -> None:
     skill = sk.load_skill(make_skill(tmp_path))
+    assert skill is not None
     assert skill.name == "sample-skill"
     assert skill.description.startswith("A sample skill")
     assert skill.when_to_use == "sample; testing"
@@ -47,47 +49,52 @@ def test_front_matter_parsing(tmp_path):
     assert skill.problems == []
 
 
-def test_missing_front_matter_still_loads(tmp_path):
+def test_missing_front_matter_still_loads(tmp_path: Any) -> None:
     path = tmp_path / "plain"
     path.mkdir()
     (path / "SKILL.md").write_text("# Just text\n", encoding="utf-8")
     skill = sk.load_skill(path)
+    assert skill is not None
     assert skill.name == "plain"
     assert skill.description == ""
     assert "no description" in skill.problems[0]
 
 
-def test_invalid_name_is_replaced_by_dirname(tmp_path):
+def test_invalid_name_is_replaced_by_dirname(tmp_path: Any) -> None:
     bad = SAMPLE.replace("name: sample-skill", "name: 'bad name with spaces'")
     skill = sk.load_skill(make_skill(tmp_path, bad, "dir-name"))
+    assert skill is not None
     assert skill.name == "dir-name"
 
 
-def test_render_substitutes_variables(tmp_path):
+def test_render_substitutes_variables(tmp_path: Any) -> None:
     skill = sk.load_skill(make_skill(tmp_path))
+    assert skill is not None
     rendered = skill.render()
     assert "{SKILL_DIR}" not in rendered
     assert "{AI_BIN}" not in rendered
     assert str(skill.path) in rendered
 
 
-def test_render_truncates_long_bodies(tmp_path):
+def test_render_truncates_long_bodies(tmp_path: Any) -> None:
     body = SAMPLE + ("x" * (sk.MAX_BODY_CHARS * 2))
     skill = sk.load_skill(make_skill(tmp_path, body))
+    assert skill is not None
     rendered = skill.render()
     assert len(rendered) < sk.MAX_BODY_CHARS + 200
     assert "truncated" in rendered
 
 
-def test_block_list_requirements(tmp_path):
+def test_block_list_requirements(tmp_path: Any) -> None:
     body = SAMPLE.replace("    bins: [sh]", "    bins:\n      - sh\n      - ss")
     skill = sk.load_skill(make_skill(tmp_path, body))
+    assert skill is not None
     assert skill.metadata["requires"]["bins"] == ["sh", "ss"]
     # Deeper nesting must not leak into the sibling key.
     assert skill.metadata["requires"]["os"] == ["linux"]
 
 
-def test_ai_binary_is_never_reported_missing(monkeypatch):
+def test_ai_binary_is_never_reported_missing(monkeypatch: Any) -> None:
     """Skills requiring `ai` must work when the launcher is off PATH."""
     monkeypatch.delenv("AI_BIN", raising=False)
     skill = sk.Skill(
@@ -97,19 +104,19 @@ def test_ai_binary_is_never_reported_missing(monkeypatch):
     assert skill.constraints() == []
 
 
-def test_ai_binary_is_available_even_without_launcher(monkeypatch):
+def test_ai_binary_is_available_even_without_launcher(monkeypatch: Any) -> None:
     """Regression: CI and bare `python -m pytest` have no `ai` on PATH.
 
     The old probe fell back to sys.argv[0], which is `pytest` there, so every
     skill requiring `ai` showed up as unavailable.
     """
-    monkeypatch.setattr(sk.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(sk.__dict__["shutil"], "which", lambda _name: None)
     monkeypatch.setattr(sys, "argv", ["pytest", "-q"])
     assert sk._binary_available("ai") is True
     assert sk._binary_available("definitely-not-a-real-binary-xyz") is False
 
 
-def test_missing_binary_is_reported():
+def test_missing_binary_is_reported() -> None:
     skill = sk.Skill(
         name="x",
         description="d",
@@ -120,7 +127,7 @@ def test_missing_binary_is_reported():
     assert "missing binary" in skill.constraints()[0]
 
 
-def test_builtin_skills_are_discoverable():
+def test_builtin_skills_are_discoverable() -> None:
     found = sk.discover()
     for expected in (
         "disk-triage",
@@ -137,32 +144,34 @@ def test_builtin_skills_are_discoverable():
         assert not skill.problems, f"{skill.name}: {skill.problems}"
 
 
-def test_catalogue_lists_every_skill(monkeypatch):
+def test_catalogue_lists_every_skill(monkeypatch: Any) -> None:
     monkeypatch.delenv("AI_SKILLS_OFF", raising=False)
     cat = sk.catalogue()
     assert "disk-triage" in cat
     assert "LOAD_SKILL" in cat
 
 
-def test_catalogue_can_be_disabled(monkeypatch):
+def test_catalogue_can_be_disabled(monkeypatch: Any) -> None:
     monkeypatch.setenv("AI_SKILLS_OFF", "1")
     assert sk.catalogue() == ""
 
 
-def test_matching_ranks_relevant_first():
+def test_matching_ranks_relevant_first() -> None:
     hits = sk.matching("disk is full, no space left")
     assert hits and hits[0].name == "disk-triage"
     assert sk.matching("") == []
 
 
-def test_env_dir_has_priority(tmp_path, monkeypatch):
+def test_env_dir_has_priority(tmp_path: Any, monkeypatch: Any) -> None:
     make_skill(tmp_path, SAMPLE.replace("A sample skill used by the tests.", "From env dir."))
     monkeypatch.setenv("AI_SKILLS_DIR", str(tmp_path))
-    assert sk.get("sample-skill").description == "From env dir."
+    got = sk.get("sample-skill")
+    assert got is not None
+    assert got.description == "From env dir."
     assert sk.skill_dirs()[0] == tmp_path
 
 
-def test_install_and_uninstall(tmp_path, monkeypatch):
+def test_install_and_uninstall(tmp_path: Any, monkeypatch: Any) -> None:
     monkeypatch.setenv("AI_SKILLS_DIR", "")
     monkeypatch.setattr(sk, "USER_DIR", tmp_path / "user")
     source = make_skill(tmp_path / "src")
@@ -175,7 +184,7 @@ def test_install_and_uninstall(tmp_path, monkeypatch):
     assert not dest.exists()
 
 
-def test_install_rejects_dir_without_skill_md(tmp_path, monkeypatch):
+def test_install_rejects_dir_without_skill_md(tmp_path: Any, monkeypatch: Any) -> None:
     monkeypatch.setattr(sk, "USER_DIR", tmp_path / "user")
     empty = tmp_path / "empty"
     empty.mkdir()
@@ -183,12 +192,12 @@ def test_install_rejects_dir_without_skill_md(tmp_path, monkeypatch):
         sk.install(empty)
 
 
-def test_builtin_skill_cannot_be_removed():
+def test_builtin_skill_cannot_be_removed() -> None:
     with pytest.raises(PermissionError):
         sk.uninstall("disk-triage")
 
 
-def test_helper_cli_list_and_show():
+def test_helper_cli_list_and_show() -> None:
     env = dict(os.environ, PYTHONPATH=str(ROOT))
     listed = subprocess.run(
         [sys.executable, str(ROOT / "ai_helper.py"), "skills", "list"],
@@ -211,7 +220,7 @@ def test_helper_cli_list_and_show():
     assert missing.returncode == 1
 
 
-def test_launcher_skills_lists_without_model():
+def test_launcher_skills_lists_without_model() -> None:
     """`ai skills` must work with no model, no server and no network."""
     result = subprocess.run(
         [str(ROOT / "ai"), "skills"], capture_output=True, text=True, timeout=120,
@@ -220,7 +229,7 @@ def test_launcher_skills_lists_without_model():
     assert "service-triage" in result.stdout
 
 
-def test_bundled_skills_exist_and_load():
+def test_bundled_skills_exist_and_load() -> None:
     """Every YAML/glob in pyproject.toml must point at a real skill folder.
 
     This is what breaks silently when a skill is renamed: the wheel keeps
@@ -235,7 +244,7 @@ def test_bundled_skills_exist_and_load():
         assert skill.description
 
 
-def test_pyproject_ships_every_skill():
+def test_pyproject_ships_every_skill() -> None:
     """A new skill folder with no data-files entry would vanish on pip install."""
     tomllib = pytest.importorskip("tomllib", reason="tomllib is stdlib on 3.11+; CI also runs 3.10")
 
@@ -246,7 +255,10 @@ def test_pyproject_ships_every_skill():
         assert target.startswith("lib/ai-cli/skills/"), target
         for pattern in patterns:
             for match in ROOT.glob(pattern):
-                declared.add(match.parent.name if match.suffix == ".md" and match.name == "SKILL.md" else match.parent.parent.name)
+                if match.suffix == ".md" and match.name == "SKILL.md":
+                    declared.add(match.parent.name)
+                else:
+                    declared.add(match.parent.parent.name)
     on_disk = {p.name for p in (ROOT / "skills").iterdir() if p.is_dir()}
     assert on_disk - declared == set(), f"not shipped: {sorted(on_disk - declared)}"
 
@@ -282,7 +294,7 @@ MATCH_CASES = [
 
 
 @pytest.mark.parametrize("query,expected", MATCH_CASES)
-def test_matching_finds_the_right_skill(query, expected):
+def test_matching_finds_the_right_skill(query: Any, expected: Any) -> None:
     hits = sk.matching(query, limit=3)
     assert hits, f"{query!r} matched nothing"
     assert hits[0].name == expected, (
@@ -291,7 +303,7 @@ def test_matching_finds_the_right_skill(query, expected):
     )
 
 
-def test_single_shared_word_does_not_decide_a_match():
+def test_single_shared_word_does_not_decide_a_match() -> None:
     """'slow' appears in llmfit-advisor's triggers; that must not be enough.
 
     A one-word trigger is the easiest thing in the world to match by accident,
@@ -303,20 +315,20 @@ def test_single_shared_word_does_not_decide_a_match():
     assert "llmfit-advisor" not in [h.name for h in hits[:1]]
 
 
-def test_matching_returns_nothing_rather_than_a_bad_guess():
+def test_matching_returns_nothing_rather_than_a_bad_guess() -> None:
     """No skill fits 'my laptop is slow' well; a wrong answer is worse than none."""
     hits = sk.matching("paint the kitchen a different colour")
     assert hits == []
 
 
-def test_matching_handles_multi_symptom_tasks():
+def test_matching_handles_multi_symptom_tasks() -> None:
     """Both skills are legitimate; the point is that neither returns empty."""
     hits = {s.name for s in sk.matching("the disk is full and the service won't start", limit=3)}
     assert "disk-triage" in hits
     assert "service-triage" in hits
 
 
-def test_trigger_alternatives_are_expanded():
+def test_trigger_alternatives_are_expanded() -> None:
     """"nginx/apache/redis returns 502" is three symptoms, not one phrase.
 
     Requiring every name at once made the trigger unmatchable by a user who
