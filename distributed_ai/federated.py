@@ -33,7 +33,7 @@ except ImportError:  # pragma: no cover - optional runtime dep
     torch = cast(Any, None)
     nn = cast(Any, None)
     F = cast(Any, None)
-    DataLoader = cast(Any, None)  # type: ignore[misc]
+    DataLoader = cast(Any, None)
     HAS_TORCH = False
 
 logger = logging.getLogger(__name__)

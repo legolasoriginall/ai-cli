@@ -8,11 +8,12 @@ import json
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from typing import Any, cast
 
 try:
     from aiohttp import web
 except ImportError:  # pragma: no cover - exercised only without aiohttp
-    web = None  # type: ignore[assignment]
+    web = cast(Any, None)
 
 from .coordinator import InferenceCoordinator
 from .network import P2PNetwork
@@ -21,7 +22,7 @@ from .sharding import ModelRegistry
 
 if web is not None:
 
-    @web.middleware
+    @cast(Any, web.middleware)  # type: ignore[untyped-decorator]
     async def _cors_middleware(request: web.Request,
                                handler: Callable[[web.Request], Awaitable[web.StreamResponse]]) -> web.StreamResponse:
         """Allow browser pages on other origins (e.g. the GitHub Pages chat

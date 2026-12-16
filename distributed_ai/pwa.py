@@ -11,12 +11,12 @@ import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 try:
     from aiohttp import web
 except ImportError:  # pragma: no cover - exercised only without aiohttp
-    web = None  # type: ignore[assignment]
+    web = cast(Any, None)
 
 logger = logging.getLogger(__name__)
 

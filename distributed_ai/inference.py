@@ -32,11 +32,11 @@ try:
 
     HAS_TRANSFORMERS = True
 except ImportError:  # pragma: no cover - optional runtime dep
-    AutoModelForCausalLM = cast(Any, None)  # type: ignore[misc]
-    AutoTokenizer = cast(Any, None)  # type: ignore[misc]
-    PreTrainedModel = cast(Any, None)  # type: ignore[misc]
+    AutoModelForCausalLM = cast(Any, None)
+    AutoTokenizer = cast(Any, None)
+    PreTrainedModel = cast(Any, None)
     PreTrainedTokenizer = cast(Any, None)
-    TextIteratorStreamer = cast(Any, None)  # type: ignore[misc]
+    TextIteratorStreamer = cast(Any, None)
     HAS_TRANSFORMERS = False
 from threading import Thread
 

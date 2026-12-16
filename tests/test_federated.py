@@ -64,7 +64,7 @@ class TestClientUpdate:
         update = ClientUpdate(
             client_id="client-1",
             round_num=1,
-            model_delta={"w1": 0.1, "w2": -0.2},  # type: ignore[dict-item]
+            model_delta={"w1": 0.1, "w2": -0.2},
             num_samples=100,
             loss=0.5,
             accuracy=0.8,
@@ -84,7 +84,7 @@ class TestFederatedRound:
         rnd = FederatedRound(
             round_num=3,
             participating_clients=["c1", "c2"],
-            aggregated_weights={"w1": 0.5},  # type: ignore[dict-item]
+            aggregated_weights={"w1": 0.5},
             global_loss=0.4,
             global_accuracy=0.9,
             client_updates=[],
@@ -118,7 +118,7 @@ class TestWeightedAverageAggregation:
 
         server = FederatedServer.__new__(FederatedServer)
         server.config = FederatedConfig()  # default WEIGHTED_AVERAGE
-        server.device = "cpu"  # type: ignore[assignment]
+        server.device = "cpu"
         server.global_model = MagicMock()
         server.global_model.named_parameters.return_value = []
 
@@ -141,7 +141,7 @@ class TestEmptyAggregation:
 
         server = FederatedServer.__new__(FederatedServer)
         server.global_model = mock_model
-        server.device = "cpu"  # type: ignore[assignment]
+        server.device = "cpu"
 
         async def run() -> dict[str, Any]:
             with patch("distributed_ai.federated.torch", mock_torch):

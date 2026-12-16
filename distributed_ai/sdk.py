@@ -14,14 +14,14 @@ import logging
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Any, AsyncGenerator, Callable
+from typing import Any, AsyncGenerator, Callable, cast
 
 try:
     import aiohttp
     import websockets
 except ImportError:  # pragma: no cover - exercised only without the extras
-    aiohttp = None  # type: ignore[assignment]
-    websockets = None  # type: ignore[assignment]
+    aiohttp = cast(Any, None)
+    websockets = cast(Any, None)
 
 logger = logging.getLogger(__name__)
 

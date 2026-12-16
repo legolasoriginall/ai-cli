@@ -94,7 +94,7 @@ def mock_network() -> Any:
 
 @pytest.fixture
 def simple_model() -> Any:
-    class SimpleModel(nn.Module):
+    class SimpleModel(nn.Module):  # type: ignore[misc]
         def __init__(self) -> None:
             super().__init__()
             self.linear = nn.Linear(10, 5)
@@ -614,7 +614,7 @@ class TestFederatedLearning:
             )
         ]
         
-        class _LayerModel(nn.Module):
+        class _LayerModel(nn.Module):  # type: ignore[misc]
             def __init__(self) -> None:
                 super().__init__()
                 self.layer1 = nn.Linear(2, 2, bias=False)

@@ -62,6 +62,20 @@ ignore_missing_imports = true
 module = ["librosa", "librosa.*", "cv2", "cv2.*", "soundfile", "soundfile.*"]
 follow_imports = "skip"
 
+# Same treatment for the remaining optional extras: torch/transformers/
+# aiohttp are imported behind try/except and the code is written against
+# their absence (names fall back to None). Analysing them as Any in every
+# environment keeps CI (no extras) and a dev sandbox (extras installed)
+# in agreement instead of flip-flopping type: ignore comments.
+[[tool.mypy.overrides]]
+module = [
+    "torch", "torch.*",
+    "transformers", "transformers.*",
+    "aiohttp", "aiohttp.*",
+    "websockets", "websockets.*",
+]
+follow_imports = "skip"
+
 # The whole tree — including the distributed_ai package — is
 # strict-clean: every module there was ratcheted in one by one
 # (closing 700+ findings and several latent bugs along the way).

@@ -15,7 +15,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, cast
 
 if TYPE_CHECKING:
     from .incentives import TokenEconomy
@@ -25,7 +25,7 @@ from collections import defaultdict
 try:
     from aiohttp import web
 except ImportError:  # pragma: no cover - exercised only without aiohttp
-    web = None  # type: ignore[assignment]
+    web = cast(Any, None)
 
 logger = logging.getLogger(__name__)
 

@@ -105,7 +105,7 @@ class TestMarketplaceToWebUI:
 
         async def scenario() -> None:
             market_client = TestClient(TestServer(api.app))
-            ui_client = TestClient(TestServer(ui.app))  # type: ignore[arg-type]
+            ui_client = TestClient(TestServer(ui.app))
             await market_client.start_server()
             await ui_client.start_server()
             try:

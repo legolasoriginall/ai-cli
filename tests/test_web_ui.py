@@ -8,12 +8,13 @@ import asyncio
 import importlib.util
 import time
 from collections.abc import Coroutine
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 import pytest
 
+from distributed_ai.coordinator import InferenceCoordinator
 from distributed_ai.inference import InferenceRequest, InferenceResponse
-from distributed_ai.network import NodeInfo, NodeRole
+from distributed_ai.network import NodeInfo, NodeRole, P2PNetwork
 from distributed_ai.sharding import ModelRegistry
 from distributed_ai.web_ui import WebUI
 
@@ -81,7 +82,8 @@ def registry() -> ModelRegistry:
 
 @pytest.fixture()
 def ui(registry: ModelRegistry) -> WebUI:
-    return WebUI(FakeNetwork(), FakeCoordinator(), registry, host="127.0.0.1", port=0)  # type: ignore[arg-type]
+    return WebUI(cast(P2PNetwork, FakeNetwork()), cast(InferenceCoordinator, FakeCoordinator()),
+                 registry, host="127.0.0.1", port=0)
 
 
 _T = TypeVar("_T")
@@ -126,7 +128,8 @@ class TestWebUIHttp:
 
     def _make_ui(self, registry: ModelRegistry) -> tuple[WebUI, FakeCoordinator]:
         coordinator = FakeCoordinator()
-        ui = WebUI(FakeNetwork(), coordinator, registry, host="127.0.0.1", port=0)  # type: ignore[arg-type]
+        ui = WebUI(cast(P2PNetwork, FakeNetwork()), cast(InferenceCoordinator, coordinator),
+                   registry, host="127.0.0.1", port=0)
         ui._register_routes()
         return ui, coordinator
 
@@ -137,7 +140,7 @@ class TestWebUIHttp:
         assert ui.app is not None
 
         async def scenario() -> None:
-            client = TestClient(TestServer(ui.app))  # type: ignore[arg-type]
+            client = TestClient(TestServer(ui.app))
             await client.start_server()
             try:
                 resp = await client.get("/")
@@ -162,7 +165,7 @@ class TestWebUIHttp:
         assert ui.app is not None
 
         async def scenario() -> None:
-            client = TestClient(TestServer(ui.app))  # type: ignore[arg-type]
+            client = TestClient(TestServer(ui.app))
             await client.start_server()
             try:
                 nodes = await (await client.get("/api/nodes")).json()
@@ -183,7 +186,7 @@ class TestWebUIHttp:
         assert ui.app is not None
 
         async def scenario() -> None:
-            client = TestClient(TestServer(ui.app))  # type: ignore[arg-type]
+            client = TestClient(TestServer(ui.app))
             await client.start_server()
             try:
                 resp = await client.post(
@@ -214,7 +217,7 @@ class TestWebUIHttp:
         assert ui.app is not None
 
         async def scenario() -> None:
-            client = TestClient(TestServer(ui.app))  # type: ignore[arg-type]
+            client = TestClient(TestServer(ui.app))
             await client.start_server()
             try:
                 resp = await client.get("/api/status")
@@ -236,7 +239,7 @@ class TestWebUIHttp:
         assert ui.app is not None
 
         async def scenario() -> None:
-            client = TestClient(TestServer(ui.app))  # type: ignore[arg-type]
+            client = TestClient(TestServer(ui.app))
             await client.start_server()
             try:
                 async with client.ws_connect("/ws") as ws:

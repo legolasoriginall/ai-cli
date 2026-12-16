@@ -14,7 +14,7 @@ import logging
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, AsyncGenerator, Union
+from typing import Any, AsyncGenerator, Union, cast
 from typing import BinaryIO
 import hashlib
 import time
@@ -23,8 +23,8 @@ try:
     import aiofiles
     import aiohttp
 except ImportError:  # pragma: no cover - exercised only without the extras
-    aiofiles = None
-    aiohttp = None  # type: ignore[assignment]
+    aiofiles = cast(Any, None)
+    aiohttp = cast(Any, None)
 
 logger = logging.getLogger(__name__)
 
