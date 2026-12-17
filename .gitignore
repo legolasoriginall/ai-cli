@@ -11,3 +11,7 @@ venv/
 build/
 dist/
 core.*
+tmp/
+# Separate checkout of legolasoriginall/DZKJ-PhoneRepairTools, cloned inside
+# the workspace for local runs. It is its own repository — never commit it here.
+dzkj-phonerepairtools/

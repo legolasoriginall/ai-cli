@@ -61,6 +61,12 @@ HTTPS. Verify with `git status -sb` — it should read `## main...origin/main`.
 - The workspace `.git` is a stub, not a real repository: terminal `git
   status` fails and tests that run `git archive` (`tests/test_installer.py`)
   fail locally but pass on CI. Commit through the app's commit tool only.
+- Running the whole `pytest tests` suite in the sandbox gets OOM-killed
+  (~300 s, no output). Use `python3 scripts/review_gate.py` instead — it runs
+  mypy over every module plus a fast pytest subset and is the real gate.
+- The optional `openai` SDK is not a project dependency. Install it into
+  `venv` (`venv/bin/python -m pip install openai pytest`) only when working
+  on `examples/openai_sdk_client.py`; its tests skip when it is absent.
 - Recovery/encryption tests need the `openssl` binary; run `apk add
   openssl` once in a fresh sandbox or `tests/test_recovery_quality.py` and
   `tests/test_recover_full.py` fail.
