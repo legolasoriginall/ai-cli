@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DZKJ selftest</title>
+  <link rel="stylesheet" href="css/style.css">
+  <style>
+    #out { font-family: ui-monospace, monospace; font-size: 13px; white-space: pre-wrap; }
+    .ok { color: #17b890; }
+    .bad { color: #e5533d; }
+  </style>
+</head>
+<body>
+<main id="app">
+  <h1>DZKJ selftest</h1>
+  <p class="hint">Runs the data, parser, store, diagnosis and canvas smoke checks in the browser.</p>
+  <canvas id="probe" width="320" height="240" style="width:320px;height:240px;display:block;border:1px solid #1f2a36"></canvas>
+  <pre id="out">running…</pre>
+</main>
+<script type="module" src="js/selftest.js"></script>
+</body>
+</html>

@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0b0f14">
+  <meta name="description" content="DZKJ PhoneRepairTools — offline mobile motherboard CAD and repair studio.">
+  <title>DZKJ PhoneRepairTools</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">DZKJ</span>
+    <span class="brand-sub" data-i18n="app.sub">PhoneRepairTools</span>
+  </div>
+  <div class="topbar-actions">
+    <button class="chip" id="lang-toggle" type="button" aria-label="Switch language">فارسی</button>
+    <button class="chip plan-chip" id="plan-chip" type="button">Free</button>
+  </div>
+</header>
+
+<main id="app">
+
+  <section class="view" id="view-catalog">
+    <div class="hero">
+      <p class="eyebrow" data-i18n="catalog.eyebrow">Mobile motherboard studio</p>
+      <h1 data-i18n="catalog.title">BoardView catalog</h1>
+      <p class="lede" data-i18n="catalog.lede">
+        Pick a board, inspect its parts and nets, read the repair cases and run a
+        symptom diagnosis. Everything runs offline in your browser.
+      </p>
+    </div>
+
+    <div class="toolbar">
+      <input class="field" id="search" type="search" autocomplete="off"
+             placeholder="Search model, board number or SoC">
+      <select class="field" id="brand-filter"></select>
+      <select class="field" id="sort">
+        <option value="new">Newest first</option>
+        <option value="old">Oldest first</option>
+        <option value="az">Model A–Z</option>
+      </select>
+    </div>
+
+    <div class="chips-row" id="brand-chips"></div>
+    <div class="grid" id="device-grid"></div>
+    <p class="empty" id="empty-state" hidden>No board matches that search.</p>
+  </section>
+
+  <section class="view" id="view-workbench" hidden>
+    <div class="wb-head">
+      <button class="chip" id="wb-back" type="button" aria-label="Back to catalog">←</button>
+      <div class="wb-head-text">
+        <p class="eyebrow" id="wb-eyebrow"></p>
+        <h1 id="wb-title"></h1>
+      </div>
+      <span class="badge" id="wb-badge"></span>
+    </div>
+
+    <div class="wb-layout">
+      <aside class="panel wb-parts">
+        <input class="field" id="part-filter" type="search" placeholder="Filter components">
+        <div class="list" id="part-list"></div>
+        <h3 data-i18n="wb.cases">Repair cases</h3>
+        <div class="list" id="case-list"></div>
+      </aside>
+
+      <section class="panel wb-board">
+        <div class="cad-toolbar">
+          <button class="chip is-on" data-mode="board" type="button">Board</button>
+          <button class="chip" data-mode="schematic" type="button">Schematic</button>
+          <button class="chip" id="cad-fit" type="button">Fit</button>
+          <button class="chip" id="cad-rotate" type="button">Rotate</button>
+          <button class="chip" id="cad-mirror" type="button">Mirror</button>
+          <select class="chip select" id="cad-mask" aria-label="Solder mask colour">
+            <option value="#176b55">Green</option>
+            <option value="#20252b">Black</option>
+            <option value="#164e73">Blue</option>
+          </select>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="board-canvas"></canvas>
+        </div>
+        <div class="schematic" id="schematic" hidden></div>
+      </section>
+
+      <aside class="panel wb-inspector">
+        <h3 data-i18n="wb.inspector">Inspector</h3>
+        <pre id="inspector">Select a component or pad</pre>
+        <label class="label" for="note" data-i18n="wb.symptoms">Fault symptoms</label>
+        <textarea class="field" id="note" rows="4"
+                  placeholder="e.g. no power, no charge, no display"></textarea>
+        <button class="btn" id="save-note" type="button" data-i18n="wb.save">Save note</button>
+        <button class="btn primary" id="diagnose" type="button" data-i18n="wb.diagnose">Intelligent diagnosis</button>
+        <div class="diagnose-results" id="diagnose-results"></div>
+      </aside>
+    </div>
+  </section>
+
+  <section class="view" id="view-pricing" hidden></section>
+  <section class="view" id="view-admin" hidden></section>
+
+</main>
+
+<nav class="tabbar">
+  <button class="tab is-on" data-nav="catalog" type="button">
+    <span class="tab-icon">▦</span><span data-i18n="nav.catalog">Catalog</span>
+  </button>
+  <button class="tab" data-nav="pricing" type="button">
+    <span class="tab-icon">◆</span><span data-i18n="nav.plans">Plans</span>
+  </button>
+  <button class="tab" data-nav="admin" type="button">
+    <span class="tab-icon">⚙</span><span data-i18n="nav.admin">Admin</span>
+  </button>
+</nav>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

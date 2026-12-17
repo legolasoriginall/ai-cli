@@ -77,6 +77,16 @@ HTTPS. Verify with `git status -sb` — it should read `## main...origin/main`.
   `GIT_TERMINAL_PROMPT=0 git push` to get the real error immediately. Only
   the app's commit tool can push, and only for this repository.
 
+## dzkj-web (offline repair studio demo)
+
+- Plain HTML/CSS/JS, no build step. Run it with
+  `python3 -m http.server 8080 --bind 127.0.0.1 --directory dzkj-web`.
+- `dzkj-web/selftest.html` is the check: 23 assertions over the catalog,
+  board builder, BoardView parser, diagnosis scoring and a canvas pixel
+  probe. Open it in the browser and read "ALL PASS".
+- Changing `js/data.js` device counts breaks the selftest on purpose — update
+  the expected numbers there when the catalog grows.
+
 ## Environment Variables for Development
 
 | Variable | Values | Description |
