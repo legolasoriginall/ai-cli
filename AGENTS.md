@@ -61,6 +61,9 @@ HTTPS. Verify with `git status -sb` — it should read `## main...origin/main`.
 - The workspace `.git` is a stub, not a real repository: terminal `git
   status` fails and tests that run `git archive` (`tests/test_installer.py`)
   fail locally but pass on CI. Commit through the app's commit tool only.
+- The commit tool's confirm dialog grows with the commit message, and on a
+  phone viewport a multi-line body pushes the confirm button off-screen.
+  Keep commit messages to one short line; put the detail in the code/PR.
 - Running the whole `pytest tests` suite in the sandbox gets OOM-killed
   (~300 s, no output). Use `python3 scripts/review_gate.py` instead — it runs
   mypy over every module plus a fast pytest subset and is the real gate.
