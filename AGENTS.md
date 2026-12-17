@@ -70,6 +70,12 @@ HTTPS. Verify with `git status -sb` — it should read `## main...origin/main`.
 - Recovery/encryption tests need the `openssl` binary; run `apk add
   openssl` once in a fresh sandbox or `tests/test_recovery_quality.py` and
   `tests/test_recover_full.py` fail.
+- Pushing a *nested* checkout (e.g. `dzkj-phonerepairtools/`) from the shell
+  cannot work: it has no credentials, and without `GIT_TERMINAL_PROMPT=0` git
+  blocks on the HTTPS username prompt until the tool call is killed — which
+  looks like an OOM kill but is not. Run
+  `GIT_TERMINAL_PROMPT=0 git push` to get the real error immediately. Only
+  the app's commit tool can push, and only for this repository.
 
 ## Environment Variables for Development
 
